@@ -1,0 +1,115 @@
+const { test, expect, register, login, menu, unique, fits } = require('./fixtures');
+const { marketplace, day } = require('../testing/marketplace');
+
+test('publisher edits a fixed weekly listing and adds a usage rate', async ({ page }) => {
+  await register(page);
+  await page.getByRole('link', { name: 'Platforms', exact: true }).click();
+  await page.getByText('+ Add platform').click();
+  const name = unique('News');
+  const form = page.locator('#platform-form');
+  await form.getByLabel('Name', { exact: true }).fill(name);
+  await form.getByLabel('Address').fill('https://example.com/' + name);
+  await form.getByLabel('Audience size').fill('2800');
+  await form.getByLabel('Native').check();
+  await form.getByLabel('Pricing model').selectOption('flat_rate');
+  await form.getByLabel('Billing period').selectOption('weekly');
+  await form.getByLabel('Price per period').fill('45');
+  await form.getByLabel('Advance notice').fill('3');
+  await form.getByLabel('Maximum duration').fill('14');
+  await form.getByText('Save draft').click();
+  const card = page.locator('#owner-list article').filter({ hasText: name });
+  await expect(card).toContainText('45 USD / 7 days');
+  await card.getByText('Edit', { exact: true }).click();
+  await expect(form.getByLabel('Billing period')).toHaveValue('weekly');
+  await expect(form.getByLabel('Maximum duration')).toHaveValue('14');
+  await form.getByLabel('Pricing model').selectOption('hybrid');
+  await form.getByLabel('Usage metric').selectOption('cpc');
+  await form.getByLabel('Usage price').fill('0.45');
+  await fits(page);
+  await form.getByText('Save draft').click();
+  await expect(card).toContainText('45 USD / 7 days + 0.45 USD CPC');
+});
+
+test('owner blocks a day, buyer proposes hybrid terms, owner revises and buyer books', async ({ page, baseURL }) => {
+  const { member, publish, api } = marketplace(baseURL);
+  const owner = await member('Publisher');
+  const buyer = await member('Buyer');
+  const item = await publish(owner, { pricing_model: 'hybrid', pricing: { flat_daily: 5, cpm: 10 } });
+  await login(page, owner.username);
+  await page.getByRole('link', { name: 'Platforms', exact: true }).click();
+  const ownerCard = page.locator('#owner-list article').filter({ hasText: item.name });
+  await ownerCard.getByText('Manage availability').click();
+  if (day(1).slice(0, 7) !== day(0).slice(0, 7)) await ownerCard.getByLabel('Next month').click();
+  await ownerCard.getByLabel('Block ' + day(1)).click();
+  await expect(ownerCard.getByLabel('Reopen ' + day(1))).toBeVisible();
+  await fits(page);
+
+  async function switchTo(user) {
+    await menu(page, 'Log out');
+    await expect(page).toHaveURL(/index\.html$/);
+    await login(page, user.username);
+    await expect(page.locator('#username')).toHaveText(user.username);
+  }
+
+  await switchTo(buyer);
+  await menu(page, 'Home');
+  await page.getByRole('searchbox').fill(item.name);
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  const listing = page.locator('#results article').filter({ hasText: item.name });
+  await expect(listing).toContainText('5 EUR / day + 10 EUR CPM');
+  await listing.getByText('Availability calendar').click();
+  if (day(1).slice(0, 7) !== day(0).slice(0, 7)) await listing.getByLabel('Next month').click();
+  await expect(listing.getByLabel('Blocked ' + day(1))).toBeVisible();
+  await listing.getByText('Add to campaign').click();
+  await page.getByText('Review selection', { exact: false }).click();
+  const form = page.locator('#campaign-form');
+  await form.getByLabel('Campaign name').fill(unique('Winter'));
+  await form.getByLabel('Total budget').fill('150');
+  await form.getByLabel('Start date').fill(day(2));
+  await form.getByLabel('End date').fill(day(12));
+  await form.getByText('Create campaign').click();
+  await page.locator('#send').click();
+  const card = page.locator('#request-list article').filter({ hasText: item.name });
+  await expect(card.locator('.badge')).toHaveText('pending');
+  const inbox = await api('campaigns/requests?box=incoming', owner.token);
+  const accepted = await api('campaigns/requests/' + inbox.data[0].id, owner.token, { status: 'accepted' });
+  expect(accepted.status).toBe(200);
+  await page.locator('#refresh-requests').click();
+  await card.getByText('Propose dates and price').click();
+  await card.getByText('Availability calendar').click();
+  const date = card.getByLabel('Available ' + day(2));
+  await date.click();
+  await expect(date).toHaveAttribute('aria-pressed', 'true');
+  await date.click();
+  await card.getByLabel('Placement start').fill(day(3));
+  await expect(date).toHaveAttribute('aria-pressed', 'false');
+  await card.getByLabel('Placement start').fill(day(2));
+  await expect(date).toHaveAttribute('aria-pressed', 'true');
+  await card.getByLabel('Impressions').fill('1500');
+  await expect(card).toContainText('Calculated total 20.00 EUR');
+  await fits(page);
+  await card.getByText('Send offer').click();
+  await expect(card).toContainText('Your offer · 20.00 EUR');
+  await expect(card.getByText('Confirm booking')).toHaveCount(0);
+
+  await switchTo(owner);
+  await page.getByRole('link', { name: 'Requests', exact: true }).click();
+  await card.getByText('Revise terms').click();
+  await card.getByLabel('Placement end').fill(day(3));
+  await card.getByLabel('Offer total').fill('22.50');
+  await expect(card.locator('form')).toContainText('Calculated total 25.00 EUR');
+  await card.getByText('Send revised offer').click();
+  await expect(card).toContainText('Your offer · 22.50 EUR');
+
+  await switchTo(buyer);
+  await page.getByRole('link', { name: 'Requests', exact: true }).click();
+  await page.getByRole('button', { name: 'Sent', exact: true }).click();
+  await expect(card).toContainText('Received offer · 22.50 EUR');
+  await card.getByText('Confirm booking').click();
+  await expect(card.locator('.badge')).toHaveText('booked');
+  await page.reload();
+  await expect(card).toContainText('No payment taken');
+  await expect(card).toContainText(day(2) + ' — ' + day(3));
+  await expect(card.getByText('Confirm booking')).toHaveCount(0);
+  await fits(page);
+});

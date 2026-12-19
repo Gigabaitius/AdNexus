@@ -1,6 +1,7 @@
+import { calendar } from './calendar.js';
 import auth from './authManager.js';
 import { ownershipPanel, loadProofQueue } from './ownership.js';
-import { listing, element, button, paginate } from './listing.js';
+import { listing, periodDays, element, button, paginate } from './listing.js';
 
 const byId = id => document.getElementById(id);
 const base = '/api/platforms';
@@ -28,16 +29,38 @@ async function run(statusId, action, trigger) {
   }
 }
 
+function tariffFields() {
+  const model = form.elements.pricing_model.value;
+  const fixed = ['flat_rate', 'hybrid'].includes(model);
+  byId('rate-label').textContent = fixed ? 'Price per period' : 'Price';
+  for (const key of ['billing_period', 'hybrid_metric', 'hybrid_price']) {
+    const field = form.elements[key];
+    field.disabled = field.parentElement.hidden = key === 'billing_period' ? !fixed : model !== 'hybrid';
+  }
+}
+form.elements.pricing_model.addEventListener('change', tariffFields);
+
 function edit(item) {
   form.reset();
   draftId = item?.id;
   if (item) {
     const price = item.pricing;
     for (const key of fields) form.elements[key].value = item[key] ?? price[key] ?? '';
-    form.elements.price.value = price['price_' + price.pricing_model];
+    const period = ['flat_rate', 'hybrid'].includes(price.pricing_model)
+      && Object.keys(periodDays).find(key => Number(price['price_flat_' + key]) > 0);
+    const metric = ['cpm', 'cpc', 'cpa'].find(key => Number(price['price_' + key]) > 0);
+    if (period) form.elements.billing_period.value = period;
+    form.elements.price.value = price['price_' + (period ? 'flat_' + period : price.pricing_model)] ?? '';
+    if (price.pricing_model === 'hybrid' && metric) {
+      form.elements.hybrid_metric.value = metric;
+      form.elements.hybrid_price.value = price['price_' + metric];
+    }
+    form.elements.advance_booking_days.value = item.availability?.advance_booking_days ?? 1;
+    form.elements.max_booking_duration_days.value = item.availability?.max_booking_duration_days ?? '';
     form.elements.audience_size.value = item.audience.audience_size;
     for (const box of formats) box.checked = item.ad_formats[box.name];
   }
+  tariffFields();
   byId('draft-title').textContent = draftId ? 'Edit draft' : 'New platform';
   byId('draft-status').textContent = '';
   byId('platform-status').textContent = '';
@@ -55,7 +78,15 @@ async function save() {
   if (!formats.some(box => box.checked)) throw new Error('Choose at least one ad format.');
   const data = Object.fromEntries(fields.map(key => [key, form.elements[key].value.trim()]));
   data.audience_size = Number(form.elements.audience_size.value);
-  data.pricing = { [data.pricing_model]: Number(form.elements.price.value) };
+  const input = form.elements;
+  const key = input.billing_period.disabled ? data.pricing_model : 'flat_' + input.billing_period.value;
+  data.pricing = { [key]: Number(input.price.value) };
+  if (data.pricing_model === 'hybrid') data.pricing[input.hybrid_metric.value] = Number(input.hybrid_price.value);
+  const max = Number(input.max_booking_duration_days.value) || null;
+  if (max && !input.billing_period.disabled && max < periodDays[input.billing_period.value]) {
+    throw new Error('Maximum duration must cover at least one billing period.');
+  }
+  data.availability = { advance_booking_days: Number(input.advance_booking_days.value), max_booking_duration_days: max };
   data.ad_formats = Object.fromEntries(formats.map(box => [box.name, box.checked]));
   await auth.fetch(draftId ? base + '/' + draftId : base, {
     method: draftId ? 'PUT' : 'POST', body: JSON.stringify(data)
@@ -66,7 +97,7 @@ async function save() {
 
 function draftActions(item) {
   const row = element('div', null, 'listing-actions');
-  if (['cpm', 'cpc', 'cpa'].includes(item.pricing?.pricing_model)) {
+  if (item.pricing) {
     row.append(button('Edit', event => run('platform-status', async () => {
       const result = await auth.fetch(base + '/' + item.id);
       edit(result.data);
@@ -89,6 +120,7 @@ function loadMine(page = 1, message = '') {
     for (const item of result.data) {
       const card = listing(item);
       if (['draft', 'rejected'].includes(item.status)) card.append(draftActions(item));
+      if (item.status === 'active') card.append(calendar(item.id, { owner: true }));
       card.append(ownershipPanel(item));
       owner.append(card);
     }

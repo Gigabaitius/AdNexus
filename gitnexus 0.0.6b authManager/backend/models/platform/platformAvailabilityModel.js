@@ -35,6 +35,7 @@ class PlatformAvailabilityModel extends BaseModel {
       ON CONFLICT (platform_id) DO UPDATE SET
         availability_type = EXCLUDED.availability_type,
         advance_booking_days = EXCLUDED.advance_booking_days,
+        max_booking_duration_days = EXCLUDED.max_booking_duration_days,
         instant_booking_enabled = EXCLUDED.instant_booking_enabled,
         auto_approve_bookings = EXCLUDED.auto_approve_bookings
       RETURNING *

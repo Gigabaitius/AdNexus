@@ -2,6 +2,7 @@
 const router = require('express').Router();
 const validate = require('../middleware/validate');
 const schema = require('../validation/placementSchemas');
+const bookings = require('../services/campaign/bookingService');
 const placements = require('../services/campaign/placementService');
 
 router.get('/drafts', async (req, res) => {
@@ -14,6 +15,16 @@ router.put('/drafts/:draftId', validate(schema.draftId, 'params'), validate(sche
   const data = await placements.editDraft(req.user.id, req.params.draftId, req.body);
   res.json({ success: true, data });
 });
+router.post('/requests/:requestId/proposals', validate(schema.requestId, 'params'), validate(schema.propose),
+  async (req, res) => {
+    const data = await bookings.propose(req.user.id, req.params.requestId, req.body);
+    res.status(201).json({ success: true, data });
+  });
+router.post('/requests/:requestId/book', validate(schema.requestId, 'params'), validate(schema.book),
+  async (req, res) => {
+    const data = await bookings.book(req.user.id, req.params.requestId, req.body.proposal_id);
+    res.status(201).json({ success: true, data });
+  });
 router.post('/requests/:requestId/withdraw', validate(schema.requestId, 'params'), async (req, res) => {
   const data = await placements.withdraw(req.user.id, req.params.requestId);
   res.json({ success: true, data });
