@@ -247,7 +247,7 @@ class PlatformModerationModel extends BaseModel {
       limit = 20
     } = options;
 
-    const whereConditions = [`pm.moderation_status = $1`];
+    const whereConditions = [`pm.moderation_status = $1`, "p.status = 'pending_review'", 'p.deleted_at IS NULL'];
     const params = [status];
     let paramIndex = 2;
 
@@ -267,13 +267,16 @@ class PlatformModerationModel extends BaseModel {
         pm.*,
         p.name,
         p.type,
-        p.url,
+        p.url, p.description, p.user_id, a.audience_size,
+        pr.pricing_model, pr.price_cpm, pr.price_cpc, pr.price_cpa, pr.currency,
         p.created_at as platform_created_at,
         u.username as owner_username,
         u.email as owner_email
       FROM ${this.tableName} pm
       JOIN platforms p ON pm.platform_id = p.id
       JOIN users u ON p.user_id = u.id
+      LEFT JOIN platform_audience a ON p.id = a.platform_id
+      LEFT JOIN platform_pricing pr ON p.id = pr.platform_id
       WHERE ${whereClause}
       ORDER BY 
         CASE pm.moderation_priority
@@ -293,6 +296,7 @@ class PlatformModerationModel extends BaseModel {
     const countQuery = `
       SELECT COUNT(*) as total 
       FROM ${this.tableName} pm
+      JOIN platforms p ON pm.platform_id = p.id
       WHERE ${whereClause}
     `;
     

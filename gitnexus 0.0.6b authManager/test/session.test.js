@@ -207,3 +207,69 @@ test('session management is limited to the owner and keeps the current session a
   assert.equal((await api('me', { token: second.data.accessToken })).status, 401);
   assert.equal((await api('me', { token })).status, 200);
 });
+
+test('draft, correction, moderation and publication preserve submitted details and permissions', async () => {
+  const signup = await api('register', { body: { ...credentials, username: 'EditorTwo', email: 'two@example.com' } });
+  const owner = signup.data.accessToken;
+  const admin = (await api('login', { body: { ...login, usernameOrEmail: 'DemoAdmin' } })).data.accessToken;
+  const other = (await api('login', { body: login })).data.accessToken;
+  const request = async (path, token, body, method) => {
+    const res = await fetch(base + '/api/platforms' + path, {
+      method: method || (body ? 'POST' : 'GET'),
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify(body)
+    });
+    return { status: res.status, ...await res.json() };
+  };
+  const draft = {
+    name: 'Design journal', type: 'website', url: 'https://example.com/journal',
+    pricing_model: 'cpm', pricing: { cpm: 10 }, currency: 'EUR', audience_size: 2000,
+    ad_formats: { supports_native: true }
+  };
+  const result = await request('', owner, draft);
+  assert.equal(result.status, 201);
+  const id = result.data.id;
+  assert.equal(result.data.status, 'draft');
+  assert.equal(result.data.audience.audience_size, 2000);
+  assert.equal(result.data.ad_formats.supports_native, true);
+  assert.equal((await request('', owner, draft)).status, 400);
+  const queue = () => request('/moderation/pending', admin);
+  const submit = token => request('/' + id + '/submit-moderation', token, {});
+  const decide = (token, decision, notes) => request('/moderation/' + id, token, { decision, notes });
+  assert.equal((await queue()).data.pagination.total, 0);
+  assert.equal((await request('/search?status=draft')).data.length, 0);
+  assert.equal((await submit(other)).status, 404);
+  assert.equal((await submit(owner)).status, 200);
+  assert.equal((await submit(owner)).status, 400);
+  assert.equal((await queue()).data.data[0].platform_id, id);
+  assert.equal((await decide(owner, 'approved')).status, 403);
+  assert.equal((await decide(admin, 'requires_changes', 'Please add details')).status, 200);
+  const returned = (await request('', owner)).data[0];
+  assert.equal(returned.status, 'draft');
+  assert.equal(returned.moderation_notes, 'Please add details');
+  const update = await request('/' + id, owner, {
+    ...draft, description: 'Design stories', audience_size: 3000, pricing: { cpm: 15 }
+  }, 'PUT');
+  assert.equal(update.status, 200);
+  assert.equal((await submit(owner)).status, 200);
+  assert.equal((await decide(admin, 'approved')).status, 200);
+  assert.equal((await decide(admin, 'rejected', 'Late decision')).status, 400);
+  assert.equal((await queue()).data.pagination.total, 0);
+  const catalog = await request('/search?q=journal&type=website');
+  assert.equal(catalog.data[0].status, 'active');
+  assert.equal(catalog.data[0].audience.size, 3000);
+  assert.equal(Number(catalog.data[0].pricing.cpm), 15);
+  assert.equal((await request('', other)).data.length, 0);
+  assert.equal((await request('/' + id, other)).status, 403);
+  const next = await request('', owner, { ...draft, url: 'https://example.com/second' });
+  const path = '/' + next.data.id;
+  assert.equal((await request(path + '/submit-moderation', owner, {})).status, 200);
+  const review = '/moderation' + path;
+  assert.equal((await request(review, admin, { decision: 'rejected' })).status, 400);
+  assert.equal((await request(review, admin, { decision: 'rejected', notes: 'Duplicate content' })).status, 200);
+  assert.equal((await request('/search?status=rejected')).data.length, 1);
+  assert.equal((await request('?status=rejected', owner)).data[0].moderation_notes, 'Duplicate content');
+  assert.equal((await request(path, owner, undefined, 'DELETE')).status, 200);
+  assert.equal((await request('', owner)).data.length, 1);
+  assert.equal((await request(path, owner)).status, 404);
+});

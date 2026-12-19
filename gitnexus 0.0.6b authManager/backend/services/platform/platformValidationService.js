@@ -113,7 +113,6 @@ class PlatformValidationService {
    * @returns {Promise<Object>} Результат валидации
    */
   static async validatePlatformData(platformData) {
-    console.log(`platformValidationService.js createPlatform BEGIN`); //DEBUG
     try {
       const validated = await this.platformCreateSchema.validateAsync(platformData, {
         abortEarly: false,

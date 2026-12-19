@@ -8,12 +8,14 @@
   <link rel="stylesheet" href="../css/layout.css">
   <link rel="stylesheet" href="../css/responsive.css">
   <link rel="stylesheet" href="../css/account.css">
+  <link rel="stylesheet" href="../css/listing.css">
+  <script type="module" src="../js/catalog.js"></script>
   <script type="module" src="../js/main.js"></script>
 </head>
 <body>
   <div class="wrapper">
     <div id="header"></div>
-    <main>
+    <main class="market">
       <section class="intro">
         <p class="eyebrow">AdNexus &nbsp; / &nbsp; Advertising marketplace</p>
         <h1>Find ad space.<br>Offer your own.</h1>
@@ -22,7 +24,23 @@
           <a class="primary" href="register.html">Create account</a>
           <a href="login.html">Log in</a>
         </div>
-        <a class="primary" data-visibility="member" hidden href="account.html">My account</a>
+        <a class="primary" data-visibility="member" hidden href="account.html#platforms">My platforms</a>
+      </section>
+      <section id="catalog">
+        <div class="row"><h2>Explore platforms</h2><p id="result-count" role="status"></p></div>
+        <form id="search">
+          <input type="search" name="q" aria-label="Search platforms" placeholder="Search by name or description" maxlength="120">
+          <select name="type" aria-label="Platform type">
+            <option value="">All platforms</option><option value="website">Websites</option>
+            <option value="telegram_channel">Telegram channels</option><option value="telegram_group">Telegram groups</option>
+            <option value="youtube">YouTube</option><option value="instagram">Instagram</option>
+            <option value="vk">VK</option><option value="tiktok">TikTok</option><option value="facebook">Facebook</option>
+            <option value="email_newsletter">Newsletters</option><option value="mobile_app">Mobile apps</option>
+            <option value="podcast">Podcasts</option><option value="other">Other</option>
+          </select>
+          <button class="primary">Search</button>
+        </form>
+        <div id="results"></div>
       </section>
     </main>
     <div id="footer"></div>

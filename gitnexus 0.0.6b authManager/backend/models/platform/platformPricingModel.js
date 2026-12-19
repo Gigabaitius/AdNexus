@@ -156,7 +156,6 @@ price_cpm, price_cpc, price_cpa,
   static async updatePriceRange(platformId) {
     const pricing = await this.findByPlatformId(platformId);
     if (!pricing) return null;
-    console.log(`platformPricingModel.js updatePriceRange got:`, pricing);
     let range = 'medium';
 
     // Определяем диапазон на основе модели ценообразования

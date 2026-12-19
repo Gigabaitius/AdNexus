@@ -311,68 +311,39 @@ class PlatformModel extends BaseModel {
    * @returns {Promise<Object>} Результаты с пагинацией
    */
   static async findByUserId(userId, options = {}) {
-    const {
-      status = null,
-      includeDeleted = false,
-      search = null,
-      ...paginationOptions
-    } = options;
-
-    const where = { user_id: userId };
-
-    if (status) {
-      where.status = status;
-    }
-
-    if (!includeDeleted) {
-      where.deleted_at = null;
-    }
-
-    // Если есть поиск
+    const { status, type, search, includeDeleted, page = 1, limit = 20 } = options;
+    const conditions = ['p.user_id = $1'];
+    const values = [userId];
+    if (!includeDeleted) conditions.push('p.deleted_at IS NULL');
+    if (status) conditions.push('p.status = $' + values.push(status));
+    if (type) conditions.push('p.type = $' + values.push(type));
     if (search) {
-      const searchQuery = `
-        SELECT p.* FROM ${this.tableName} p
-        WHERE p.user_id = $1
-          ${status ? 'AND p.status = $2' : ''}
-          ${!includeDeleted ? 'AND p.deleted_at IS NULL' : ''}
-          AND (
-            p.name ILIKE $${status ? '3' : '2'} OR 
-            p.description ILIKE $${status ? '3' : '2'} OR
-            p.fts_vector @@ plainto_tsquery('english', $${status ? '4' : '3'})
-          )
-        ORDER BY p.created_at DESC
-        LIMIT $${status ? '5' : '4'} OFFSET $${status ? '6' : '5'}
-      `;
-
-      const searchPattern = `%${search}%`;
-      const params = [userId];
-      if (status) params.push(status);
-      params.push(searchPattern, search);
-      params.push(paginationOptions.limit || 20);
-      params.push((paginationOptions.page - 1) * (paginationOptions.limit || 20));
-
-      const data = await this.safeQuery('all', searchQuery, params);
-
-      // Подсчет общего количества
-      const countQuery = searchQuery.replace(
-        'SELECT p.*',
-        'SELECT COUNT(*) as total'
-      ).replace(/LIMIT .* OFFSET .*$/, '');
-
-      const { total } = await this.safeQuery('get', countQuery, params.slice(0, -2)) || { total: 0 };
-
-      return {
-        data,
-        pagination: {
-          page: paginationOptions.page || 1,
-          limit: paginationOptions.limit || 20,
-          total: parseInt(total),
-          totalPages: Math.ceil(total / (paginationOptions.limit || 20))
-        }
-      };
+      const term = '$' + values.push('%' + search + '%');
+      conditions.push(`(p.name ILIKE ${term} OR p.description ILIKE ${term})`);
     }
-
-    return await super.findAll({ ...paginationOptions, where });
+    const where = conditions.join(' AND ');
+    const { total } = await this.safeQuery('get',
+      `SELECT count(*)::int AS total FROM platforms p WHERE ${where}`, values);
+    const data = await this.safeQuery('all', `
+      SELECT p.*, m.moderation_status, m.moderation_notes,
+        v.verification_status = 'verified' AS is_verified,
+        to_jsonb(pr) AS pricing,
+        json_build_object('audience_size', coalesce(a.audience_size, 0),
+          'engagement_rate', coalesce(a.engagement_rate, 0),
+          'quality_score', coalesce(perf.quality_score, 0),
+          'active_campaigns', coalesce(perf.active_campaigns_count, 0),
+          'rating', coalesce(perf.rating, 0)) AS metrics
+      FROM platforms p
+      LEFT JOIN platform_audience a ON p.id = a.platform_id
+      LEFT JOIN platform_pricing pr ON p.id = pr.platform_id
+      LEFT JOIN platform_moderation m ON p.id = m.platform_id
+      LEFT JOIN platform_verification v ON p.id = v.platform_id
+      LEFT JOIN platform_performance perf ON p.id = perf.platform_id
+      WHERE ${where}
+      ORDER BY p.created_at DESC, p.id DESC
+      LIMIT $${values.length + 1} OFFSET $${values.length + 2}
+    `, [...values, limit, (page - 1) * limit]);
+    return { data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
   /**
@@ -425,7 +396,7 @@ class PlatformModel extends BaseModel {
       orderDir = 'DESC'
     } = options;
 
-    const whereConditions = ['p.deleted_at IS NULL'];
+    const whereConditions = ['p.deleted_at IS NULL', "p.visibility = 'public'"];
     const params = [];
     let paramIndex = 1;
 

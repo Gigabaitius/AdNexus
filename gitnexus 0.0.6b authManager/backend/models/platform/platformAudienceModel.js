@@ -41,7 +41,8 @@ class PlatformAudienceModel extends BaseModel {
         engagement_rate, audience_quality_score,
         audience_verified, verification_method
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-      ON CONFLICT (platform_id) DO NOTHING
+      ON CONFLICT (platform_id) DO UPDATE SET
+        audience_size = EXCLUDED.audience_size
       RETURNING *
     `;
 

@@ -36,7 +36,13 @@ class PlatformAdFormatsModel extends BaseModel {
         content_restrictions,
         prohibited_industries
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-      ON CONFLICT (platform_id) DO NOTHING
+      ON CONFLICT (platform_id) DO UPDATE SET
+        supports_banner = EXCLUDED.supports_banner,
+        supports_native = EXCLUDED.supports_native,
+        supports_video = EXCLUDED.supports_video,
+        supports_carousel = EXCLUDED.supports_carousel,
+        supports_stories = EXCLUDED.supports_stories,
+        supports_audio = EXCLUDED.supports_audio
       RETURNING *
     `;
 

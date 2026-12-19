@@ -2204,7 +2204,7 @@ const platformManager = {
     }
 
     // Moderation (для модераторов/админов)
-    if (platform.moderation_status === 'pending' && (userData.is_admin || userData.is_moderator)) {
+    if (platform.status === 'pending_review' && platform.moderation_status === 'pending' && (userData.is_admin || userData.is_moderator)) {
       buttons.push(`<button onclick="platformManager.showModerationModal(${platform.id})" class="btn btn-sm btn-purple" title="Moderate">
         <i class="fas fa-gavel"></i>
       </button>`);
@@ -2616,9 +2616,9 @@ const platformManager = {
         return;
       }
 
-      const response = await apiFetch(`/api/platforms/${this.currentPlatformId}/moderate`, {
+      const response = await apiFetch(`/api/platforms/moderation/${this.currentPlatformId}`, {
         method: 'POST',
-        body: JSON.stringify({ decision, notes })
+        body: JSON.stringify({ decision, notes: notes || undefined })
       });
 
       if (response.success) {

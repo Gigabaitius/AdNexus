@@ -64,18 +64,18 @@ router.post('/:id/report',
 
 // Маршруты для модераторов
 router.get('/moderation/pending', 
-  requireRole(['moderator']),
+  requireRole(['admin', 'moderator']),
   platformController.getPlatformsForModeration
 );
 
 router.post('/moderation/:id',
-  requireRole(['moderator']),
+  requireRole(['admin', 'moderator']),
   validate(platformValidation.moderate),
   platformController.moderatePlatform
 );
 
 router.get('/moderation/report',
-  requireRole(['moderator']),
+  requireRole(['admin', 'moderator']),
   platformController.getModerationReport
 );
 

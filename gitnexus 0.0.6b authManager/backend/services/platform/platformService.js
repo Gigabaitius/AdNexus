@@ -1,3 +1,4 @@
+const { database } = require('../../config/database');
 /**
  * @file Основной сервис для работы с площадками
  * @module services/platform/platformService
@@ -29,10 +30,16 @@ class PlatformService {
     if (!validationResult.isValid) {
       throw new ValidationError('Invalid platform data', validationResult.errors);
     }
-    console.log(`platformService.js createPlatform VALIDATION COMPLETE`); //DEBUG
-    console.log(`platformService.js createPlatform pricingData:`, platformData); //DEBUG
+    return database.withTransaction(async () => this.insertDraft(userId, platformData));
+  }
+
+  static async insertDraft(userId, platformData) {
+    // Serialize the per-owner count and insert, including concurrent submissions.
+    await database.get('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
     // Проверка лимитов подписки
-    const platformCount = await PlatformModel.count({ user_id: userId, deleted_at: null });
+    const { count: platformCount } = await database.get(
+      'SELECT count(*)::int AS count FROM platforms WHERE user_id = $1 AND deleted_at IS NULL', [userId]
+    );
     const subscriptionCheck = await this.checkSubscriptionLimits(userId, platformCount);
 
     if (!subscriptionCheck.canCreate) {
@@ -42,59 +49,53 @@ class PlatformService {
       });
     }
 
-    // Используем транзакцию для атомарности операции
-    return await PlatformModel.transaction(async () => {
-      // Создаем основную запись площадки
-      const platform = await PlatformModel.create({
-        user_id: userId,
-        name: platformData.name,
-        type: platformData.type,
-        subtype: platformData.subtype,
-        url: platformData.url,
-        description: platformData.description,
-        primary_category: platformData.primary_category,
-        language: platformData.language || 'en',
-        status: 'draft',
-        visibility: 'public'
-      });
-
-      // Подготавливаем данные для связанных таблиц
-      const audienceData = {
-        audience_size: platformData.audience_size || 0
-      };
-
-      const pricingData = {
-        pricing_model: platformData.pricing_model,
-        currency: platformData.currency || 'USD',
-        // Маппинг полей из frontend формата в формат БД
-        price_cpm: platformData.pricing?.cpm || null,
-        price_cpc: platformData.pricing?.cpc || null,
-        price_cpa: platformData.pricing?.cpa || null,
-        price_flat_daily: platformData.pricing?.flat_daily || null,
-        price_flat_weekly: platformData.pricing?.flat_weekly || null,
-        price_flat_monthly: platformData.pricing?.flat_monthly || null
-      };
-      console.log(`platformService.js createPlatform pricingData:`, pricingData);
-      // Создаем связанные записи
-      await Promise.all([
-        PlatformAudienceModel.create(platform.id, audienceData),
-        PlatformPricingModel.create(platform.id, pricingData),
-        PlatformPerformanceModel.create(platform.id),
-        PlatformModerationModel.create(platform.id),
-        PlatformVerificationModel.create(platform.id),
-        PlatformAdFormatsModel.create(platform.id, platformData.ad_formats || {}),
-        PlatformAvailabilityModel.create(platform.id, platformData.availability || {})
-      ]);
-
-      logger.info('Platform created', {
-        platformId: platform.id,
-        userId,
-        type: platform.type
-      });
-
-      // Возвращаем полную информацию о площадке
-      return await this.getPlatformById(platform.id, userId);
+    // Создаем основную запись площадки
+    const platform = await PlatformModel.create({
+      user_id: userId,
+      name: platformData.name,
+      type: platformData.type,
+      subtype: platformData.subtype,
+      url: platformData.url,
+      description: platformData.description,
+      primary_category: platformData.primary_category,
+      language: platformData.language || 'en',
+      status: 'draft',
+      visibility: 'public'
     });
+
+    // Подготавливаем данные для связанных таблиц
+    const audienceData = {
+      audience_size: platformData.audience_size || 0
+    };
+
+    const pricingData = {
+      pricing_model: platformData.pricing_model,
+      currency: platformData.currency || 'USD',
+      // Маппинг полей из frontend формата в формат БД
+      price_cpm: platformData.pricing?.cpm || null,
+      price_cpc: platformData.pricing?.cpc || null,
+      price_cpa: platformData.pricing?.cpa || null,
+      price_flat_daily: platformData.pricing?.flat_daily || null,
+      price_flat_weekly: platformData.pricing?.flat_weekly || null,
+      price_flat_monthly: platformData.pricing?.flat_monthly || null
+    };
+    // Создаем связанные записи
+    await PlatformAudienceModel.create(platform.id, audienceData);
+    await PlatformPricingModel.create(platform.id, pricingData);
+    await PlatformPerformanceModel.create(platform.id);
+    await PlatformModerationModel.create(platform.id);
+    await PlatformVerificationModel.create(platform.id);
+    await PlatformAdFormatsModel.create(platform.id, platformData.ad_formats || {});
+    await PlatformAvailabilityModel.create(platform.id, platformData.availability || {});
+
+    logger.info('Platform created', {
+      platformId: platform.id,
+      userId,
+      type: platform.type
+    });
+
+    // Возвращаем полную информацию о площадке
+    return await this.getPlatformById(platform.id, userId);
   }
 
   /**
@@ -106,12 +107,12 @@ class PlatformService {
   static async getPlatformById(platformId, userId = null) {
     const platform = await PlatformModel.findById(platformId);
 
-    if (!platform) {
+    if (!platform || platform.deleted_at) {
       throw new NotFoundError('Platform not found');
     }
 
     // Проверка доступа (если указан userId)
-    if (userId && platform.user_id !== userId && platform.visibility === 'private') {
+    if (userId && platform.user_id !== userId) {
       throw new BusinessError('Access denied');
     }
 
@@ -257,7 +258,13 @@ class PlatformService {
    * @returns {Promise<Object>} Обновленная площадка
    */
   static async updatePlatform(platformId, userId, updates) {
-    const platform = await PlatformModel.findById(platformId);
+    return database.withTransaction(() => this.saveChanges(platformId, userId, updates));
+  }
+
+  static async saveChanges(platformId, userId, updates) {
+    const platform = await database.get(
+      'SELECT * FROM platforms WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [platformId]
+    );
 
     if (!platform) {
       throw new NotFoundError('Platform not found');
@@ -267,6 +274,13 @@ class PlatformService {
       throw new BusinessError('Access denied');
     }
 
+    if (!['draft', 'rejected'].includes(platform.status)) throw new BusinessError('Only drafts and rejected listings can be edited');
+    if (updates.url && updates.url !== platform.url && await PlatformModel.findByUrl(updates.url)) {
+      throw new ValidationError('URL already exists');
+    }
+    if (updates.ad_formats && !Object.values(updates.ad_formats).some(Boolean)) {
+      throw new ValidationError('Choose an ad format');
+    }
     // Валидация обновлений
     const validationResult = await platformValidationService.validatePlatformUpdate(platform, updates);
     if (!validationResult.isValid) {
@@ -274,7 +288,7 @@ class PlatformService {
     }
 
     // Обновляем основную таблицу
-    const platformUpdates = {};
+    const platformUpdates = platform.status === 'rejected' ? { status: 'draft' } : {};
     const allowedFields = ['name', 'description', 'type', 'url', 'primary_category', 'language'];
 
     allowedFields.forEach(field => {
@@ -288,15 +302,10 @@ class PlatformService {
     }
 
     // Обновляем связанные таблицы
-    const updatePromises = [];
 
     // Обновление аудитории
     if (updates.audience_size !== undefined) {
-      updatePromises.push(
-        PlatformAudienceModel.update(platformId, {
-          audience_size: updates.audience_size
-        })
-      );
+      await PlatformAudienceModel.update(platformId, { audience_size: updates.audience_size });
     }
 
     // Обновление ценообразования
@@ -333,18 +342,17 @@ class PlatformService {
         }
       }
 
-      updatePromises.push(PlatformPricingModel.update(platformId, pricingUpdates));
+      await PlatformPricingModel.update(platformId, pricingUpdates);
     }
 
     if (updates.ad_formats) {
-      updatePromises.push(PlatformAdFormatsModel.update(platformId, updates.ad_formats));
+      await PlatformAdFormatsModel.update(platformId, updates.ad_formats);
     }
 
     if (updates.availability) {
-      updatePromises.push(PlatformAvailabilityModel.update(platformId, updates.availability));
+      await PlatformAvailabilityModel.update(platformId, updates.availability);
     }
 
-    await Promise.all(updatePromises);
 
     return await this.getPlatformById(platformId, userId);
   }
@@ -441,53 +449,9 @@ class PlatformService {
    * @returns {Promise<Object>} Список площадок с пагинацией
    */
   static async getUserPlatforms(userId, options = {}) {
-    const {
-      page = 1,
-      limit = 20,
-      status = null,
-      type = null,
-      search = null
-    } = options;
-
-    // Получаем площадки
-    const result = await PlatformModel.findByUserId(userId, {
-      status,
-      search,
-      page,
-      limit
-    });
-
-    // Обогащаем данные базовыми метриками
-    const enrichedPlatforms = await Promise.all(
-      result.data.map(async (platform) => {
-        const [audience, performance, verification] = await Promise.all([
-          PlatformAudienceModel.findByPlatformId(platform.id),
-          PlatformPerformanceModel.findByPlatformId(platform.id),
-          PlatformVerificationModel.findByPlatformId(platform.id)
-        ]);
-
-        return {
-          ...platform,
-          metrics: {
-            audience_size: audience?.audience_size || 0,
-            engagement_rate: audience?.engagement_rate || 0,
-            quality_score: performance?.quality_score || 0,
-            active_campaigns: performance?.active_campaigns_count || 0,
-            rating: performance?.rating || 0
-          },
-          is_verified: verification?.verification_status === 'verified'
-        };
-      })
-    );
-
-    // Получаем статистику
+    const result = await PlatformModel.findByUserId(userId, options);
     const stats = await PlatformModel.countByStatus(userId);
-
-    return {
-      platforms: enrichedPlatforms,
-      pagination: result.pagination,
-      stats
-    };
+    return { platforms: result.data, pagination: result.pagination, stats };
   }
 
   /** Поиск площадок
@@ -522,6 +486,10 @@ class PlatformService {
             currency: pricing?.currency,
             cpm: pricing?.price_cpm,
             cpc: pricing?.price_cpc,
+            cpa: pricing?.price_cpa,
+            flat_daily: pricing?.price_flat_daily,
+            flat_weekly: pricing?.price_flat_weekly,
+            flat_monthly: pricing?.price_flat_monthly,
             range: pricing?.price_range
           },
           metrics: {

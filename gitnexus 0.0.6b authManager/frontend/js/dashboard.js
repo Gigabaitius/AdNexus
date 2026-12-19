@@ -1,4 +1,5 @@
 import auth from './authManager.js';
+import { setupPlatforms } from './platforms.js';
 
 const byId = id => document.getElementById(id);
 
@@ -120,7 +121,9 @@ export function mountDashboard(user) {
   profileEditor(user);
   byId('reload-sessions').addEventListener('click', sessions);
 
-  const links = [...document.querySelectorAll('#sections a')];
+  const showPlatforms = setupPlatforms();
+  document.querySelector('#sections a[href="#review"]').hidden = !(user.is_admin || user.is_moderator);
+  const links = [...document.querySelectorAll('#sections a:not([hidden])')];
   function selectSection() {
     const active = links.find(link => link.hash === location.hash) || links[0];
     for (const link of links) {
@@ -129,6 +132,7 @@ export function mountDashboard(user) {
       else link.removeAttribute('aria-current');
     }
     if (active.hash === '#sessions') sessions();
+    if (active.hash === '#platforms' || active.hash === '#review') showPlatforms(active.hash);
   }
   window.addEventListener('hashchange', selectSection);
   selectSection();
