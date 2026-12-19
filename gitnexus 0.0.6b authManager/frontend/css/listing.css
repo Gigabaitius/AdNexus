@@ -152,3 +152,40 @@
 .calendar :is(.closed, .too_soon) { color: #575d72; background: #eceef5; }
 .day-key { display: flex; flex-wrap: wrap; gap: 4px; }
 .day-key span { min-height: 24px; padding: 2px 6px; font-size: .75rem; }
+
+#all-bookings:not([hidden]) { display: inline-block; margin-top: 16px; }
+#booking-search { margin-top: 16px; }
+#booking-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 20px;
+}
+#booking-filters .listing-actions { margin-top: 0; }
+#booking-filters input, .change-form input { min-width: 0; }
+.booking-ref { margin-bottom: 6px; color: #626782; font-size: .85rem; text-transform: capitalize; }
+.reserved-terms { margin-top: 16px; padding: 14px; border-radius: 10px; background: #f5f4fe; }
+#account .budget { font-weight: 600; color: #176345; }
+.badge.confirmed, .badge.ongoing { color: #146342; background: #d7f6e8; }
+.badge.cancelled { color: #922a40; background: #ffe4e9; }
+.pending-change, .change-form, .placement-history { margin-top: 16px; }
+.pending-change { background: #fff9eb; padding: 16px; border-radius: 10px; }
+.pending-change .notes { background: white; }
+#booking-search summary, .change-form summary, .placement-history summary {
+  cursor: pointer; color: #5039b7; font-weight: 600; font-size: 14px;
+}
+.change-form form { margin-top: 16px; }
+.change-form label { display: block; margin-top: 12px; }
+.change-form .fields { margin: 4px 0 16px; }
+.change-form input[readonly] { background: #f4f5f9; }
+.placement-history ol { margin: 14px 0 0 5px; padding: 0; list-style: none; }
+.placement-history li {
+  position: relative; border-left: 2px solid #e3dffd; padding: 0 0 18px 18px; font-size: .91rem;
+}
+.placement-history li:last-child { padding-bottom: 0; }
+.placement-history li::before {
+  content: ''; position: absolute; left: -6px; top: 5px; width: 10px; height: 10px;
+  border-radius: 50%; background: #7763d4;
+}
+.placement-history time { display: block; font-size: .8rem; color: #626782; margin-top: 2px; }
+.placement-history p { margin-top: 4px; }

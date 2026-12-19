@@ -56,10 +56,8 @@ async function validateTerms(row, terms, checkBudget) {
   const price = terms.agreed_price ?? calculated;
   if (Number(price) < minimum) throw new ValidationError('Price is below the platform minimum');
   if (checkBudget) {
-    const { fits } = await database.get(`SELECT $2::numeric + COALESCE((
-        SELECT sum(agreed_price) FROM campaign_platforms
-        WHERE campaign_id = c.id AND status NOT IN ('cancelled','rejected')
-      ), 0) <= c.budget_total AS fits FROM campaigns c WHERE c.id = $1`, [row.campaign_id, price]);
+    const { fits } = await database.get(`SELECT $2::numeric <= budget_remaining AS fits
+      FROM campaign_budget_summary WHERE campaign_id = $1`, [row.campaign_id, price]);
     if (!fits) throw conflict('This booking would exceed the campaign budget');
   }
   return { calculated, price };
@@ -96,13 +94,13 @@ async function book(userId, requestId, proposalId) {
         RETURNING id, agreed_price, payment_status`,
       [requestId, proposalId, row.campaign_id, row.platform_id, latest.start_date, latest.end_date,
         latest.agreed_price, row.pricing_model, details, row.currency, row.ad_format, row.recipient_id, userId]);
-      // The baseline trigger has already notified the owner. Point it at the account inbox.
-      await database.run(`UPDATE notifications SET action_url = '/pages/account.html#requests',
+      // The baseline trigger has already notified the owner. Point it at the booking list.
+      await database.run(`UPDATE notifications SET action_url = '/pages/account.html#bookings/' || $4::text,
         title = 'Placement booked', message = $3, status = 'delivered', sent_at = now()
         WHERE user_id = $1 AND type = 'platform_booked' AND action_url = $2`,
-      [row.recipient_id, '/bookings/' + result.id, row.title + ' · ' + row.name]);
+      [row.recipient_id, '/bookings/' + result.id, row.title + ' · ' + row.name, result.id]);
       await notifications.send(row.advertiser, 'placement_booked', 'Placement booked',
-        row.title + ' · ' + row.name, 'requests-sent');
+        row.title + ' · ' + row.name, 'bookings/' + result.id);
       return result;
     });
   } catch (error) {

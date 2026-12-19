@@ -2,8 +2,32 @@
 const router = require('express').Router();
 const validate = require('../middleware/validate');
 const schema = require('../validation/placementSchemas');
+const management = require('../services/campaign/bookingManagement');
+const history = require('../services/campaign/placementHistory');
 const bookings = require('../services/campaign/bookingService');
 const placements = require('../services/campaign/placementService');
+
+const bookingId = validate(schema.bookingId, 'params');
+
+router.get('/bookings', validate(schema.bookingList, 'query'), async (req, res) => {
+  res.json({ success: true, ...await management.list(req.user.id, req.query) });
+});
+router.get('/bookings/:bookingId/availability', bookingId, validate(schema.month, 'query'), async (req, res) => {
+  const data = await management.month(req.user.id, req.params.bookingId, req.query.month);
+  res.json({ success: true, data });
+});
+router.post('/bookings/:bookingId/changes', bookingId, validate(schema.change), async (req, res) => {
+  const data = await management.requestChange(req.user.id, req.params.bookingId, req.body);
+  res.status(201).json({ success: true, data });
+});
+router.post('/bookings/:bookingId/decision', bookingId, validate(schema.answer), async (req, res) => {
+  const data = await management.decide(req.user.id, req.params.bookingId, req.body);
+  res.json({ success: true, data });
+});
+router.get('/requests/:requestId/history', validate(schema.requestId, 'params'), validate(schema.history, 'query'),
+  async (req, res) => {
+    res.json({ success: true, ...await history(req.user.id, req.params.requestId, req.query.page) });
+  });
 
 router.get('/drafts', async (req, res) => {
   res.json({ success: true, data: await placements.listDrafts(req.user.id) });

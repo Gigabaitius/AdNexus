@@ -1,0 +1,193 @@
+import auth from './authManager.js';
+import { button, element, paginate } from './listing.js';
+import { calendar } from './calendar.js';
+import { historyPanel } from './placementHistory.js';
+
+const byId = id => document.getElementById(id);
+const base = '/api/campaigns/bookings';
+const dates = row => row.start_date + ' — ' + row.end_date;
+const units = { cpm: 'impressions', cpc: 'clicks', cpa: 'actions' };
+const labels = { confirmed: 'Confirmed', pending: 'Change pending', ongoing: 'In progress',
+  past: 'Past', cancelled: 'Cancelled' };
+
+function field(text, control) {
+  const label = element('label', text);
+  label.append(control);
+  return label;
+}
+
+function changeForm(item, send) {
+  const panel = element('details', null, 'change-form');
+  const form = element('form');
+  const kind = element('select');
+  if (item.published) kind.add(new Option('Reschedule', 'reschedule'));
+  kind.add(new Option('Cancel booking', 'cancel'));
+  const dateFields = element('div', null, 'fields');
+  const start = element('input');
+  const end = element('input');
+  const offset = (item.duration - 1) * 86400000;
+  Object.assign(start, { type: 'date', min: item.first, max: new Date(Date.parse(item.last) - offset).toISOString().slice(0, 10), required: true });
+  Object.assign(end, { type: 'date', readOnly: true });
+
+  function preview() {
+    end.value = start.value ? new Date(start.valueAsNumber + offset).toISOString().slice(0, 10) : '';
+    start.setCustomValidity(start.value === item.start_date ? 'Choose a different start date.' : '');
+  }
+
+  start.addEventListener('input', preview);
+  const pick = day => { start.value = day; preview(); };
+  const picker = calendar(null, { bookingId: item.id, start: item.first, end: item.last, pick, range: { start, end } });
+  dateFields.append(field('New start date', start), field('New end date', end));
+  const note = element('textarea');
+  note.maxLength = 500;
+  note.rows = 2;
+  const hint = element('p');
+  const submit = element('button', null, 'primary');
+  const actions = element('div', null, 'listing-actions');
+  actions.append(submit);
+
+  function update() {
+    const cancel = kind.value === 'cancel';
+    dateFields.hidden = picker.hidden = start.disabled = cancel;
+    submit.textContent = cancel ? 'Request cancellation' : 'Request reschedule';
+    hint.textContent = cancel
+      ? 'Dates and budget are released only after approval.'
+      : 'Duration, volume and price stay the same. Your current dates stay reserved until approval.';
+  }
+
+  kind.addEventListener('change', update);
+  form.append(field('Change type', kind), hint, picker, dateFields, field('Note (optional)', note), actions);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    send('changes', { previous_id: item.latest_id, kind: kind.value, note: note.value,
+      start_date: start.disabled ? undefined : start.value });
+  });
+  update();
+  panel.append(element('summary', 'Request a change'), form);
+  return panel;
+}
+
+function pendingPanel(item, send) {
+  const panel = element('div', null, 'pending-change');
+  const change = item.pending;
+  const cancel = change.kind === 'cancel';
+  const title = cancel ? 'Cancel booking' : 'Move to ' + dates(change);
+  panel.append(element('strong', title));
+  if (change.note) panel.append(element('p', change.note, 'notes'));
+  const actions = element('div', null, 'listing-actions');
+  const answer = decision => send('decision', { decision, change_id: change.id });
+  if (change.mine) {
+    panel.append(element('p', 'Waiting for the other party. Your current dates remain reserved.'));
+    actions.append(button('Withdraw change', () => answer('withdrawn')));
+  } else {
+    panel.append(element('p', cancel ? 'Approval releases the dates and restores the campaign budget.'
+      : 'Approval replaces the original dates. The price stays the same.'));
+    actions.append(button('Decline change', () => answer('declined')),
+      button(cancel ? 'Approve cancellation' : 'Approve reschedule', () => answer('approved'),
+        cancel ? 'secondary danger' : 'primary'));
+  }
+  panel.append(actions);
+  return panel;
+}
+
+function card(item, refresh) {
+  const article = element('article', null, 'listing reservation');
+  const top = element('div', null, 'row');
+  top.append(element('h3', item.title), element('span', labels[item.status], 'badge ' + item.status));
+  const facts = [item.platform_name, item.ad_format];
+  if (item.volume) facts.push(item.volume + ' ' + units[item.metric ?? item.pricing_model]);
+  const summary = element('div', null, 'row reserved-terms');
+  summary.append(element('strong', dates(item)), element('strong', item.agreed_price + ' ' + item.currency));
+  article.append(element('div', 'Booking #' + item.id + ' · ' + item.role, 'booking-ref'), top,
+    element('p', facts.join(' · ')), summary);
+  if (item.budget_remaining != null) {
+    article.append(element('p', 'Remaining budget ' + item.budget_remaining + ' ' + item.currency, 'budget'));
+  }
+  const message = element('p', null, 'error');
+  message.setAttribute('role', 'status');
+  let busy = false;
+
+  async function send(action, body) {
+    if (busy) return;
+    busy = true;
+    const controls = article.querySelectorAll(':enabled');
+    controls.forEach(control => { control.disabled = true; });
+    message.textContent = '';
+    try {
+      await auth.fetch(base + '/' + item.id + '/' + action, { method: 'POST', body: JSON.stringify(body) });
+      await refresh(action === 'changes' ? 'Change requested' : 'Change ' + body.decision);
+    } catch (error) {
+      if (error.status === 401) return location.replace('login.html');
+      message.textContent = error.message;
+    } finally {
+      controls.forEach(control => { control.disabled = false; });
+      busy = false;
+    }
+  }
+
+  if (item.pending) article.append(pendingPanel(item, send));
+  else if (item.editable) article.append(changeForm(item, send));
+  article.append(message, historyPanel(item.request_id));
+  return article;
+}
+
+export function setupBookings() {
+  const list = byId('booking-list');
+  const search = byId('booking-search');
+  const summary = search.querySelector('summary');
+  const compact = window.matchMedia('(max-width: 570px)');
+  const filters = byId('booking-filters');
+  const status = byId('booking-status');
+  let params = new URLSearchParams();
+  let generation = 0;
+  let page = 1;
+
+  async function load(number = 1, notice = '') {
+    const version = ++generation;
+    const query = new URLSearchParams(params);
+    query.set('page', number);
+    status.classList.remove('error');
+    status.textContent = 'Loading…';
+    list.replaceChildren();
+    try {
+      const result = await auth.fetch(base + '?' + query);
+      if (version !== generation) return;
+      if (!result.data.length && number > 1) return load(number - 1, notice);
+      page = number;
+      const refresh = text => load(page, text);
+      list.append(...result.data.map(row => card(row, refresh)));
+      if (!result.data.length) list.append(element('p', 'No bookings found.', 'empty'));
+      paginate(list, result.pagination, load);
+      status.textContent = notice;
+    } catch (error) {
+      if (error.status === 401) return location.replace('login.html');
+      if (version !== generation) return;
+      status.classList.add('error');
+      status.textContent = error.message;
+    }
+  }
+
+  byId('refresh-bookings').addEventListener('click', () => load(page));
+  filters.addEventListener('submit', event => {
+    event.preventDefault();
+    params = new URLSearchParams([...new FormData(filters)].filter(([, value]) => value));
+    summary.textContent = params.size ? 'Filter bookings (' + params.size + ' active)' : 'Filter bookings';
+    if (compact.matches) search.open = false;
+    load();
+  });
+  filters.addEventListener('reset', () => {
+    params = new URLSearchParams();
+    summary.textContent = 'Filter bookings';
+    if (compact.matches) search.open = false;
+    load();
+  });
+  return id => {
+    search.hidden = Boolean(id);
+    search.open = !id && !compact.matches;
+    byId('all-bookings').hidden = !id;
+    if (id) {
+      params = new URLSearchParams({ id });
+      load();
+    } else filters.reset();
+  };
+}

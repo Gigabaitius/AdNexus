@@ -7,7 +7,7 @@ const money = Joi.number().strict().positive().precision(2).max(99999999.99);
 const currency = Joi.string().valid('USD', 'EUR', 'GBP', 'RUB').required();
 const date = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom((value, helpers) => {
   const day = new Date(value + 'T00:00:00Z');
-  return Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== value
+  return value.startsWith('0000') || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== value
     ? helpers.error('any.invalid') : value;
 }).required();
 
@@ -47,6 +47,29 @@ exports.send = Joi.object({
   message: Joi.string().trim().max(1000).allow('').default('')
 });
 
+const page = Joi.number().integer().min(1).max(1000000).default(1);
+exports.history = Joi.object({ page });
+exports.bookingList = Joi.object({
+  page, id: id.optional(),
+  role: Joi.string().valid('advertiser', 'publisher'),
+  status: Joi.string().valid('confirmed', 'pending', 'cancelled', 'ongoing', 'past'),
+  from: date.optional(),
+  to: date.optional()
+}).custom((query, helpers) => query.from && query.to && query.from > query.to
+  ? helpers.message({ custom: 'End date cannot precede start date' }) : query);
+
+exports.bookingId = Joi.object({ bookingId: id });
+exports.change = Joi.object({
+  kind: Joi.string().valid('reschedule', 'cancel').required(),
+  previous_id: id.allow(null),
+  start_date: Joi.when('kind', { is: 'reschedule', then: date, otherwise: Joi.forbidden() }),
+  note: Joi.string().trim().max(500).allow('').default('')
+});
+exports.answer = Joi.object({
+  change_id: id,
+  decision: Joi.string().valid('approved', 'declined', 'withdrawn').required()
+});
+
 exports.requestId = Joi.object({ requestId: id });
 exports.propose = Joi.object({
   previous_id: id.allow(null),
@@ -61,5 +84,5 @@ exports.block = Joi.object({ day: date, blocked: Joi.boolean().strict().required
 exports.decision = Joi.object({ status: Joi.string().valid('accepted', 'declined').required() });
 exports.inbox = Joi.object({
   box: Joi.string().valid('incoming', 'sent').required(),
-  page: Joi.number().integer().min(1).max(1000000).default(1)
+  page
 });

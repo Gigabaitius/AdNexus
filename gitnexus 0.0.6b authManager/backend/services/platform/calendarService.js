@@ -15,17 +15,18 @@ function inRange(day, range) {
   return day >= start.slice(0, 10) && day <= end.slice(0, 10);
 }
 
-async function availability(id, start, end) {
+async function availability(id, start, end, excludeBooking = null) {
   const row = await database.get(`SELECT av.availability_type, av.availability_schedule,
       av.advance_booking_days, av.max_booking_duration_days, av.blackout_dates, av.booked_dates,
       pp.minimum_duration_days, pp.minimum_budget,
       ARRAY(SELECT to_char(day, 'YYYY-MM-DD') FROM platform_blocked_days
         WHERE platform_id = p.id AND day BETWEEN $2 AND $3) AS blocked,
       (SELECT coalesce(json_agg(json_build_object('start', start_date, 'end', end_date)), '[]')
-        FROM campaign_platforms WHERE platform_id = p.id AND status NOT IN ('cancelled','rejected')
+        FROM campaign_platforms WHERE platform_id = p.id AND id IS DISTINCT FROM $4::int
+        AND status NOT IN ('cancelled','rejected')
         AND start_date <= $3 AND end_date >= $2) AS reserved
     ${offer.joins} JOIN platform_availability av ON av.platform_id = p.id
-    WHERE p.id = $1 AND ${offer.published}`, [id, start, end]);
+    WHERE p.id = $1 AND ${offer.published}`, [id, start, end, excludeBooking]);
   if (!row) throw new NotFoundError('Platform unavailable');
 
   const first = iso(Date.parse(today()) + (row.advance_booking_days ?? 1) * dayMs);
@@ -55,17 +56,17 @@ async function availability(id, start, end) {
     max_days: Math.min(366, row.max_booking_duration_days || 366), minimum_budget: row.minimum_budget, days };
 }
 
-async function month(id, month = today().slice(0, 7)) {
+async function month(id, month = today().slice(0, 7), excludeBooking) {
   const start = month + '-01';
   const date = new Date(start);
   date.setUTCMonth(date.getUTCMonth() + 1, 0);
-  return availability(id, start, iso(date));
+  return availability(id, start, iso(date), excludeBooking);
 }
 
-async function check(id, start, end) {
+async function check(id, start, end, excludeBooking) {
   const count = dayCount(start, end);
   if (count < 1 || count > 366) throw new ValidationError('Choose between 1 and 366 days');
-  const calendar = await availability(id, start, end);
+  const calendar = await availability(id, start, end, excludeBooking);
   if (count < calendar.min_days || count > calendar.max_days) {
     throw new ValidationError(`Choose between ${calendar.min_days} and ${calendar.max_days} days`);
   }

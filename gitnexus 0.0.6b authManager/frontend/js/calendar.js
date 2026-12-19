@@ -4,7 +4,7 @@ import { button, element } from './listing.js';
 const today = () => new Date().toISOString().slice(0, 10);
 const labels = { booked: 'Booked', blocked: 'Blocked', closed: 'Closed', available: 'Available', too_soon: 'Unavailable' };
 
-export function calendar(id, { owner = false, start = today(), end, pick, range } = {}) {
+export function calendar(id, { owner = false, start = today(), end, pick, range, bookingId } = {}) {
   const panel = element('details', null, 'calendar');
   const title = element('strong');
   const grid = element('div', null, 'month-grid');
@@ -21,7 +21,8 @@ export function calendar(id, { owner = false, start = today(), end, pick, range 
     legend.append(element('span', key === 'closed' ? 'Unavailable' : labels[key], key));
   }
   panel.append(element('summary', owner ? 'Manage availability' : 'Availability calendar'), nav, grid, legend, message);
-  const url = '/api/platforms/' + id + '/availability';
+  const url = bookingId ? '/api/campaigns/bookings/' + bookingId + '/availability'
+    : '/api/platforms/' + id + '/availability';
   const first = (start < today() ? today() : start).slice(0, 7);
   const month = new Date(first + '-01');
   let busy = false;
@@ -80,7 +81,7 @@ export function calendar(id, { owner = false, start = today(), end, pick, range 
       const headings = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(day => element('b', day));
       grid.replaceChildren(...headings, ...data.days.map(cell));
       highlight();
-      const hint = owner ? 'Select a day to block or reopen it.' : pick ? 'Select the first and last day.' : '';
+      const hint = bookingId ? 'Select a new start date.' : owner ? 'Select a day to block or reopen it.' : pick ? 'Select the first and last day.' : '';
       message.textContent = `${data.min_days}–${data.max_days} days · UTC. ${hint}`;
       if (change) grid.querySelector('[title$="' + change.day + '"]')?.focus({ preventScroll: true });
     } catch (error) {
