@@ -1,54 +1,18 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
-const { Client } = require('pg');
-
-// Never migrate, truncate or drop the application's database in this suite.
-const name = 'adnexus_test_' + crypto.randomBytes(10).toString('hex');
-Object.assign(process.env, {
-  NODE_ENV: 'test',
-  DB_NAME: name,
-  SECRET_KEY: crypto.randomBytes(32).toString('hex'),
-  JWT_REFRESH_SECRET: crypto.randomBytes(32).toString('hex'),
-  ADMIN_USERNAME: 'DemoAdmin',
-  ADMIN_EMAIL: 'admin@example.com',
-  ADMIN_PASSWORD: 'Temporary7!'
-});
-const { database } = require('../backend/config/database');
-const { startServer } = require('../backend/server');
+const { start, stop, database } = require('../testing/app');
 const { runMigrations } = require('../backend/migrations/migrationRunner');
-const maintenance = new Client({
-  host: process.env.DB_HOST || 'localhost',
-  port: Number(process.env.DB_PORT || 5432),
-  database: 'postgres',
-  user: process.env.DB_USER || 'postgres',
-  password: process.env.DB_PASSWORD,
-  ssl: process.env.DB_SSL === 'true'
-});
-let created = false;
-let server;
+
 let base;
-
 before(async () => {
-  await maintenance.connect();
-  await maintenance.query('CREATE DATABASE ' + name);
-  created = true;
-  server = await startServer(0);
-  base = 'http://127.0.0.1:' + server.address().port;
+  base = await start();
+  const response = await api('register', { body: { ...credentials, username: 'Member', email: 'member@example.com' } });
+  assert.equal(response.status, 201);
 });
-
-after(async () => {
-  if (server) await new Promise(resolve => server.close(resolve));
-  await database.close();
-  try {
-    if (created) await maintenance.query('DROP DATABASE ' + name);
-  } finally {
-    await maintenance.end();
-  }
-});
+after(stop);
 
 const credentials = { username: 'Alice', email: 'alice@example.com', password: 'Temporary7!' };
-const login = { usernameOrEmail: credentials.username, password: credentials.password };
+const login = { usernameOrEmail: 'Member', password: credentials.password };
 
 async function api(action, { body, token, cookie, browser, method } = {}) {
   const headers = { 'Content-Type': 'application/json' };
@@ -65,7 +29,7 @@ test('migration rerun preserves existing users and applies each file once', asyn
   await runMigrations();
   const row = await database.get("SELECT count(*)::int AS n FROM migrations WHERE filename = '001_refresh_tokens.sql'");
   assert.equal(row.n, 1);
-  assert.equal((await database.get('SELECT username FROM users')).username, 'DemoAdmin');
+  assert.equal((await database.get("SELECT username FROM users WHERE username = 'DemoAdmin'")).username, 'DemoAdmin');
 });
 
 test('public entry points and marketplace search respond', async () => {
@@ -114,7 +78,7 @@ test('only one concurrent rotation succeeds, logout invalidates both tokens', as
 
 test('web login uses an HttpOnly cookie and rotates it without leaking it to JS', async () => {
   const web = { browser: true, body: {} };
-  const first = await api('login', { ...web, body: { ...login, usernameOrEmail: credentials.email } });
+  const first = await api('login', { ...web, body: { ...login, usernameOrEmail: 'member@example.com' } });
   assert.equal(first.status, 200);
   assert.match(first.cookie, /HttpOnly/);
   assert.match(first.cookie, /SameSite=Strict/);
@@ -191,7 +155,9 @@ test('profile edits persist, validation and ownership apply, changed contact los
 });
 
 test('session management is limited to the owner and keeps the current session active', async () => {
-  const body = { ...login, usernameOrEmail: 'Publisher' };
+  const created = await api('register', { body: { ...credentials, username: 'Devices', email: 'devices@example.com' } });
+  assert.equal(created.status, 201);
+  const body = { ...login, usernameOrEmail: 'Devices' };
   const first = await api('login', { body });
   const second = await api('login', { body });
   const token = first.data.accessToken;

@@ -8,3 +8,5 @@ node_modules/
 *.db-*
 *.sqlite*
 coverage/
+test-results/
+playwright-report/

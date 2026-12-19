@@ -1,0 +1,64 @@
+const { test: base, expect } = require('@playwright/test');
+const { randomUUID } = require('node:crypto');
+
+const test = base.extend({
+  origin: [async ({}, use) => {
+    const app = require('../testing/app');
+    try {
+      await use(await app.start());
+    } finally {
+      await app.stop();
+    }
+  }, { scope: 'worker' }],
+  baseURL: async ({ origin }, use) => use(origin),
+  // Only test against the local server. Skip third-party scripts in the legacy admin page.
+  browserChecks: [async ({ context, origin }, use) => {
+    const errors = [];
+    context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+    context.on('response', r => {
+      if (r.status() >= 500) errors.push(r.status() + ' ' + new URL(r.url()).pathname);
+    });
+    context.on('request', r => {
+      const url = new URL(r.url());
+      if (url.searchParams.has('password')) errors.push('Password found in a URL');
+    });
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    await use();
+    expect(errors).toEqual([]);
+  }, { auto: true }]
+});
+
+const password = 'Temporary7!';
+const unique = prefix => prefix + randomUUID().replaceAll('-', '').slice(0, 10);
+
+async function menu(page, action) {
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  const toggle = nav.getByRole('button', { name: 'Menu' });
+  await expect(nav).toBeVisible();
+  if (await toggle.isVisible()) await toggle.click();
+  await nav.getByText(action, { exact: true }).click();
+}
+
+async function register(page, username = unique('Person')) {
+  await page.goto('/pages/register.html');
+  await page.getByLabel('Username').fill(username);
+  await page.getByLabel('Email').fill(username + '@example.com');
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.locator('#username')).toHaveText(username);
+  return username;
+}
+
+async function login(page, name, secret = password) {
+  await page.goto('/pages/login.html');
+  await page.getByLabel('Username or email').fill(name);
+  await page.getByLabel('Password').fill(secret);
+  await page.getByRole('button', { name: 'Log in' }).click();
+}
+
+async function fits(page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+}
+
+module.exports = { test, expect, register, login, menu, password, unique, fits };
