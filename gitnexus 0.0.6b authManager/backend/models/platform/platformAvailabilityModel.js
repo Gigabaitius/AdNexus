@@ -4,7 +4,7 @@
  * @requires models/BaseModel
  */
 
-const BaseModel = require('../BaseModel');
+const BaseModel = require('../baseModel');
 const { ValidationError, NotFoundError, BusinessError } = require('../../utils/errors');
 const logger = require('../../utils/logger');
 const { MODEL_LIMITS, STATUS, RANGES, PAGINATION } = require('../../constants');

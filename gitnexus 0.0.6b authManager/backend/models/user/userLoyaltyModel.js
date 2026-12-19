@@ -3,7 +3,7 @@
  * Модель для работы с системой лояльности
  */
 
-const BaseModel = require('../BaseModel');
+const BaseModel = require('../baseModel');
 const { ValidationError, BusinessError, NotFoundError } = require('../../utils/errors');
 const logger = require('../../utils/logger');
 const { MODEL_LIMITS, LOYALTY_LEVELS } = require('../../constants');

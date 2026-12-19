@@ -3,10 +3,10 @@
  * Authentication Service - handles user authentication and registration
  */
 
-const bcrypt = require('bcrypt');
+const { database } = require('../../config/database');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const logger = require('../../utils/logger');
+const bcrypt = require('bcrypt');
 const { ValidationError, AuthenticationError, BusinessError } = require('../../utils/errors');
 const UserModel = require('../../models/user/userModel');
 const UserProfileModel = require('../../models/user/userProfileModel');
@@ -18,279 +18,79 @@ const { SYSTEM } = require('../../constants');
 
 class AuthService {
 
-  /** Register new user
-   * @param {Object} userData - Registration data
-   * @returns {Promise<Object>} Created user data
-   */
-  static async register(userData) {
-    const { username, email, password, is_admin = false, is_moderator = false } = userData;
-
-    try {
-      // Проверяем существование пользователя ДО начала транзакции
-      const existingByEmail = await UserModel.findByEmail(email);
-      if (existingByEmail) {
-        throw new ValidationError('Email already registered');
+  static async register({ username, email, password, is_admin, is_moderator }, info, signIn = true) {
+    return database.withTransaction(async () => {
+      const user = await UserModel.create({ username, email, password, is_admin, is_moderator });
+      // The baseline trigger creates these records. Support databases without that trigger too.
+      if (!await UserProfileModel.findByUserId(user.id)) await UserProfileModel.create({ user_id: user.id });
+      if (!await UserFinanceModel.findByUserId(user.id)) await UserFinanceModel.create(user.id);
+      if (!await UserLoyaltyModel.findByUserId(user.id)) {
+        await UserLoyaltyModel.create({ user_id: user.id, referral_code: this.generateReferralCode(username) });
       }
-
-      const existingByUsername = await UserModel.findByUsername(username);
-      if (existingByUsername) {
-        throw new ValidationError('Username already taken');
-      }
-
-      // Создаем пользователя
-      const user = await UserModel.create({
-        username,
-        email,
-        password,
-        is_admin,
-        is_moderator
-      });
-
-      try {
-        // Создаем связанные записи
-        await Promise.all([
-          UserProfileModel.create({ user_id: user.id }),
-          UserFinanceModel.create(user.id),
-          UserLoyaltyModel.create({
-            user_id: user.id,
-            referral_code: this.generateReferralCode(username)
-          })
-        ]);
-      } catch (error) {
-        // Если не удалось создать связанные записи, удаляем пользователя
-        logger.error('Failed to create related records, rolling back user creation', {
-          userId: user.id,
-          error: error.message
-        });
-
-        // Удаляем пользователя
-        try {
-          await UserModel.delete(user.id);
-        } catch (deleteError) {
-          logger.error('Failed to rollback user creation', {
-            userId: user.id,
-            error: deleteError.message
-          });
-        }
-
-        throw new Error('Failed to create user profile. Please try again.');
-      }
-      // Создаем токен подтверждения email
-      let verificationToken;
-      try {
-        verificationToken = await UserVerificationModel.createToken(
-          user.id,
-          'email'
-        );
-      } catch (error) {
-        logger.warn('Failed to create verification token', {
-          userId: user.id,
-          error: error.message
-        });
-      }
-
-      // Генерируем JWT токен
-      const tokens = this.generateTokens(user);
-
-      return {
-        success: true,
-        user: UserModel.sanitizeUser(user),
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-        verificationToken: verificationToken?.token
-      };
-    } catch (error) {
-      logger.error('Registration error:', error);
-      throw error;
-    }
+      await UserVerificationModel.createToken(user.id, 'email');
+      return signIn ? this.startSession(user, info) : { user };
+    });
   }
 
-  /** Login user
-   * @param {string} email - Email
-   * @param {string} password - Password
-   * @returns {Promise<Object>} Login result with tokens
-   */
-  static async login(usernameOrEmail, password, clientInfo = {}) {
-    try {
-      const isEmail = usernameOrEmail.includes('@'); //проверка, введён email или username
-      let user;
-      if (isEmail) {
-        user = await UserModel.findByEmail(usernameOrEmail);
-      }
-      else {
-        user = await UserModel.findByUsername(usernameOrEmail);
-      }
-      if (!user) {
-        logger.warn('Login attempt with unknown credentials', { usernameOrEmail });
-        throw new AuthenticationError('Invalid credentials');
-      }
-      if (user.status === 'banned') {
-        logger.warn('Login attempt by banned user', { userId: user.id });
-        throw new BusinessError('Account is banned', {
-          reason: user.ban_reason,
-          until: user.banned_until
-        });
-      }
-      const isValidPassword = await UserModel.verifyPassword(user, password);
-      if (!isValidPassword) {
-        logger.warn('Login attempt with wrong password', { userId: user.id });
-        throw new AuthenticationError('Invalid credentials');
-      }
-
-      //TODO: сбор информации о клиенте
-
-      // Токены, access token возвращается во фронтенд, вместе с ним идет uniqueRefreshTokenId для последующего опознания, refresh token хэшированный в БД
-      const tokens = this.generateTokens(user); //return { accessToken, refreshToken };
-      const refreshTokenData = await RefreshTokenModel.createRefreshToken(user.id, tokens.refreshToken, clientInfo);
-      
-      // Обновляем последний вход
-      await UserModel.updateLastLogin(user.id);
-      logger.info('User logged in', {
-        userId: user.id,
-        username: user.username,
-        token: refreshTokenData.refreshToken
-      });
-
-      return {
-        user: this.sanitizeUser(user),
-        accessToken: tokens.accessToken, 
-        refreshToken: refreshTokenData.refreshToken
-      };
-    } catch (error) {
-      if (error instanceof AuthenticationError || error instanceof BusinessError) {
-        throw error;
-      }
-      logger.error('Login error', { usernameOrEmail, error: error.message });
-      throw new Error('Login failed');
+  static async login(usernameOrEmail, password, info) {
+    const user = usernameOrEmail.includes('@')
+      ? await UserModel.findByEmail(usernameOrEmail)
+      : await UserModel.findByUsername(usernameOrEmail);
+    if (!user || user.status !== 'active' || !await UserModel.verifyPassword(user, password)) {
+      throw new AuthenticationError('Invalid credentials');
     }
+    return database.withTransaction(async () => {
+      const updated = await UserModel.updateLastLogin(user.id);
+      return this.startSession(updated, info);
+    });
   }
 
-  /** Refresh access token
-   * @param {string} refreshToken - Current refresh token
-   * @returns depending on  SYSTEM.ENABLE_TOKEN_ROTATION state
-   * @returns {Promise<Object>} Access + refresh tokens || Access token
-   */
-  static async refreshAccessToken(refreshToken, clientInfo = {}) { //TODO: сбор информации о клиенте
+  static async startSession(user, info) {
+    const refreshToken = this.generateRefreshToken(user);
+    const session = await RefreshTokenModel.createRefreshToken(user.id, refreshToken, info);
+    return {
+      user: UserModel.sanitizeUser(user),
+      accessToken: this.generateAccessToken(user, session.token_unique_id),
+      refreshToken
+    };
+  }
+
+  static async refreshAccessToken(refreshToken) {
+    let decoded;
     try {
-      
-      let decoded;
-      try {
-        decoded = jwt.verify(refreshToken, SYSTEM.JWT_REFRESH_SECRET);
-      } catch (jwtError) {
-        // 💡 Специфичные ошибки JWT
-        if (jwtError.name === 'TokenExpiredError') {
-          throw new AuthenticationError('Refresh token expired');
-        }
-        if (jwtError.name === 'JsonWebTokenError') {
-          throw new AuthenticationError('Invalid refresh token');
-        }
-        throw jwtError;
-      }
-
-      const tokenRecord = await RefreshTokenModel.findByToken(refreshToken);
-      if (!tokenRecord) {
-        logger.warn('Valid JWT but not in database', { userId: decoded.id });
-        throw new AuthenticationError('Token not found');
-      }
-
+      decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET, { algorithms: ['HS256'] });
+    } catch {
+      throw new AuthenticationError('Invalid or expired session');
+    }
+    return database.withTransaction(async () => {
       const user = await UserModel.findById(decoded.id);
-      if (!user) {
-        throw new Error('User not found');
-      }
-      if (user.status !== 'active') {
-        throw new Error('Account not active');
-      }
-
-      if (SYSTEM.ENABLE_TOKEN_ROTATION) { //TODO: запилить отправку ID при ротации
-        
-        const newTokens = this.generateTokens(user); // Генерируем НОВУЮ пару токенов
-
-        const newRefreshTokenRecord = await RefreshTokenModel.rotateToken( // Ротация: создаём новый refresh token и инвалидируем старый
-          refreshToken,
-          newTokens.refreshToken,
-          clientInfo
-        );
-
-        await RefreshTokenModel.markAsUsed(tokenRecord.token_unique_id); // Обновляем last_used_at для старого токена перед ротацией
-
-        logger.info('Tokens refreshed with rotation', {
-          userId: user.id,
-          oldTokenId: tokenRecord.token_unique_id
-        });
-
-        return {
-          accessToken: newTokens.accessToken,
-          refreshToken: newTokens.refreshToken
-        };
-
-      } else {
-        // Простое обновление: только новый access token
-        const newAccessToken = this.generateAccessToken(user);
-
-        // Отмечаем использование refresh токена
-        await RefreshTokenModel.markAsUsed(tokenRecord.token);
-
-        logger.info('Access token refreshed', { userId: user.id });
-
-        return {
-          accessToken: newAccessToken,
-          refreshToken: refreshToken
-        };
-      }
-
-    } catch (error) {
-      // 🎓 Логируем для безопасности
-      logger.error('Token refresh failed', {
-        error: error.message,
-        type: error.constructor.name
-      });
-
-      // Пробрасываем правильную ошибку
-      if (error instanceof AuthenticationError) {
-        throw error;
-      }
-
-      throw new AuthenticationError('Token refresh failed');
-    }
+      if (!user || user.status !== 'active') throw new AuthenticationError('Account unavailable');
+      const next = this.generateRefreshToken(user);
+      const session = await RefreshTokenModel.rotateToken(user.id, refreshToken, next);
+      if (!session) throw new AuthenticationError('Session expired');
+      return {
+        accessToken: this.generateAccessToken(user, session.token_unique_id),
+        refreshToken: next
+      };
+    });
   }
 
   static async logout(refreshToken) {
-    try {
-      // Инвалидируем refresh token
-      await RefreshTokenModel.revoke(refreshToken);
-
-      logger.info('User logged out successfully');
-      return true;
-    } catch (error) {
-      logger.error('Logout error:', error);
-      // Даже если ошибка - считаем logout успешным
-      return true;
-    }
+    if (refreshToken) await RefreshTokenModel.revoke(refreshToken);
   }
 
-  static async logoutFromAllDevices(refreshToken) {
-    try {
-      // инвалидировать ВСЕ токены пользователя
-      const decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
-      await RefreshTokenModel.revokeAllUserTokens(decoded.id);
-
-      logger.info('User logged out successfully');
-      return true;
-    } catch (error) {
-      logger.error('Logout error:', error);
-      // Даже если ошибка - считаем logout успешным
-      return true;
-    }
+  static async logoutFromAllDevices(userId) {
+    await RefreshTokenModel.revokeAllUserTokens(userId);
   }
 
   /** Generate access token
    * @param {Object} user - User data
    * @returns {string} JWT access token
    */
-  static generateAccessToken(user) {
-    console.log(`Access token expires in ${SYSTEM.JWT_ACCESS_EXPIRY}`);
+  static generateAccessToken(user, sid) {
     return jwt.sign(
       {
+        sid,
         id: parseInt(user.id),
         username: user.username,
         email: user.email,
@@ -298,7 +98,7 @@ class AuthService {
         is_moderator: Boolean(user.is_moderator)
       },
       process.env.SECRET_KEY,
-      { expiresIn: SYSTEM.JWT_ACCESS_EXPIRY }
+      { expiresIn: SYSTEM.JWT_ACCESS_EXPIRY, jwtid: crypto.randomUUID() }
     );
   }
 
@@ -309,8 +109,8 @@ class AuthService {
   static generateRefreshToken(user) {
     return jwt.sign(
       { id: parseInt(user.id) },
-      process.env.JWT_REFRESH_SECRET || process.env.SECRET_KEY,
-      { expiresIn: SYSTEM.JWT_REFRESH_EXPIRY }
+      process.env.JWT_REFRESH_SECRET,
+      { expiresIn: SYSTEM.JWT_REFRESH_EXPIRY, jwtid: crypto.randomUUID() }
     );
   }
 
@@ -414,16 +214,6 @@ class AuthService {
     await UserVerificationModel.deleteForUser(tokenData.user_id, 'password_reset');
 
     return true;
-  }
-
-  /** Generate tokens
-   * @param {Object} user - User object
-   * @returns {Object} Access and refresh tokens
-   */
-  static generateTokens(user) {
-    const accessToken = this.generateAccessToken(user);
-    const refreshToken = this.generateRefreshToken(user);
-    return { accessToken, refreshToken };
   }
 
   /** Sanitize user object

@@ -1,6 +1,6 @@
 // *project*/backend/models/tagModel.js
 
-const BaseModel = require('./BaseModel');
+const BaseModel = require('./baseModel');
 const { MODEL_LIMITS, PAGINATION } = require('../constants');
 
 /**

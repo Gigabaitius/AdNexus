@@ -4,7 +4,7 @@
  * @requires models/BaseModel
  */
 
-const BaseModel = require('../BaseModel');
+const BaseModel = require('../baseModel');
 const { ValidationError, NotFoundError } = require('../../utils/errors');
 const logger = require('../../utils/logger');
 const { MODEL_LIMITS, STATUS, RANGES, PAGINATION } = require('../../constants');
@@ -469,7 +469,14 @@ class PlatformModel extends BaseModel {
     }
 
     // Дополнительные фильтры через JOIN с другими таблицами
-    let joins = '';
+    const sortColumns = new Map([
+      ['quality_score', 'perf.quality_score'], ['created_at', 'p.created_at'],
+      ['name', 'p.name'], ['updated_at', 'p.updated_at'], ['published_at', 'p.published_at']
+    ]);
+    const sortColumn = sortColumns.get(orderBy) || 'p.created_at';
+    const direction = orderDir === 'ASC' ? 'ASC' : 'DESC';
+    let joins = sortColumn === 'perf.quality_score'
+      ? ' LEFT JOIN platform_performance perf ON p.id = perf.platform_id' : '';
 
     if (minAudience || maxAudience) {
       joins += ' JOIN platform_audience pa ON p.id = pa.platform_id';
@@ -510,7 +517,7 @@ class PlatformModel extends BaseModel {
       ${joins}
       WHERE ${whereClause}
       ORDER BY ${query ? `ts_rank(p.fts_vector, plainto_tsquery('english', $1)) DESC,` : ''} 
-               p.${orderBy} ${orderDir}
+               ${sortColumn} ${direction} NULLS LAST, p.id
       LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
     `;
 

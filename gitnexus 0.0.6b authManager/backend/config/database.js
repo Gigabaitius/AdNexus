@@ -5,9 +5,10 @@
  * @requires dotenv
  */
 
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { Pool } = require('pg');
 const path = require('path');
-require('dotenv').config();
+require('dotenv').config({ path: [path.join(__dirname, '../.env'), '.env'], quiet: true });
 const logger = require('../utils/logger');
 const { DATABASE } = require('../constants/index');
 
@@ -20,7 +21,7 @@ const poolConfig = {
   database: process.env.DB_NAME || 'adnexus',
   user: process.env.DB_USER || 'postgres',
   password: process.env.DB_PASSWORD,
-  ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+  ssl: process.env.DB_SSL === 'true',
   max: DATABASE.POOL_MAX_CLIENTS, // Заменено 20
   idleTimeoutMillis: DATABASE.POOL_IDLE_TIMEOUT, // Заменено 30000
   connectionTimeoutMillis: DATABASE.POOL_CONNECTION_TIMEOUT, // Заменено 2000
@@ -32,6 +33,7 @@ const poolConfig = {
 class Database {
   constructor(config) {
     this.pool = new Pool(config);
+    this.context = new AsyncLocalStorage();
     this.connected = false;
     
     // Обработка ошибок пула
@@ -65,10 +67,10 @@ class Database {
    */
   async all(sql, params = []) {
     try {
-      const result = await this.pool.query(sql, params);
+      const result = await (this.context.getStore() ?? this.pool).query(sql, params);
       return result.rows;
     } catch (err) {
-      logger.error('Database query error:', { sql, params, error: err.message });
+      logger.error('Database query error:', { code: err.code });
       throw err;
     }
   }
@@ -81,10 +83,10 @@ class Database {
    */
   async get(sql, params = []) {
     try {
-      const result = await this.pool.query(sql, params);
+      const result = await (this.context.getStore() ?? this.pool).query(sql, params);
       return result.rows[0];
     } catch (err) {
-      logger.error('Database query error:', { sql, params, error: err.message });
+      logger.error('Database query error:', { code: err.code });
       throw err;
     }
   }
@@ -97,7 +99,7 @@ class Database {
    */
   async run(sql, params = []) {
     try {
-      const result = await this.pool.query(sql, params);
+      const result = await (this.context.getStore() ?? this.pool).query(sql, params);
       
       // Эмуляция SQLite интерфейса для совместимости
       return {
@@ -105,8 +107,25 @@ class Database {
         changes: result.rowCount
       };
     } catch (err) {
-      logger.error('Database query error:', { sql, params, error: err.message });
+      logger.error('Database query error:', { code: err.code });
       throw err;
+    }
+  }
+
+  // Keep all model calls within this operation on the same connection.
+  async withTransaction(operation) {
+    if (this.context.getStore()) return operation();
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await this.context.run(client, operation);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
     }
   }
 

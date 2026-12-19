@@ -1,80 +1,48 @@
-const BaseModel = require('../BaseModel');
-const { ValidationError, NotFoundError } = require('../../utils/errors');
+const BaseModel = require('../baseModel');
+const { NotFoundError } = require('../../utils/errors');
 const crypto = require('crypto');
 const logger = require('../../utils/logger');
-const { SYSTEM, MODEL_LIMITS } = require('../../constants');
+const { MODEL_LIMITS } = require('../../constants');
 
 class RefreshTokenModel extends BaseModel {
     static tableName = 'user_refresh_tokens';
 
 
-    /**
-     * Создаёт новый refresh token
-     * @param {number} userId - ID пользователя
-     * @param {string} token - Оригинальный JWT токен
-     * @param {Object} info - Дополнительная информация
-     * @returns {Promise<Object>} Созданная запись
-     */
+    static hash(token) {
+        return crypto.createHash('sha256').update(token).digest('hex');
+    }
+
     static async createRefreshToken(userId, token, info = {}) {
-        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-        const tokenUniqueId = crypto.randomBytes(16).toString('hex');
+        return super.create({
+            user_id: userId,
+            token: this.hash(token),
+            token_unique_id: crypto.randomBytes(16).toString('hex'),
+            expires_at: new Date(Date.now() + MODEL_LIMITS.USER.REFRESH_TOKEN_DURATION),
+            is_revoked: false,
+            ip_address: info.ipAddress || null,
+            device_info: JSON.stringify({ userAgent: info.userAgent || null })
+        });
+    }
 
-        const createdAt = new Date();
-        console.log(`RToken created at: ${createdAt}`);
-        const expiresAt = new Date(createdAt.getTime() + MODEL_LIMITS.USER.REFRESH_TOKEN_DURATION);
-        console.log(`RToken expires at: ${expiresAt}`);
-        const ip_address = info.ip_address;
+    // Only one concurrent request can exchange a given refresh token.
+    static async rotateToken(userId, oldToken, newToken) {
+        return this.safeQuery('get', `
+            UPDATE user_refresh_tokens
+            SET token = $1, last_used_at = now(), expires_at = $2
+            WHERE user_id = $3 AND token = $4 AND NOT is_revoked AND expires_at > now()
+            RETURNING token_unique_id`, [
+                this.hash(newToken), new Date(Date.now() + MODEL_LIMITS.USER.REFRESH_TOKEN_DURATION),
+                userId, this.hash(oldToken)
+            ]);
+    }
 
-        // 📱 Подготовка device_info для JSON поля
-        const deviceInfo = {
-            userAgent: info.userAgent || null,
-            browser: info.browser || null,
-            os: info.os || null,
-            device: info.device || null,
-            // Можно парсить User-Agent здесь с помощью библиотеки
-        };
-
-        try {
-            const created = await super.create({
-                user_id: userId,
-                token: tokenHash,
-                expires_at: expiresAt.toISOString(),
-                is_revoked: false,
-                device_info: JSON.stringify(deviceInfo),
-                ip_address: info.ipAdress || null, //TODO: разобраться с IP
-                token_unique_id: tokenUniqueId
-            });
-
-            logger.info(`Refresh token created`, {
-                userId,
-                tokenUniqueId,
-                expires_at: expiresAt.toISOString(),
-                deviceInfo: deviceInfo.userAgent
-            })
-
-            return {
-                id: created.id,
-                userId: created.user_id,
-                refreshToken: token,
-                expiresAt: created.expires_at,
-                deviceInfo: created.device_info
-            }
-        }
-        catch (error) {
-            logger.error('Failed to create refresh token',
-                {
-                    userId,
-                    error: error.message,
-                    stack: error.stack
-                });
-
-            // 🎯 Специфичные ошибки для лучшего debugging
-            if (error.code === '23505') {  // unique_violation
-                throw new ValidationError('Token already exists');
-            }
-
-            throw error;
-        }
+    static async sessionUser(userId, sessionId) {
+        return this.safeQuery('get', `
+            SELECT u.id, u.id AS user_id, u.email, u.username,
+                   u.is_admin::boolean AS is_admin, u.is_moderator::boolean AS is_moderator
+            FROM users u JOIN user_refresh_tokens t ON t.user_id = u.id
+            WHERE u.id = $1 AND t.token_unique_id = $2 AND u.status = 'active'
+              AND NOT t.is_revoked AND t.expires_at > now()`, [userId, sessionId]);
     }
 
     /**
@@ -83,7 +51,7 @@ class RefreshTokenModel extends BaseModel {
      * @returns {Promise<Object|null>} Найденная запись
      */
     static async findByToken(token) {
-        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+        const tokenHash = this.hash(token);
         const query = `
             SELECT * FROM ${this.tableName}
             WHERE token = $1
@@ -137,7 +105,7 @@ class RefreshTokenModel extends BaseModel {
      * @returns {Promise<boolean>} Успешность операции
      */
     static async revoke(token) {
-        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+        const tokenHash = this.hash(token);
 
         const query = `
             UPDATE ${this.tableName}
@@ -148,13 +116,7 @@ class RefreshTokenModel extends BaseModel {
 
         const result = await this.safeQuery('get', query, [tokenHash]);
 
-        if (!result) {
-            throw new NotFoundError('Refresh token not found');
-        }
-
-        logger.info('Refresh token revoked', { tokenId: result.id });
-
-        return true;
+        return Boolean(result);
     }
 
     /**
@@ -235,37 +197,6 @@ class RefreshTokenModel extends BaseModel {
     }
 
     /**
-     * Получает активные сессии пользователя
-     * @param {number} oldToken - старый refreshToken
-     * @param {number} newToken - новый refreshToken
-     * @param {number} info - информация о пользователе
-     * @returns {Promise<Array>} Массив активных сессий
-     */
-    static async rotateToken(oldToken, newToken, info = {}) {
-        
-        const oldDatabaseToken = await this.findByToken(oldToken); // 1. Найди старый токен
-        if (!oldDatabaseToken) {
-            throw new NotFoundError(`Token not found`);
-        }
-        
-        if (oldDatabaseToken.is_revoked) { // 2. Проверь, что он активен
-            throw new ValidationError('Old token is revoked already');
-        }
-        
-        const newDatabaseToken = await this.createRefreshToken(oldDatabaseToken.user_id, newToken, info); // 3. Создай новый токен с тем же userId
-        
-        await this.revoke(oldToken); // 4. Инвалидируй старый
-        logger.info(`Refresh token rotated`, {
-            userId: newDatabaseToken.userId,
-            tokenUniqueId: newDatabaseToken.tokenUniqueId,
-            expires_at: newDatabaseToken.expiresAt,
-            deviceInfo: newDatabaseToken.deviceInfo.userAgent
-        });
-        
-        return newDatabaseToken; // 5. Верни новую запись
-    }
-
-    /**
  * Получить все активные сессии пользователя
  * @param {number} userId - ID пользователя
  * @returns {Promise<Array>} Список активных сессий
@@ -305,7 +236,9 @@ class RefreshTokenModel extends BaseModel {
         }
 
         // Инвалидируем по хешу
-        await RefreshTokenModel.revokeByRecord(tokenRecord);
+        await this.safeQuery('run',
+            'UPDATE user_refresh_tokens SET is_revoked = true WHERE id = $1 AND user_id = $2',
+            [tokenRecord.id, userId]);
 
         logger.info('Session revoked', { userId, sessionId });
         return true;

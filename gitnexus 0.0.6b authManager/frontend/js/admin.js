@@ -1,215 +1,22 @@
 // *project*\frontend\js\admin.js - Логика админ-панели для управления пользователями и кампаниями
 
 
-let isRefreshing = false;
-let failedQueue = [];
-let userData = updateUserData(getToken());
-// Базовый URL API (измените на production URL или используйте .env)
-const API_URL = "http://localhost:3000"; // Порт бэкенда (Express сервер)
+// Keep global handlers for the existing inline admin controls.
+let userData;
+const session = import('./authManager.js').then(module => module.default);
 
-function updateUserData(token) {
-  if (!token) {
-    console.warn('No token found');
-    return null;
-  }
-  try {       // Распарсить JWT токен
-    const payload = JSON.parse(atob(token.split('.')[1]));
-    console.log('Admin.js userData token payload:', payload); // debug
-
-    // Проверяем наличие необходимых полей
-    if (!payload.id || typeof payload.id !== 'number' || isNaN(payload.id)) {
-      console.error('Invalid token: malformed user ID', payload);
-      localStorage.removeItem('token'); // Очищаем невалидный токен
-      return null;
-    }
-    if (!payload.username || !payload.email) {
-      console.error('Invalid token: missing required fields', payload);
-      localStorage.removeItem('token');
-      return null;
-    }
-
-    return {
-      id: payload.id,                 // Изменено: используем id из токена
-      user_id: payload.id,            // Дублируем для совместимости
-      username: payload.username,
-      email: payload.email,
-      is_admin: payload.is_admin,     // Уже boolean из токена
-      is_moderator: payload.is_moderator  // Уже boolean из токена
-    };
-  } catch (e) {
-    console.error('Error parsing token:', e);
-    localStorage.removeItem('token'); // Убираем предположительно битый токен
-    return null;
-  }
-}
-function getToken() {
-  return localStorage.getItem("token");
-}
-function getRefreshToken() {
-  return localStorage.getItem("refreshToken");
-}
-
-// Добавляем функцию проверки авторизации
 function checkAuth() {
-  if (!userData || !userData.id) {
-    showNotification('Session expired. Please login again.', 'error');
-    setTimeout(() => {
-      window.location.href = 'login.html';
-    }, 2000);
-    return false;
-  }
-  return true;
+  return Boolean(userData?.is_admin);
 }
 
-function processQueue(error, token = null) { // Функция для обработки очереди после обновления токена
-  failedQueue.forEach(prom => { // Для каждого промиса в очереди:
-    if (error) {
-      prom.reject(error); //   Если error - reject(error)
-    } else {
-      prom.resolve(token); //   Иначе - resolve(token)
-    }
-  });
-  failedQueue = []; // Очистить очередь
-}
-
-/** Универсальная функция для выполнения fetch-запросов с обработкой ошибок
- * Выполняет fetch-запрос к API с авторизацией и обработкой ошибок.
- * @param {string} url - Относительный URL (например, '/api/campaigns')
- * @param {object} options - Опции fetch (method, headers, body)
- * @returns {Promise<object>} - JSON-ответ или throws error
- */
-async function apiFetch (url, option = {}) {
-const token = getToken();                // 1. Получить текущий токен
-  if (!token && url !== '/api/login') {
-    console.error('No token available for authenticated request');
-    showNotification('Session expired. Please login again.', 'error');
-    setTimeout(() => {
-      window.location.href = 'login.html';
-    }, 2000);
-    throw new Error('No authentication token');
-  }
-  const headers = {
-    "Content-Type": "application/json",
-    ...(token && { Authorization: `Bearer ${token}` }),
-  };
-
-  try {                                   // 2. Сделать запрос с текущим токеном
-    console.log(`Fetching: ${API_URL}${url}`); // debug
-    if (url.includes('/campaigns') && (!userData || !userData.id)) { // Проверяем userData перед запросом
-      console.error('User data not available for campaigns request', userData);
-      throw new Error('User not authenticated');
-    }
-
-    const response = await fetch(`${API_URL}${url}`, {
-      ...options,
-      headers: { ...headers, ...options.headers },
-    });
-
-    if (response.status === 401) {                                          //  3. Если response.status === 401:
-      if (isRefreshing) {                                                 //  a. Если уже идёт обновление (isRefreshing === true):
-        return new Promise((resolve, reject) => {       //  - Создать новый Promise
-          failedQueue.push({ resolve, reject });      //    - Добавить его resolve/reject в failedQueue
-        }).then(token => {
-          return apiFetch(url, options);              //  - Вернуть этот Promise (он разрешится после обновления)
-        }).catch(err => {
-          throw err;
-        });
-      } else {                                                            //    b. Если обновление не идёт:
-        isRefreshing = true;                                            //       - Установить isRefreshing = true
-        let refreshToken = getRefreshToken();
-        if (!refreshToken) {
-          const error = new Error('No refresh token available');
-          processQueue(error, null);
-          localStorage.removeItem("token");
-          throw error; // Важно выбросить ошибку
-        }
-        try {
-          console.log(`Trying to refresh access token...`);           //       - Попробовать обновить токен:
-          const refreshRes = await fetch("http://localhost:3000/api/users/refresh", { // - Сделать запрос на /api/users/refresh
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ refreshToken })
-          });
-          if (refreshRes.ok) {
-            let data;                                    //  - Если успешно:
-            try {
-              data = await refreshRes.json();
-            } catch {
-              console.error('Invalid JSON response:', refreshRes);
-              throw new Error('Server returned invalid response');
-            }
-            localStorage.setItem("token", data.tokens.accessToken); //  * Сохранить новые токены в localStorage
-            localStorage.setItem("refreshToken", data.tokens.refreshToken);
-            userData = updateUserData(data.tokens.accessToken);     //  * Обновить глобальную переменную userData
-            processQueue(null, data.tokens.accessToken);            //  * processQueue(null, data.tokens.accessToken)
-            return apiFetch(url, options);                          //  * Повторить оригинальный запрос с новым токеном
-          } else {
-            const error = new Error('Refresh failed!');             //  - Если неуспешно:
-            processQueue(error, null);                              //  * processQueue(error)
-            localStorage.removeItem("token");                       //   * Очистить токены
-            localStorage.removeItem("refreshToken");
-            window.location.href = "login.html";                    //  * Перенаправить на login
-          }
-
-        } catch (refreshError) {
-          processQueue(refreshError, null);
-          throw refreshError;
-        } finally {
-          isRefreshing = false;
-        }
-      }
-    }
-    const responseText = await response.text();
-    let responseData;
-    try {
-      responseData = JSON.parse(responseText);
-    } catch {
-      console.error('Invalid JSON response:', responseText);
-      throw new Error('Server returned invalid response');
-    }
-    if (!response.ok) {
-      console.error(`API Error ${response.status}:`, responseData);
-
-      // Формируем детальное сообщение об ошибке
-      let errorMessage = responseData.message || `API request failed: ${response.status}`;
-
-      // Если есть массив ошибок валидации
-      if (responseData.error && Array.isArray(responseData.error)) {
-        const validationErrors = responseData.error.map(err => {
-          if (typeof err === 'object' && err.message) {
-            return err.message;
-          }
-          return String(err);
-        });
-        errorMessage = validationErrors.join(', ');
-      }
-      // Если есть объект errors с деталями
-      else if (responseData.errors && Array.isArray(responseData.errors)) {
-        const validationErrors = responseData.errors.map(err => {
-          if (typeof err === 'object') {
-            return err.message || err.msg || JSON.stringify(err);
-          }
-          return String(err);
-        });
-        errorMessage = validationErrors.join(', ');
-      }
-      // Если error - строка
-      else if (responseData.error && typeof responseData.error === 'string') {
-        errorMessage = responseData.error;
-      }
-
-      throw new Error(errorMessage);
-    }
-    return responseData;// 5. Вернуть успешный response
+async function apiFetch(url, options = {}) {
+  const auth = await session;
+  try {
+    return await auth.fetch(url, options);
   } catch (error) {
-    console.error('Fetch error:', error);
+    if (error.status === 401) location.replace('login.html');
     throw error;
   }
-
-
-
-
-
 }
 
 // Загрузка списка пользователей
@@ -3700,26 +3507,14 @@ style.textContent = `
 document.head.appendChild(style);
 
 // Инициализация при загрузке страницы
-document.addEventListener("DOMContentLoaded", () => {
-
-  if (!getToken()) {
-    console.log('No token found, redirecting to login');
-    window.location.href = "login.html";
-    return;
-  }
-
-  if (!userData || !userData.id) {
-    console.error('User data not properly initialized:', userData);
-    showNotification('Authentication error. Please login again.', 'error');
-    setTimeout(() => {
-      window.location.href = 'login.html';
-    }, 2000);
-    return;
-  }
-
-  // console.log('Admin panel initialized with user:', userData); // debug
-
+document.addEventListener('DOMContentLoaded', async () => {
   try {
+    const auth = await session;
+    userData = await auth.init();
+    if (!userData) return location.replace('login.html');
+    if (!checkAuth()) return location.replace('account.html');
+    document.querySelector('.admin-main').hidden = false;
+
     // Загружаем данные сразу для всех секций
     loadUsers();
     campaignManager.init();
@@ -3778,8 +3573,7 @@ function setupFormEventListeners() {
           is_moderator: document.getElementById("new-is_moderator").checked
         };
 
-        console.log(`Creating new user, form data:`, formData);
-        const result = await apiFetch('/api/users/register', {
+        const result = await apiFetch('/api/users', {
           method: 'POST',
           body: JSON.stringify(formData)
         });
