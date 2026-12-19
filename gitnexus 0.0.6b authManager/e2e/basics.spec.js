@@ -127,6 +127,6 @@ test('owner edits draft, moderator requests changes and approves, guest searches
   await expect(page).toHaveURL(/index\.html$/);
   await page.getByRole('searchbox').fill(name);
   await page.getByRole('button', { name: 'Search', exact: true }).click();
-  await expect(page.locator('#results h3')).toHaveText(name);
+  await expect(page.locator('#results h3')).toHaveText([name]);
   await fits(page);
 });

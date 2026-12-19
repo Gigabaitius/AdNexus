@@ -149,6 +149,10 @@ class CampaignModel extends BaseModel {
       paramIndex++;
     }
 
+    if (options.pendingReview) {
+      whereConditions.push("c.approval_status = 'pending' AND NOT c.planning_only");
+    }
+
     // Фильтр по пользователю (если указан)
     if (userId) {
       whereConditions.push(`c.user_id = $${paramIndex}`);
@@ -210,12 +214,16 @@ class CampaignModel extends BaseModel {
     const { total } = await this.safeQuery('get', countQuery, params) || { total: 0 };
 
     // Получаем данные с пагинацией
+    const sortable = ['created_at', 'updated_at', 'id', 'title', 'status', 'objective',
+      'start_date', 'end_date', 'budget_total', 'budget_spent', 'quality_score'];
+    const column = sortable.includes(sortBy) ? sortBy : 'created_at';
+    const direction = sortOrder === 'ASC' ? 'ASC' : 'DESC';
     params.push(limit, (page - 1) * limit);
     const dataQuery = `
     SELECT c.* 
     FROM campaigns c
     ${whereClause}
-    ORDER BY c.${sortBy} ${sortOrder}
+    ORDER BY c.${column} ${direction}, c.id DESC
     LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
   `;
 
@@ -336,10 +344,7 @@ class CampaignModel extends BaseModel {
    * @returns {Promise<Object>} Результат с пагинацией
    */
   static async findPendingModeration(options = {}) {
-    return await this.findAll({
-      ...options,
-      where: { approval_status: 'pending', deleted_at: null }
-    });
+    return this.findAll({ ...options, status: 'pending_approval', pendingReview: true });
   }
 
   /**

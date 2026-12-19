@@ -1,4 +1,5 @@
 import auth from './authManager.js';
+import { selected, limit, saveSelection, rememberCampaign } from './selection.js';
 
 async function loadPartial(id) {
   const response = await fetch('partials/' + id + '.html');
@@ -13,6 +14,9 @@ function showError(error) {
 
 const form = document.querySelector('form[data-auth]');
 if (form) {
+  const id = Number(new URLSearchParams(location.search).get('platform'));
+  const fromCatalog = Number.isInteger(id) && id > 0 && id <= 2147483647;
+  if (fromCatalog) document.querySelector('.panel a').search = '?platform=' + id;
   const submit = form.querySelector('button');
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -21,7 +25,13 @@ if (form) {
     document.getElementById('form-error').textContent = '';
     try {
       const user = await auth.authenticate(form.dataset.auth, Object.fromEntries(new FormData(form)));
-      location.replace(user.is_admin ? 'admin.html' : 'account.html');
+      if (fromCatalog) {
+        const ids = selected(user);
+        if (ids.size < limit) saveSelection(user, ids.add(id));
+        location.replace('account.html#campaigns');
+      } else {
+        location.replace(user.is_admin ? 'admin.html' : 'account.html');
+      }
     } catch (error) {
       showError(error);
       submit.disabled = false;
@@ -51,6 +61,8 @@ function navigation(user) {
   document.getElementById('logout').addEventListener('click', async () => {
     try {
       await auth.logout();
+      saveSelection(user, new Set());
+      rememberCampaign(user, null);
       location.replace('index.html');
     } catch (error) {
       showError(error);
@@ -61,6 +73,10 @@ function navigation(user) {
 async function start() {
   const [user] = await Promise.all([auth.init(), loadPartial('header'), loadPartial('footer')]);
   navigation(user);
+  if (document.getElementById('catalog')) {
+    const { mountCatalog } = await import('./catalog.js');
+    mountCatalog(user);
+  }
   const account = document.getElementById('account');
   if (account) {
     if (!user) return location.replace('login.html');

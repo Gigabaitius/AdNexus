@@ -447,25 +447,9 @@ class PlatformController {
    */
   static async searchPlatforms(req, res) {
     try {
-      const filters = {
-        query: req.query.q,
-        type: req.query.type,
-        status: 'active',
-        category: req.query.category,
-        minAudience: req.query.minAudience ? parseInt(req.query.minAudience) : undefined,
-        maxAudience: req.query.maxAudience ? parseInt(req.query.maxAudience) : undefined,
-        priceRange: req.query.priceRange,
-        verificationStatus: req.query.verificationStatus,
-        language: req.query.language
-      };
-
-      const options = {
-        page: parseInt(req.query.page) || PAGINATION.DEFAULT_PAGE,
-        limit: parseInt(req.query.limit) || PAGINATION.DEFAULT_LIMIT,
-        orderBy: req.query.orderBy || 'quality_score',
-        orderDir: req.query.orderDir || 'DESC'
-      };
-
+      const { q, page, limit, orderBy, orderDir, ...filters } = req.query;
+      filters.query = q;
+      const options = { page, limit, orderBy, orderDir };
       const result = await platformService.searchPlatforms(filters, options);
 
       res.json({

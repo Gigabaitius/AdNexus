@@ -1,0 +1,102 @@
+const { database } = require('../../config/database');
+const offer = require('../../models/platform/publicOffer');
+const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
+
+const today = "(now() AT TIME ZONE 'UTC')::date";
+const draftFields = `id, title, description, objective, budget_total, currency, status,
+  to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date`;
+const ownDraft = "user_id = $1 AND planning_only AND deleted_at IS NULL AND status = 'draft'";
+
+async function createDraft(userId, draft) {
+  // The baseline trigger creates all five dependent records in this statement.
+  return database.get(`INSERT INTO campaigns
+    (user_id, title, description, objective, budget_total, currency, start_date, end_date, visibility, planning_only)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'private', true)
+    RETURNING ${draftFields}`,
+  [userId, draft.title, draft.description, draft.objective, draft.budget_total,
+    draft.currency, draft.start_date, draft.end_date]);
+}
+
+async function listDrafts(userId) {
+  return database.all(`SELECT ${draftFields}, end_date < ${today} AS expired,
+    ARRAY(SELECT platform_id FROM placement_requests WHERE campaign_id = campaigns.id) AS requested
+    FROM campaigns WHERE ${ownDraft} ORDER BY id DESC`, [userId]);
+}
+
+function conflict(message) {
+  return new AppError(message, 409);
+}
+
+async function send(userId, { campaignId, platforms, message }) {
+  return database.withTransaction(async () => {
+    const draft = await database.get(`SELECT currency, budget_total, end_date < ${today} AS expired
+      FROM campaigns WHERE ${ownDraft} AND id = $2 FOR UPDATE`, [userId, campaignId]);
+    if (!draft) throw new NotFoundError('Campaign not found');
+    if (draft.expired) throw conflict('Campaign dates have passed');
+
+    const selected = new Map(platforms.map(item => [item.id, item]));
+    const rows = await database.all(`SELECT p.id, p.user_id, p.name, ${offer.formatList} AS formats,
+        pp.pricing_model, pp.currency, pp.minimum_budget, ${offer.rate} AS rate
+      ${offer.joins} WHERE ${offer.published} AND p.id = ANY($1::int[])
+      ORDER BY p.id FOR SHARE OF p, pm, pp, af`, [[...selected.keys()]]);
+    if (rows.length !== platforms.length) throw conflict('A selected platform is no longer available');
+
+    const requests = [];
+    for (const row of rows) {
+      const expected = selected.get(row.id);
+      if (row.user_id === userId) throw new ValidationError('You cannot request your own platform');
+      if (row.currency !== draft.currency || Number(draft.budget_total) < Number(row.minimum_budget)) {
+        throw new ValidationError('Check the currency and minimum budget for ' + row.name);
+      }
+      if (!row.formats.includes(expected.format) || row.pricing_model !== expected.model ||
+          row.currency !== expected.currency || Number(row.rate) !== expected.rate) {
+        throw conflict('Terms changed for ' + row.name + '. Reload the page to review them.');
+      }
+      const result = await database.get(`INSERT INTO placement_requests
+        (campaign_id, platform_id, recipient_id, ad_format, pricing_model, unit_price, currency, message)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+        ON CONFLICT (campaign_id, platform_id) DO NOTHING
+        RETURNING id, platform_id, status`,
+      [campaignId, row.id, row.user_id, expected.format, row.pricing_model, row.rate, row.currency, message]);
+      if (!result) throw conflict('A request already exists for ' + row.name);
+      requests.push(result);
+    }
+    return requests;
+  });
+}
+
+// Pending requests cannot be accepted after the offer disappears or the campaign ends.
+const available = `c.deleted_at IS NULL AND c.end_date >= ${today}
+  AND p.user_id = r.recipient_id AND ${offer.published}`;
+const requestTables = `FROM placement_requests r
+  JOIN campaigns c ON c.id = r.campaign_id
+  JOIN platforms p ON p.id = r.platform_id
+  JOIN platform_moderation pm ON pm.platform_id = p.id`;
+
+async function list(userId, { box, page }) {
+  const limit = 10;
+  const filter = box === 'incoming' ? 'r.recipient_id = $1 AND p.user_id = $1' : 'c.user_id = $1';
+  const { total } = await database.get(`SELECT count(*)::int AS total ${requestTables} WHERE ${filter}`, [userId]);
+  const data = await database.all(`SELECT r.id, r.platform_id, p.name AS platform_name,
+    c.id AS campaign_id, c.title, c.description, c.objective, u.username AS advertiser,
+    to_char(c.start_date, 'YYYY-MM-DD') AS start_date, to_char(c.end_date, 'YYYY-MM-DD') AS end_date,
+    r.ad_format, r.pricing_model, r.unit_price, r.currency, r.message, r.created_at, r.decided_at,
+    CASE WHEN r.status = 'pending' AND (${available}) IS NOT TRUE THEN 'unavailable' ELSE r.status END AS status
+    ${requestTables} JOIN users u ON u.id = c.user_id
+    WHERE ${filter} ORDER BY r.id DESC LIMIT $2 OFFSET $3`, [userId, limit, (page - 1) * limit]);
+  return { data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+}
+
+async function decide(ownerId, requestId, status) {
+  return database.withTransaction(async () => {
+    const request = await database.get(`SELECT r.status, (${available}) AS available
+      ${requestTables} WHERE r.id = $1 AND r.recipient_id = $2 AND p.user_id = $2
+      FOR UPDATE OF r FOR SHARE OF p, pm, c`, [requestId, ownerId]);
+    if (!request) throw new NotFoundError('Request not found');
+    if (request.status !== 'pending' || !request.available) throw conflict('Request is no longer pending');
+    return database.get(`UPDATE placement_requests SET status = $2, decided_at = now()
+      WHERE id = $1 RETURNING id, status, decided_at`, [requestId, status]);
+  });
+}
+
+module.exports = { createDraft, listDrafts, send, list, decide };
