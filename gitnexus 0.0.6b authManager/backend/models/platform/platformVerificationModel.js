@@ -48,7 +48,10 @@ class PlatformVerificationModel extends BaseModel {
    * @returns {Promise<Object|null>} Данные верификации
    */
   static async findByPlatformId(platformId) {
-    const query = `SELECT * FROM ${this.tableName} WHERE platform_id = $1`;
+    const query = `SELECT v.*, cv.verification_status, cv.verification_level,
+      cv.verification_status = 'verified' AS ownership_verified
+      FROM ${this.tableName} v JOIN current_platform_verification cv USING (platform_id)
+      WHERE v.platform_id = $1`;
     const result = await this.safeQuery('get', query, [platformId]);
     
     if (result) {
@@ -219,10 +222,12 @@ class PlatformVerificationModel extends BaseModel {
   static async checkExpiredVerifications() {
     const query = `
       UPDATE ${this.tableName}
-      SET verification_status = 'expired'
-      WHERE verification_status = 'verified'
-        AND verification_data->>'expires_at' IS NOT NULL
-        AND (verification_data->>'expires_at')::timestamp < CURRENT_TIMESTAMP
+      SET verification_status = 'expired', ownership_verified = false, verification_level = 0,
+          challenge_id = NULL, verification_code = NULL, proof_submitted_at = NULL
+      WHERE ownership_method IS NOT NULL AND (
+        (verification_status = 'verified' AND expires_at <= (now() AT TIME ZONE 'UTC')) OR
+        (verification_status = 'pending' AND proof_expires_at <= now())
+      )
     `;
 
     const result = await this.safeQuery('run', query);
@@ -279,15 +284,14 @@ class PlatformVerificationModel extends BaseModel {
       FROM ${this.tableName} pv
       JOIN platforms p ON pv.platform_id = p.id
       JOIN users u ON p.user_id = u.id
-      WHERE pv.verification_status = 'verified'
-        AND pv.verification_data->>'expires_at' IS NOT NULL
-        AND (pv.verification_data->>'expires_at')::timestamp 
-            BETWEEN CURRENT_TIMESTAMP AND CURRENT_TIMESTAMP + INTERVAL '${days} days'
-      ORDER BY (pv.verification_data->>'expires_at')::timestamp ASC
+      WHERE pv.verification_status = 'verified' AND pv.ownership_method IS NOT NULL
+        AND pv.expires_at BETWEEN (now() AT TIME ZONE 'UTC')
+          AND (now() AT TIME ZONE 'UTC') + $1 * interval '1 day'
+      ORDER BY pv.expires_at ASC
     `;
 
-    const results = await this.safeQuery('all', query);
-    
+    const results = await this.safeQuery('all', query, [days]);
+
     results.forEach(item => {
       item.verification_methods = this.parseJSON(item.verification_methods);
       item.verification_data = this.parseJSON(item.verification_data);
@@ -340,7 +344,7 @@ class PlatformVerificationModel extends BaseModel {
         COUNT(CASE WHEN analytics_verified = TRUE THEN 1 END) as analytics_verified,
         COUNT(CASE WHEN audience_verified = TRUE THEN 1 END) as audience_verified,
         COUNT(CASE WHEN payment_verified = TRUE THEN 1 END) as payment_verified
-      FROM ${this.tableName}
+      FROM current_platform_verification
     `;
 
     const result = await this.safeQuery('get', query);

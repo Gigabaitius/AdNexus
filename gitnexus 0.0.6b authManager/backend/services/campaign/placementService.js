@@ -1,9 +1,10 @@
 const { database } = require('../../config/database');
+const notifications = require('../notification/notificationService');
 const offer = require('../../models/platform/publicOffer');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
 
 const today = "(now() AT TIME ZONE 'UTC')::date";
-const draftFields = `id, title, description, objective, budget_total, currency, status,
+const draftFields = `id, draft_version, title, description, objective, budget_total, currency, status,
   to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date`;
 const ownDraft = "user_id = $1 AND planning_only AND deleted_at IS NULL AND status = 'draft'";
 
@@ -27,11 +28,30 @@ function conflict(message) {
   return new AppError(message, 409);
 }
 
-async function send(userId, { campaignId, platforms, message }) {
+async function editDraft(userId, draftId, draft) {
   return database.withTransaction(async () => {
-    const draft = await database.get(`SELECT currency, budget_total, end_date < ${today} AS expired
+    // Lock the same row as send(), then check for requests in a fresh statement.
+    const current = await database.get(`SELECT draft_version FROM campaigns
+      WHERE ${ownDraft} AND id = $2 FOR UPDATE`, [userId, draftId]);
+    if (!current) throw new NotFoundError('Campaign not found');
+    if (await database.get('SELECT 1 FROM placement_requests WHERE campaign_id = $1 LIMIT 1', [draftId])) {
+      throw conflict('A campaign cannot be edited after the first request');
+    }
+    if (current.draft_version !== draft.draft_version) throw conflict('Campaign changed. Reload before editing.');
+    return database.get(`UPDATE campaigns SET title = $2, description = $3, objective = $4,
+      budget_total = $5, currency = $6, start_date = $7, end_date = $8,
+      draft_version = draft_version + 1, updated_at = now() WHERE id = $1 RETURNING ${draftFields}`,
+    [draftId, draft.title, draft.description, draft.objective, draft.budget_total,
+      draft.currency, draft.start_date, draft.end_date]);
+  });
+}
+
+async function send(userId, { campaignId, draft_version, platforms, message }) {
+  return database.withTransaction(async () => {
+    const draft = await database.get(`SELECT title, draft_version, currency, budget_total, end_date < ${today} AS expired
       FROM campaigns WHERE ${ownDraft} AND id = $2 FOR UPDATE`, [userId, campaignId]);
     if (!draft) throw new NotFoundError('Campaign not found');
+    if (draft.draft_version !== draft_version) throw conflict('Campaign changed. Reload before sending.');
     if (draft.expired) throw conflict('Campaign dates have passed');
 
     const selected = new Map(platforms.map(item => [item.id, item]));
@@ -59,6 +79,8 @@ async function send(userId, { campaignId, platforms, message }) {
         RETURNING id, platform_id, status`,
       [campaignId, row.id, row.user_id, expected.format, row.pricing_model, row.rate, row.currency, message]);
       if (!result) throw conflict('A request already exists for ' + row.name);
+      await notifications.send(row.user_id, 'placement_requested', 'New placement request',
+        draft.title + ' · ' + row.name, 'requests');
       requests.push(result);
     }
     return requests;
@@ -89,14 +111,35 @@ async function list(userId, { box, page }) {
 
 async function decide(ownerId, requestId, status) {
   return database.withTransaction(async () => {
-    const request = await database.get(`SELECT r.status, (${available}) AS available
+    const request = await database.get(`SELECT r.status, c.user_id, c.title, p.name, (${available}) AS available
       ${requestTables} WHERE r.id = $1 AND r.recipient_id = $2 AND p.user_id = $2
       FOR UPDATE OF r FOR SHARE OF p, pm, c`, [requestId, ownerId]);
     if (!request) throw new NotFoundError('Request not found');
     if (request.status !== 'pending' || !request.available) throw conflict('Request is no longer pending');
-    return database.get(`UPDATE placement_requests SET status = $2, decided_at = now()
-      WHERE id = $1 RETURNING id, status, decided_at`, [requestId, status]);
+    const result = await finish(requestId, status);
+    await notifications.send(request.user_id, 'placement_' + status, 'Request ' + status,
+      request.title + ' · ' + request.name, 'requests-sent');
+    return result;
   });
 }
 
-module.exports = { createDraft, listDrafts, send, list, decide };
+async function finish(requestId, status) {
+  return database.get(`UPDATE placement_requests SET status = $2, decided_at = now()
+    WHERE id = $1 RETURNING id, status, decided_at`, [requestId, status]);
+}
+
+async function withdraw(userId, requestId) {
+  return database.withTransaction(async () => {
+    const row = await database.get(`SELECT r.status, r.recipient_id, c.title, p.name, (${available}) AS available
+      ${requestTables} WHERE r.id = $1 AND c.user_id = $2 FOR UPDATE OF r FOR SHARE OF p, pm, c`,
+    [requestId, userId]);
+    if (!row) throw new NotFoundError('Request not found');
+    if (row.status !== 'pending' || !row.available) throw conflict('Request is no longer pending');
+    const result = await finish(requestId, 'withdrawn');
+    await notifications.send(row.recipient_id, 'placement_withdrawn', 'Request withdrawn',
+      row.title + ' · ' + row.name, 'requests');
+    return result;
+  });
+}
+
+module.exports = { createDraft, editDraft, listDrafts, send, list, decide, withdraw };

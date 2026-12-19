@@ -139,7 +139,7 @@ class PlatformPerformanceModel extends BaseModel {
         pa.engagement_rate
       FROM platforms p
       JOIN ${this.tableName} pp ON p.id = pp.platform_id
-      LEFT JOIN platform_verification pv ON p.id = pv.platform_id
+      LEFT JOIN current_platform_verification pv ON p.id = pv.platform_id
       LEFT JOIN platform_audience pa ON p.id = pa.platform_id
       WHERE p.id = \$1
     `;
@@ -206,7 +206,7 @@ class PlatformPerformanceModel extends BaseModel {
         pa.audience_verified
       FROM platforms p
       JOIN ${this.tableName} pp ON p.id = pp.platform_id
-      LEFT JOIN platform_verification pv ON p.id = pv.platform_id
+      LEFT JOIN current_platform_verification pv ON p.id = pv.platform_id
       LEFT JOIN platform_moderation pm ON p.id = pm.platform_id
       LEFT JOIN platform_audience pa ON p.id = pa.platform_id
       WHERE p.id = \$1

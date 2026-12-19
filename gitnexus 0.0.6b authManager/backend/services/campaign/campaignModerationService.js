@@ -3,6 +3,7 @@
  * Сервис модерации кампаний
  */
 
+const { database } = require('../../config/database');
 const CampaignModel = require('../../models/campaign/campaignModel');
 const CampaignTargetingModel = require('../../models/campaign/campaignTargetingModel');
 const CampaignCreativeModel = require('../../models/campaign/campaignCreativeModel');
@@ -29,57 +30,24 @@ class CampaignModerationService {
    * @returns {Promise<Object>} Результат отправки
    */
   static async submitForModeration(campaignId, userId) {
-    const campaign = await CampaignModel.findById(campaignId);
-
-    if (!campaign || campaign.user_id !== userId || campaign.deleted_at) {
-      throw new NotFoundError('Campaign not found');
-    }
-
-    if (campaign.planning_only) throw new BusinessError('Planning drafts cannot enter moderation');
-    if (campaign.status !== 'draft') {
-      throw new BusinessError('Only draft campaigns can be submitted for moderation');
-    }
-
-    // Выполняем автоматические проверки
-    const autoCheckResult = await this.performAutomaticChecks(campaignId);
-
-    if (autoCheckResult.status === 'rejected') {
-      // Автоматически отклоняем
-      await CampaignModel.updateApprovalStatus(
-        campaignId,
-        'rejected',
-        null,
-        autoCheckResult.reasons.join('; ')
-      );
-
-      return {
-        status: 'rejected',
-        automatic: true,
-        reasons: autoCheckResult.reasons
-      };
-    }
-
-    // Обновляем статус на pending_approval
-    await CampaignModel.updateStatus(campaignId, 'pending_approval');
-    await CampaignModel.updateApprovalStatus(campaignId, 'pending', null, null);
-
-    // Если есть предупреждения, добавляем их в примечания
-    if (autoCheckResult.warnings.length > 0) {
-      await CampaignModel.update(campaignId, {
-        approval_notes: `Warnings: ${autoCheckResult.warnings.join('; ')}`
-      });
-    }
-
-    logger.info('Campaign submitted for moderation', {
-      campaignId,
-      warnings: autoCheckResult.warnings
+    return database.withTransaction(async () => {
+      const row = await database.get(`SELECT title, status, planning_only FROM campaigns
+        WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE`, [campaignId, userId]);
+      if (!row) throw new NotFoundError('Campaign not found');
+      if (row.planning_only) throw new BusinessError('Planning drafts cannot enter moderation');
+      if (row.status !== 'draft') throw new BusinessError('Only draft campaigns can be submitted for moderation');
+      const checks = await this.performAutomaticChecks(campaignId);
+      const rejected = checks.status === 'rejected';
+      const notes = (rejected ? checks.reasons : checks.warnings).join('; ') || null;
+      await database.run(`UPDATE campaigns SET status = $2, approval_status = $3,
+        approval_notes = $4, approved_at = NULL, approved_by = NULL WHERE id = $1`,
+      [campaignId, rejected ? 'draft' : 'pending_approval', rejected ? 'rejected' : 'pending', notes]);
+      if (rejected) {
+        await NotificationService.moderation(userId, row.title, 'rejected', notes, 'campaign');
+        return { status: 'rejected', automatic: true, reasons: checks.reasons };
+      }
+      return { status: 'pending', automatic: false, warnings: checks.warnings };
     });
-
-    return {
-      status: 'pending',
-      automatic: false,
-      warnings: autoCheckResult.warnings
-    };
   }
 
   /**
@@ -270,93 +238,22 @@ class CampaignModerationService {
  * @returns {Promise<Object>} Результат модерации
  */
   static async moderateCampaign(campaignId, moderatorId, decision, notes = null) {
-    const campaign = await CampaignModel.findById(campaignId);
-
-    if (!campaign) {
-      throw new NotFoundError('Campaign not found');
-    }
-
-    // Проверяем текущий статус
-    if (campaign.planning_only) throw new BusinessError('Planning drafts cannot enter moderation');
-    if (!['pending_approval', 'draft', 'rejected'].includes(campaign.status)) {
-      throw new BusinessError(`Campaign cannot be moderated in status: ${campaign.status}`);
-    }
-
-    // Определяем новый статус approval_status
-    let approvalStatus;
-    switch (decision) {
-      case 'approved':
-        approvalStatus = 'approved';
-        break;
-      case 'rejected':
-        approvalStatus = 'rejected';
-        break;
-      case 'requires_changes':
-        approvalStatus = 'requires_changes';
-        break;
-      default:
-        throw new BusinessError('Invalid moderation decision');
-    }
-
-    try {
-      // Обновляем статус модерации
-      await CampaignModel.updateApprovalStatus(campaignId, approvalStatus, moderatorId, notes);
-
-      // Обновляем основной статус кампании в зависимости от решения
-      let newStatus = campaign.status;
-
-      if (decision === 'approved') {
-        newStatus = 'approved';
-      } else if (decision === 'rejected' || decision === 'requires_changes') {
-        newStatus = 'draft';
+    return database.withTransaction(async () => {
+      const row = await database.get(`SELECT user_id, title, status, planning_only FROM campaigns
+        WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, [campaignId]);
+      if (!row) throw new NotFoundError('Campaign not found');
+      if (row.user_id === moderatorId) throw new BusinessError('Another moderator must review the campaign');
+      if (row.planning_only || row.status !== 'pending_approval') throw new BusinessError('Campaign is not pending review');
+      if (!['approved', 'rejected', 'requires_changes'].includes(decision)) throw new BusinessError('Invalid decision');
+      // 'approved' is an approval_status. A reviewed campaign stays a draft until launch.
+      await database.run(`UPDATE campaigns SET approval_status = $2, status = 'draft', approved_by = $3,
+        approval_notes = $4, approved_at = now() WHERE id = $1`, [campaignId, decision, moderatorId, notes]);
+      // The baseline notify_on_campaign_approved trigger already records approvals.
+      if (decision !== 'approved') {
+        await NotificationService.moderation(row.user_id, row.title, decision, notes, 'campaign');
       }
-      // Обновляем статус только если он изменился
-      if (newStatus !== campaign.status) {
-        await CampaignModel.updateStatus(campaignId, newStatus);
-      }
-
-      // Отправляем уведомление пользователю (если сервис уведомлений существует)
-      try {
-        await NotificationService.sendCampaignModerationResult(
-          campaign.user_id,
-          campaignId,
-          decision,
-          notes
-        );
-      } catch (notificationError) {
-        logger.warn('Failed to send moderation notification', {
-          error: notificationError.message,
-          campaignId,
-          userId: campaign.user_id
-        });
-        // Не прерываем процесс из-за ошибки уведомления
-      }
-
-      logger.info('Campaign moderated', {
-        campaignId,
-        moderatorId,
-        decision,
-        approvalStatus,
-        newStatus,
-        notes: notes ? 'provided' : 'none'
-      });
-
-      return {
-        campaignId,
-        decision,
-        moderatedBy: moderatorId,
-        notes,
-        newStatus,
-        approvalStatus
-      };
-    } catch (error) {
-      logger.error('Error updating campaign moderation status', {
-        error: error.message,
-        campaignId,
-        decision
-      });
-      throw error;
-    }
+      return { campaignId, decision, moderatedBy: moderatorId, notes, newStatus: 'draft', approvalStatus: decision };
+    });
   }
 
   /**

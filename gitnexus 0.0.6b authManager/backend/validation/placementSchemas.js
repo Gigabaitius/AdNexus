@@ -28,7 +28,10 @@ exports.draft = Joi.object({
   return draft;
 });
 
+exports.draftId = Joi.object({ draftId: id });
+exports.edit = exports.draft.keys({ draft_version: id });
 exports.send = Joi.object({
+  draft_version: id.optional().default(1),
   campaignId: id,
   platforms: Joi.array().items(Joi.object({
     id,

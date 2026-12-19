@@ -33,7 +33,7 @@ class PlatformModerationService {
   static async submitForModeration(platformId, userId) {
     return database.withTransaction(async () => {
       const row = await database.get(
-        'SELECT status FROM platforms WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE',
+        'SELECT status, name FROM platforms WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE',
         [platformId, userId]
       );
       if (!row) throw new NotFoundError('Platform not found');
@@ -41,6 +41,7 @@ class PlatformModerationService {
       const checks = await this.performAutomaticChecks(platformId);
       if (checks.status === 'rejected') {
         await PlatformModerationModel.updateStatus(platformId, 'requires_changes', null, checks.reasons.join('; '));
+        await NotificationService.moderation(userId, row.name, 'requires_changes', checks.reasons.join('; '));
         return { status: 'rejected', automatic: true, reasons: checks.reasons };
       }
       await PlatformModel.updateStatus(platformId, 'pending_review');
@@ -117,9 +118,9 @@ class PlatformModerationService {
    * @returns {Promise<Object>} Результат модерации
    */
   static async moderatePlatform(platformId, moderatorId, decision, notes = null) {
-    const platform = await database.withTransaction(async () => {
+    await database.withTransaction(async () => {
       const row = await database.get(
-        'SELECT user_id, status FROM platforms WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [platformId]
+        'SELECT user_id, status, name FROM platforms WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [platformId]
       );
       if (!row) throw new NotFoundError('Platform not found');
       if (row.user_id === moderatorId) throw new BusinessError('A different moderator must review your platform');
@@ -127,16 +128,8 @@ class PlatformModerationService {
       const status = { approved: 'active', rejected: 'rejected', requires_changes: 'draft' }[decision];
       await PlatformModerationModel.updateStatus(platformId, decision, moderatorId, notes);
       await PlatformModel.updateStatus(platformId, status);
-      return row;
+      await NotificationService.moderation(row.user_id, row.name, decision, notes);
     });
-
-    // Отправляем уведомление владельцу
-    await NotificationService.sendPlatformModerationResult(
-      platform.user_id,
-      platformId,
-      decision,
-      notes
-    );
 
     logger.info('Platform moderated', {
       platformId,

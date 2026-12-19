@@ -433,9 +433,18 @@ const platformValidation = {
   /** Схема валидации для верификации
    * @type {import('joi').ObjectSchema}
    */
+  platformId: Joi.object({ id: Joi.number().integer().positive().max(2147483647).required() }),
+  verificationPage: Joi.object({ page: Joi.number().integer().positive().max(1000000).default(1) }),
+  checkProof: Joi.object({ challenge_id: Joi.string().guid().required() }),
+  reviewProof: Joi.object({
+    challenge_id: Joi.string().guid().required(),
+    decision: Joi.string().valid('approved', 'rejected').required(),
+    code: Joi.string().trim().max(80).when('decision', { is: 'approved', then: Joi.required() }),
+    notes: Joi.string().trim().max(500).when('decision', { is: 'rejected', then: Joi.required() })
+  }),
   verify: Joi.object({
     method: Joi.string()
-      .valid('meta_tag', 'dns_record', 'file_upload', 'oauth', 'manual')
+      .valid('dns_record', 'manual')
       .required()
       .messages({
         'any.required': 'Verification method is required',

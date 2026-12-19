@@ -10,6 +10,14 @@ router.get('/drafts', async (req, res) => {
 router.post('/drafts', validate(schema.draft), async (req, res) => {
   res.status(201).json({ success: true, data: await placements.createDraft(req.user.id, req.body) });
 });
+router.put('/drafts/:draftId', validate(schema.draftId, 'params'), validate(schema.edit), async (req, res) => {
+  const data = await placements.editDraft(req.user.id, req.params.draftId, req.body);
+  res.json({ success: true, data });
+});
+router.post('/requests/:requestId/withdraw', validate(schema.requestId, 'params'), async (req, res) => {
+  const data = await placements.withdraw(req.user.id, req.params.requestId);
+  res.json({ success: true, data });
+});
 router.get('/requests', validate(schema.inbox, 'query'), async (req, res) => {
   res.json({ success: true, ...await placements.list(req.user.id, req.query) });
 });

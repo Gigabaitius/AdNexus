@@ -1,0 +1,123 @@
+const { test, expect, login, menu, fits, unique } = require('./fixtures');
+const { marketplace, day } = require('../testing/marketplace');
+
+async function section(page, name) {
+  await page.getByRole('link', { name, exact: true }).click();
+}
+
+async function logout(page) {
+  await menu(page, 'Log out');
+  await expect(page).toHaveURL(/index\.html$/);
+}
+
+test('publisher obtains a public code and a moderator checks it, publisher reads the outcome', async ({ page, baseURL }) => {
+  const { member, publish } = marketplace(baseURL);
+  const publisher = await member('City');
+  const item = await publish(publisher);
+  await login(page, publisher.username);
+  await section(page, 'Platforms');
+  const card = page.locator('#owner-list article').filter({ hasText: item.name });
+  await card.getByText('Verify ownership', { exact: true }).click();
+  await card.getByText('Verify with DNS').click();
+  await expect(card).toContainText('_adnexus.example.com');
+  await card.getByText('Switch to manual review').click();
+  await expect(card).toContainText('Publish this code');
+  const code = await card.locator('.proof-code').textContent();
+  await card.getByText('Submit proof').click();
+  await expect(card).toContainText('Ownership review pending');
+  await fits(page);
+  await logout(page);
+  await login(page, 'DemoAdmin');
+  await expect(page.locator('.admin-main')).toBeVisible();
+  await menu(page, 'My account');
+  await section(page, 'Review');
+  const proof = page.locator('#proof-queue article').filter({ hasText: item.name });
+  await expect(proof).toBeVisible();
+  await expect(proof).not.toContainText(code);
+  await proof.getByLabel('Published code').fill('incorrect');
+  await proof.getByText('Verify code').click();
+  await expect(proof.getByRole('status')).toContainText('does not match');
+  await proof.getByLabel('Published code').fill(code);
+  await fits(page);
+  await proof.getByText('Verify code').click();
+  await expect(page.locator('#proof-status')).toHaveText('Ownership verified');
+  await expect(proof).toHaveCount(0);
+  await logout(page);
+  await login(page, publisher.username);
+  await expect(page.locator('#unread')).toHaveText('2');
+  await section(page, 'Notifications');
+  const outcome = page.locator('#notice-list article').filter({ hasText: 'Ownership verified' });
+  await expect(outcome).toContainText(item.name);
+  await fits(page);
+  await outcome.getByText('View platforms').click();
+  await expect(card).toContainText('Ownership verified');
+  await section(page, 'Notifications');
+  await expect(page.locator('#unread-summary')).toHaveText('1 unread');
+  await page.getByText('Mark all as read').click();
+  await expect(page.locator('#unread-summary')).toHaveText('All caught up');
+  await page.reload();
+  await expect(page.locator('#unread-summary')).toHaveText('All caught up');
+  await expect(page.locator('#unread')).toBeHidden();
+  await menu(page, 'Home');
+  await page.getByText('More filters', { exact: true }).click();
+  await page.getByLabel('Ownership').selectOption('verified');
+  await page.getByRole('searchbox').fill(item.name);
+  await page.getByText('Apply filters').click();
+  await expect(page.locator('#results h3')).toHaveText([item.name]);
+  await expect(page.locator('#results')).toContainText('Ownership verified');
+});
+
+test('edit before sending, cancel a withdrawal, confirm it and open the recipient notification', async ({ page, baseURL }) => {
+  const { member, publish, api } = marketplace(baseURL);
+  const owner = await member('Publisher');
+  const platform = await publish(owner);
+  const buyer = await member('Brand');
+  const title = unique('Edited');
+  const campaign = await api('campaigns/drafts', buyer.token, { title: unique('Plan'), currency: 'EUR',
+    objective: 'traffic', budget_total: 250, start_date: day(1), end_date: day(7) });
+  expect(campaign.status).toBe(201);
+  await login(page, buyer.username);
+  await section(page, 'Campaigns');
+  await page.getByText('Edit campaign', { exact: true }).click();
+  const form = page.locator('#campaign-form');
+  await expect(form.getByLabel('Campaign name')).toHaveValue(campaign.data.title);
+  await form.getByLabel('Campaign name').fill('Discard changes');
+  await form.getByText('Cancel').click();
+  await page.getByText('Edit campaign', { exact: true }).click();
+  await expect(form.getByLabel('Campaign name')).toHaveValue(campaign.data.title);
+  await form.getByLabel('Campaign name').fill(title);
+  await form.getByLabel('Total budget').fill('450');
+  await form.getByText('Save campaign').click();
+  await expect(page.locator('#campaign-status')).toHaveText('Campaign updated');
+  await page.reload();
+  await expect(page.locator('#campaign-brief')).toContainText('450.00 EUR');
+  await page.getByText('Browse catalog').click();
+  await page.getByRole('searchbox').fill(platform.name);
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.locator('#results article').filter({ hasText: platform.name }).getByText('Add to campaign').click();
+  await page.getByText('Review selection', { exact: false }).click();
+  await page.locator('#send').click();
+  await expect(page.locator('#request-status')).toHaveText('1 request sent');
+  const request = page.locator('#request-list article').filter({ hasText: title });
+  await request.getByText('Withdraw request').click();
+  await request.getByText('Keep request').click();
+  await expect(request.locator('.badge')).toHaveText('pending');
+  await request.getByText('Withdraw request').click();
+  await fits(page);
+  await request.getByText('Confirm withdrawal').click();
+  await expect(request.locator('.badge')).toHaveText('withdrawn');
+  await page.reload();
+  await expect(request.locator('.badge')).toHaveText('withdrawn');
+  await section(page, 'Campaigns');
+  await expect(page.locator('#edit-rule')).toContainText('locked');
+  await expect(page.locator('#edit-campaign')).toBeHidden();
+  await logout(page);
+  await login(page, owner.username);
+  await section(page, 'Notifications');
+  const notice = page.locator('#notice-list article').filter({ hasText: 'Request withdrawn' });
+  await notice.getByText('Mark as read').click();
+  await expect(notice.getByText('Mark as read')).toHaveCount(0);
+  await notice.getByText('View incoming').click();
+  await expect(request.locator('.badge')).toHaveText('withdrawn');
+  await expect(request.getByText('Accept')).toHaveCount(0);
+});

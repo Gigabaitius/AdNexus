@@ -179,7 +179,7 @@ class PlatformModel extends BaseModel {
     LEFT JOIN platform_audience pa ON p.id = pa.platform_id
     LEFT JOIN platform_pricing pp ON p.id = pp.platform_id
     LEFT JOIN platform_performance pperf ON p.id = pperf.platform_id
-    LEFT JOIN platform_verification pv ON p.id = pv.platform_id
+    LEFT JOIN current_platform_verification pv ON p.id = pv.platform_id
     LEFT JOIN platform_moderation pm ON p.id = pm.platform_id
     ${whereClause}
     ORDER BY p.created_at DESC
@@ -196,7 +196,7 @@ class PlatformModel extends BaseModel {
     JOIN users u ON p.user_id = u.id
     LEFT JOIN platform_audience pa ON p.id = pa.platform_id
     LEFT JOIN platform_pricing pp ON p.id = pp.platform_id
-    LEFT JOIN platform_verification pv ON p.id = pv.platform_id
+    LEFT JOIN current_platform_verification pv ON p.id = pv.platform_id
     ${whereClause}
   `;
 
@@ -257,7 +257,7 @@ class PlatformModel extends BaseModel {
       AVG(pperf.quality_score) as avg_quality_score
       
     FROM ${this.tableName} p
-    LEFT JOIN platform_verification pv ON p.id = pv.platform_id
+    LEFT JOIN current_platform_verification pv ON p.id = pv.platform_id
     LEFT JOIN platform_moderation pm ON p.id = pm.platform_id
     LEFT JOIN platform_audience pa ON p.id = pa.platform_id
     LEFT JOIN platform_performance pperf ON p.id = pperf.platform_id
@@ -328,6 +328,7 @@ class PlatformModel extends BaseModel {
     const data = await this.safeQuery('all', `
       SELECT p.*, m.moderation_status, m.moderation_notes,
         v.verification_status = 'verified' AS is_verified,
+        v.verification_status, v.ownership_method,
         to_jsonb(pr) AS pricing,
         json_build_object('audience_size', coalesce(a.audience_size, 0),
           'engagement_rate', coalesce(a.engagement_rate, 0),
@@ -338,7 +339,7 @@ class PlatformModel extends BaseModel {
       LEFT JOIN platform_audience a ON p.id = a.platform_id
       LEFT JOIN platform_pricing pr ON p.id = pr.platform_id
       LEFT JOIN platform_moderation m ON p.id = m.platform_id
-      LEFT JOIN platform_verification v ON p.id = v.platform_id
+      LEFT JOIN current_platform_verification v ON p.id = v.platform_id
       LEFT JOIN platform_performance perf ON p.id = perf.platform_id
       WHERE ${where}
       ORDER BY p.created_at DESC, p.id DESC
@@ -409,7 +410,7 @@ class PlatformModel extends BaseModel {
     const direction = orderDir === 'ASC' ? 'ASC' : 'DESC';
     const from = `${offer.joins}
       LEFT JOIN platform_audience pa ON pa.platform_id = p.id
-      LEFT JOIN platform_verification pv ON pv.platform_id = p.id
+      LEFT JOIN current_platform_verification pv ON pv.platform_id = p.id
       WHERE ${conditions.join(' AND ')}`;
     const { total } = await this.safeQuery('get', `SELECT count(*)::int AS total ${from}`, params);
     // Select public fields explicitly. Do not fetch moderation notes or verification credentials.
@@ -429,7 +430,7 @@ class PlatformModel extends BaseModel {
           'rating', perf.rating, 'reviews_count', perf.total_reviews) AS metrics
       ${offer.joins}
       LEFT JOIN platform_audience pa ON pa.platform_id = p.id
-      LEFT JOIN platform_verification pv ON pv.platform_id = p.id
+      LEFT JOIN current_platform_verification pv ON pv.platform_id = p.id
       LEFT JOIN platform_performance perf ON perf.platform_id = p.id
       LEFT JOIN platform_availability av ON av.platform_id = p.id
       WHERE ${conditions.join(' AND ')}

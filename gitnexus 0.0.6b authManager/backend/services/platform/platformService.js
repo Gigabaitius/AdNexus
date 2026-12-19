@@ -134,7 +134,14 @@ class PlatformService {
       pricing,
       performance,
       moderation,
-      verification,
+      verification: verification && {
+        verification_status: verification.verification_status,
+        verification_level: verification.verification_level,
+        ownership_verified: verification.ownership_verified,
+        analytics_verified: verification.analytics_verified,
+        audience_verified: verification.audience_verified,
+        payment_verified: verification.payment_verified
+      },
       ad_formats: adFormats,
       availability
     };

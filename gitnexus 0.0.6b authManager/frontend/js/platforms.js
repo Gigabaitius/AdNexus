@@ -1,4 +1,5 @@
 import auth from './authManager.js';
+import { ownershipPanel, loadProofQueue } from './ownership.js';
 import { listing, element, button, paginate } from './listing.js';
 
 const byId = id => document.getElementById(id);
@@ -88,6 +89,7 @@ function loadMine(page = 1, message = '') {
     for (const item of result.data) {
       const card = listing(item);
       if (['draft', 'rejected'].includes(item.status)) card.append(draftActions(item));
+      card.append(ownershipPanel(item));
       owner.append(card);
     }
     if (!result.data.length) owner.append(element('p', 'Add a website or channel, then submit it for review.', 'empty'));
@@ -154,7 +156,11 @@ function loadReview(page = 1) {
 export function setupPlatforms() {
   add.addEventListener('click', () => edit());
   byId('cancel-draft').addEventListener('click', closeEditor);
-  byId('review-refresh').addEventListener('click', () => loadReview());
+  function refreshReview() {
+    loadReview();
+    loadProofQueue();
+  }
+  byId('review-refresh').addEventListener('click', refreshReview);
   form.addEventListener('submit', event => {
     event.preventDefault();
     const cancel = byId('cancel-draft');
@@ -162,7 +168,7 @@ export function setupPlatforms() {
     run('draft-status', save, event.submitter).finally(() => { cancel.disabled = false; });
   });
   return hash => {
-    if (hash === '#review') loadReview();
+    if (hash === '#review') refreshReview();
     else if (form.hidden) loadMine();
   };
 }

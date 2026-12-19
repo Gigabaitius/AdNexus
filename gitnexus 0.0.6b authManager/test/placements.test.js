@@ -169,3 +169,105 @@ test('a campaign past its end date cannot send or receive a new decision', async
   const item = (await api(requests + '?box=sent', advertiser.token)).data.find(r => r.campaign_id === draft.id);
   assert.equal(item.status, 'unavailable');
 });
+
+test('only the author can edit a planning draft, and stale saves and sends are rejected', async () => {
+  const draft = await create();
+  const path = drafts + '/' + draft.id;
+  const body = { ...plan(), draft_version: draft.draft_version, currency: 'EUR', budget_total: 1700 };
+  const save = token => api(path, token, body, 'PUT');
+  assert.equal((await save(third.token)).status, 404);
+  assert.equal((await api(path, advertiser.token, { ...body, budget_total: -1 }, 'PUT')).status, 400);
+  const responses = await Promise.all([save(advertiser.token), save(advertiser.token)]);
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+  const edited = responses.find(r => r.status === 200).data;
+  assert.equal(edited.title, body.title);
+  assert.equal(Number(edited.budget_total), 1700);
+  assert.equal(edited.draft_version, 2);
+  assert.equal((await api(requests, advertiser.token, selection(draft))).status, 409);
+  const sent = await api(requests, advertiser.token, { ...selection(edited), draft_version: 2 });
+  assert.equal(sent.status, 201);
+  assert.equal((await api(path, advertiser.token, { ...body, draft_version: 2 }, 'PUT')).status, 409);
+});
+
+test('a pending request can be withdrawn once and remains in both histories', async () => {
+  const draft = await create();
+  const sent = await api(requests, advertiser.token, selection(draft, [first]));
+  const path = requests + '/' + sent.data[0].id;
+  for (const token of [third.token, owner.token]) {
+    assert.equal((await api(path + '/withdraw', token, {})).status, 404);
+  }
+  assert.equal((await api(path + '/withdraw', advertiser.token, {})).data.status, 'withdrawn');
+  assert.equal((await api(path + '/withdraw', advertiser.token, {})).status, 409);
+  assert.equal((await api(path, owner.token, { status: 'accepted' })).status, 409);
+  assert.equal((await api(drafts + '/' + draft.id, advertiser.token, { ...plan(), draft_version: 1 }, 'PUT')).status, 409);
+  for (const [box, token] of [['incoming', owner.token], ['sent', advertiser.token]]) {
+    const rows = (await api(requests + '?box=' + box, token)).data;
+    assert.equal(rows.find(row => row.campaign_id === draft.id).status, 'withdrawn');
+  }
+  const notices = (await api('notifications', owner.token)).data.filter(n => n.message.includes(draft.title));
+  assert.deepEqual(notices.map(n => n.type), ['placement_withdrawn', 'placement_requested']);
+});
+
+test('concurrent withdrawal and acceptance have exactly one winner and one decision notification', async () => {
+  const draft = await create();
+  const sent = await api(requests, advertiser.token, selection(draft, [first]));
+  const path = requests + '/' + sent.data[0].id;
+  const responses = await Promise.all([api(path, owner.token, { status: 'accepted' }),
+    api(path + '/withdraw', advertiser.token, {})]);
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+  const winner = responses.find(r => r.status === 200).data;
+  const events = await database.all(`SELECT type,user_id FROM notifications
+    WHERE message LIKE $1 AND type IN ('placement_accepted','placement_withdrawn')`, [draft.title + '%']);
+  assert.deepEqual(events, [{ type: 'placement_' + winner.status,
+    user_id: winner.status === 'accepted' ? advertiser.id : owner.id }]);
+});
+
+test('concurrent edit and first submission cannot silently change the received brief', async () => {
+  const draft = await create();
+  const [send, edit] = await Promise.all([
+    api(requests, advertiser.token, selection(draft, [first])),
+    api(drafts + '/' + draft.id, advertiser.token, { ...plan(), draft_version: 1 }, 'PUT')
+  ]);
+  assert.ok((send.status === 201 && edit.status === 409) || (send.status === 409 && edit.status === 200));
+  const requestsSent = await database.all(`SELECT c.title FROM campaigns c JOIN placement_requests r
+    ON c.id = r.campaign_id WHERE c.id = $1`, [draft.id]);
+  assert.deepEqual(requestsSent, send.status === 201 ? [{ title: draft.title }] : []);
+});
+
+test('failed batch rolls back notifications along with requests', async () => {
+  const draft = await create();
+  const selectionData = selection(draft);
+  selectionData.platforms[1].rate = 3;
+  assert.equal((await api(requests, advertiser.token, selectionData)).status, 409);
+  assert.deepEqual(await database.all('SELECT id FROM notifications WHERE message LIKE $1', [draft.title + '%']), []);
+});
+
+test('campaign decisions create a single notification, including approvals handled by PostgreSQL', async () => {
+  const admin = await api('users/login', null, { usernameOrEmail: 'DemoAdmin', password });
+  for (const status of ['approved', 'rejected', 'requires_changes']) {
+    const title = unique('Test');
+    const campaign = await database.get(`INSERT INTO campaigns
+      (user_id,title,objective,budget_total,status,start_date,end_date)
+      VALUES ($1,$2,'traffic',150,'pending_approval',current_date,current_date+6)
+      RETURNING id`, [advertiser.id, title]);
+    const decide = () => api('campaigns/' + campaign.id + '/moderate', admin.accessToken, { status, notes: 'Review complete' });
+    assert.equal((await decide()).status, 200);
+    assert.equal((await decide()).status, 400);
+    const alerts = (await api('notifications', advertiser.token)).data.filter(n => n.message.includes(title));
+    assert.equal(alerts.length, 1);
+  }
+});
+
+test('automatic moderation feedback reaches the author without entering the queue', async () => {
+  const author = await member('Brand');
+  const draft = await database.get(`INSERT INTO campaigns
+    (user_id,title,objective,budget_total,status,start_date,end_date)
+    VALUES ($1,'Test campaign','traffic',150,'draft',current_date,current_date+6)
+    RETURNING id`, [author.id]);
+  const result = await api('campaigns/' + draft.id + '/status', author.token, { action: 'submit' });
+  assert.equal(result.status, 400);
+  const notices = await api('notifications', author.token);
+  assert.equal(notices.unread, 1);
+  assert.equal(notices.data[0].type, 'campaign_moderation');
+  assert.ok(notices.data[0].message.includes('Test campaign'));
+});
