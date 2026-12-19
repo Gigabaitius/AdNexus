@@ -1,0 +1,1542 @@
+Basics
+
+    JS
+console.log(typeof X);
+document.getElementById("mySubmit").onclick = function() { }
+username = document.getElementById("myText").value;
+document.getElementById("myH1").textContent = `Hello, ${username}`;
+isNaN(x) #вернет boolean true, если x не число
+
+
+CSS {
+
+    body {
+        font-family: Arial, sans-serif;
+        background-color: hsl(0,0%, 95%);
+    }
+
+    form {
+        text-align: center;
+        max-width: 350px;
+        margin: auto;
+        padding: 25px;
+        border-radius: 10px;
+        box-shadow: 5px 5px 15px hsla(0, 0%, 0%, 0.3);
+    }
+
+
+    #id {
+        width: 50%;
+        text-align: center;
+        font-size: 24px; | 2em;
+        font-family: verdana;
+        font-weight: bold;
+        border: none;
+        padding: 10px 15px;
+        cursor: pointer;
+    }
+
+    #id:hover {
+
+    }
+}
+
+HTML {
+    <button type="button" onclick="convert()">Submit</button>
+}
+
+
+Accept user input
+
+let radius = window.prompt('Enter the radius');
+
+let username;
+document.getElementById("mySubmit").onclick = function() {
+    username = document.getElementById("myText").value;
+    document.getElementById("myH1").textContent = `Hello, ${username}`;
+}
+
+
+
+Type Conversion
+
+let age = window.prompt("How old are you?");
+age = Number(age);
+age+=1;
+
+console.log (age, typeof age);
+
+Number("pizza") = NaN number
+String("pizza") = pizza string
+Boolean("pizza") = true boolean
+
+Number("0") = 0 number
+String("0") = 0 string
+Boolean("0") = true boolean
+
+Number("") = 0 number
+String("") =  string
+Boolean("") = false boolean
+
+Number(x) = NaN number
+String(x) = undefined string
+Boolean(x) = false boolean
+
+
+Const
+
+let pi = 3.14159 || const PI = 3.14159 #- константы капитализируются только с простыми типами данных(Numbers, boolean)#
+let radius;
+let circumference;
+
+#При попытке переписать константу JS выдаст ошибку.
+
+radius = window.prompt('Enter the radius');
+radius = Number(radius)
+
+
+
+
+
+Counter Program
+HTML
+<br> #перенос строки
+
+
+
+
+Math Object
+
+console.log(Math.PI) -> 3.14159...
+let z = Math.round(x);
+let z = Math.floor(x); #округление вниз
+let z = Math.ceil(x); #округление вверх
+z = Math.trunk(x) #убрать нецелую часть
+z = Math.pow(x, y) #возвести X в степень Y
+z = Math.sqrt(x) #корень квадратный из X
+z = Math.log(x) #натуральный логарифм
+z = Math.sin(x) #синус
+z = Math.cos(x) #косинус
+z = Math.tan(x)
+z = Math.abs(x) #модуль числа, убрать знак минуса
+z = Math.sign(x) #знак числа, -1 при отриц, 0=0 1 при положительных
+z = Math.max(x, y, z) #максимальное из аргументов
+z = Math.min(x, y, z) #минимальное из аргументов
+
+randomNum = Math.random(); # от 0 до 1
+random = Math.floor(Math.random() * (max - min)) + min; #
+
+
+
+.Checked property
+const myCheckBox = document.getElementById("myCheckBox")
+if (myCheckBox.checked) {} else {
+
+    <input type="checkbox" id="myCheckBox">
+    <label for="myCheckBox">Subscribe</label><br>
+
+    <input type="radio" id="visaBtn" name="card">
+    <label for="visaBtn">Visa</label><br>
+
+    <input 
+    type="radio"        #круглая кнопочка, выделение при нажатии
+    id="mastercardBtn"  #element id
+    name="card">        #группировка, при radio будет выделяться только одно radio с name="card"
+    <label for="mastercardBtn">Mastercard</label><br>
+
+
+    const myCheckBox = document.getElementById("myCheckBox")
+    if (myCheckBox.checked) {} else
+}
+
+
+
+
+Ternary operator
+condition ? codeIfTrue : codeIfFalse; {
+
+    let age = 21;
+    age >= 18 ? "Condition True" : "Condition False";
+
+    let message = age >= 18 ? "Condition True" : "Condition False"; #string
+    console.log(typeof message, message); #"string Condition True"
+}
+
+
+
+Switch - замена сразу многих IF-ELSE 
+switch(day) {
+
+    let day = 1;
+    switch(day) {
+        case 1:
+            console.log("It is 1");
+            break;
+        case 2:
+            ###console.log("It is 2);###
+            break;
+        default:
+            console.log("Not a 1 or 2");
+            break;
+    }
+
+
+
+    let testScore = 80;
+    let letterGrade;
+
+    switch(true) {
+        case testScore >= 80:
+            letterGrade = "A";
+            break;
+        case testScore >= 60:
+            letterGrade = "B";
+            break;
+        default:
+            letterGrade = "C";
+            break;
+    }
+
+    console.log(letterGrade);
+}
+
+
+
+
+String methods {
+
+    let username = "stringUsername";
+
+    username.charAt(0); #возвращается символ на позиции 0
+    username.indexOf("o"); #вернет позицию первого встретившегося символа "o"
+    username.length; #возвращает длину строки, не является методом
+    username.trim(); #убирает лишние пробелы в начале и конце строки
+    username.toUpperCase();
+    username.toLowerCase();
+    username.repeat(3); #вернет строку три раза
+    username.startsWith(" ") #вернет boolean true, если строка начинается с пробела
+    username.endsWith(" ") #вернет boolean true, если строка заканчивается пробелом
+    username.includes(" ") #вернет boolean true, если строка содержит пробел
+
+    username.replaceAll("-", "a") #заменит все тире на "a"
+    username.padStart(20, "0") #добавит нули в начале, чтобы строка была длиной 20
+    username.padEnd(15, "0") #добавит нули в конце, чтобы строка была длиной 15
+}
+
+
+
+String Slicing {
+
+    let username = "stringUsername";
+
+    username.slice(0, 1) #вернет s
+    username.slice(0, 6) #вернет string 
+    username.slice(6) #вернет Username
+    username.slice(-4) #вернет name
+
+    username = "string Username";
+
+    username.slice(0, username.indexOf(" ")) #вернет string
+}
+
+
+
+
+Method Chaining - использование сразу несколькоих методов в одной строке и выражении
+    username = username.trim().charAt(0).toUpperCase() + username.trim().slice(1).toLowerCase();
+
+    let username = window.prompt("Enter username: ");
+
+    username = username.trim();
+    let letter = username.charAt(0);
+    letter = letter.toUpperCase();
+
+    let extraChars = username.slice(1);
+    extraChars = extraChars.toLowerCase();
+    username = letter + extraChars;
+
+
+    username = username.trim().charAt(0).toUpperCase() + username.trim().slice(1).toLowerCase();
+
+Logical Operator - используются для комбинирования и манипуляций над boolean значениями
+AND = &&
+OR = ||
+NOT = !
+
+
+Strict Equality
+= assignment operator
+== comparison operator (compare if values are equal)
+=== strict comparison operator (compare if values & datatype are equal)
+!= inequality operator
+!== strict inequality operator 
+
+
+
+WHILE loop - повторяет код, пока условие выполняется
+
+    while(condition){
+    }
+
+    do {
+    } while(condition)
+
+
+
+
+FOR loop
+
+    for (let i =0; i<=2; i++){ #выполнит цикл 3 раза, 0 1 2
+        continue; #завершает текущую итерацию
+        break; #завершает цикл, пропуская оставшиеся итерации
+    }
+
+
+
+
+FUNCTION - секция кода, объявляемая один раз, которую можно использовать множество раз
+
+    function happyBirthday() {
+        console.log("Happy birthday to you!");
+    }
+    happyBirthday();
+
+    function happyBirthday(username, age) {
+        console.log(`Happy birthday to you, ${username}!`);
+        console.log(`You are ${age} years old.`);
+    }
+    happyBirthday();
+
+    function add(x, y) {
+        let result = x + y;
+        return result;
+    }
+    let z = add(x, y);
+
+
+
+Variable scope - в какой области доступна переменная (Локально/глобально)
+# Переменные, объявленные в функции(в рамках фигурных скобок), имеют локальную видимость(недоступны из другой функции)
+# Переменные, объявленные вне функции, имеют глобальную видимость, и доступны из любой точки кода и из функций.
+# В случае конфликта между локальной и глобальной переменными, приоритет будет иметь локальная переменная.
+{
+    function func1(){
+        let x = 1;
+        console.log(x); #выведет 1
+    }
+
+    function func2(){
+        let x = 2;
+        console.log(x); #выведет 2
+    }
+}
+
+
+
+Arrays - массивы
+{
+    let fruits = ["apple", "orange", "banana"];
+    console.log(fruits); #выведет все значения
+    console.log(fruits[2]); #выведет третий элемент
+
+    fruits.push("coconut") #добавит в конец
+    fruits.pop() #удалит последний элемент
+    fruits.unshift("mango") #добавит в начало
+    fruits.shift() #удалит первый элемент
+
+    let numOfFruits = fruits.length; #вернет количество элементов в массиве
+    let index = fruits.indexOf("mango"); #Если найдёт, вернет индекс элемента, если нет вернет -1
+
+    for(let fruit of fruits) {
+        console.log(fruit); #краткая запись перебора элементов массива
+    }
+
+    fruits.sort();
+    fruits.sort.reverse();
+}
+
+
+SPREAD operator - ... - позволяет распаковать массив или строку на отдельные элементы
+{
+    let numbers = [1,2,3,4,5];
+    let maximum = Math.max(...numbers); # Без ... мы получил NaN, потому что массив это буквально не число
+
+    let username = "giga";
+    let letters = [...username]; = ["g", "i", "g", "a"]
+    let letters = [...username].join("-"); = "g-i-g-a"
+
+    let fruits = ["apple", "orange"];
+    let newFruits = [...fruits];
+    let vegetable = ["carrots", "celery"];
+
+    let foods = [...newFruits, ...vegetable, "eggs", "milk"];
+}
+
+
+REST parameters - ...rest - собирают отдельные элементы в массив, как SPREAD но наоборот.
+{
+    function openFridge(...foods){
+        console.log(foods); #выведет pizza hamburger hotdog sushi
+        console.log(...foods); #выведет ["pizza", "hamburger", "hotdog", "sushi"]
+    }
+    const food1 = "pizza";
+    const food2 = "hamburger";
+    const food3 = "hotdog";
+    const food4 = "sushi";
+
+    openFridge();
+}
+
+Callback - функция, перепадваемая как аргумент в другую функцию. Используются в асинхронных операциях, занимающих определенное время
+"Когда закончишь, вызови функцию()"
+{
+    hello(goodbye);
+
+    function hello(callback) {
+        console.log("hello");
+        callback();
+    }
+
+    function goodbye(){
+        console.log("bye");
+    }
+}
+
+
+forEach() - метод используется для итерации через все элементы массива с применением определенной функции(callback-а) для каждого элемента
+{
+    let numbers = [1,2,3,4,5]
+    numbers.forEach(display);
+
+    function display(element) {
+        console.log(element);
+    }
+
+    function double(element, index, array) { - element, index, array предоставляются сразу методом forEach();
+        array[index] = element * 2;
+    }
+}
+
+
+.map() - как forEach(), но возвращает новый массив. Принимает в аргумент функцию callback и применяет эту функцию к каждому элементу массива, после чего возвращает новый массив
+{
+    {
+        let numbers = [1,2,3,4,5]
+        const squares = numbers.map(square);
+        
+        function square(element) {
+            return Math.pow(element, 2);
+        }
+        
+        function double(element, index, arrya) { - element, index, array предоставляются сразу методом forEach();
+            return element = element * 2;
+        }
+    }
+
+    const student = ["Spongebob", "Patrick", ... ]
+    function upperCase(element) {
+        if {
+            ...
+        }
+        return element.toUpperCase();
+    }
+    function lowerCase(element) {
+        return element.toLowerCase();
+    }
+
+    const dates = ["2024-1-10", "2025-2-20"];
+    const formatted dates = date.map(formatDates);
+    function formatDates(element) {
+        const parts = element.split("-");
+        return `${parts[1]}/${parts[2]/parts[3]}`
+    }
+}
+
+.filter() - создает новый массив после отфильтровывания элементов
+Принимает функцию, проводит элементы через эту функцию, при возврате из функции boolean True элемент проходит в новый массив.
+{
+    let numbers = [1,2,3,4,5,6];
+    let evenNums = numbers.filter(isEven);
+    let offNums = numbers.filter(isOdd);
+
+    function isEven(element) {
+        return element % 2 === 0;
+    }
+    function isOdd(element) {
+        return element % 2 !== 0;
+    }
+}
+
+
+.reduce() - приводит элементы массива в один элемент через callback функцию.
+{
+    const prices = [1,50,48,30,22];
+
+    const total = prices.reduce(sum);
+    console.log(`$${total.toFixed(2)}`)
+    function sum(accumulator, element) {
+        return accumulator + element;
+    }
+
+    const grades = [75,50,90,80,65,95]
+    const maximum = grades.reduce(getMax);
+    const minimum = grades.reduce(getMin);
+    function getMax(accumulator, element) {
+        return Math.max(accumulator, element);
+    }
+    function getMin(accumulator, element) {
+        return Math.min(accumulator, element);
+    }
+}
+
+
+Function declaration - определение многоразово использемого блока кода, выполняющего определенную задачу
+function hello(){
+    console.log("hello");
+}
+
+
+Function expressions - способ определения функций как значений или переменных
+{
+    const hello = function(){
+        console.log(`hello`);
+    }
+    hello();
+
+
+    const number = [1,2,3,4,5,6];
+
+    const squares = [numbers.map(function(element) {
+        return Math.pow(element, 2);
+    })]
+
+    console.log(squares);
+
+
+    let numbers = [1,2,3,4,5,6];
+    let evenNums = numbers.filter(function(element) {
+        return element % 2 === 0;
+    });
+    let offNums = numbers.filter(function(element) {
+        return element % 2 !== 0;
+    });
+}
+
+
+Arrow functions - Стрелочные функции - краткий способ написания выражения функции, подходящий для прсотых функции, используемых один раз
+(parameters) => some code
+{
+    const hello = (name) => {
+        console.log(`Hello, ${name}`);
+    }
+    hello(name);
+    setTimeout(() => console.log(`Hello`), 3000);
+
+    const numbers = [1,2,3,4,5,6];
+    const squares = numbers.map((element) => Math.pow(element, 2));
+    const cubes = numbers.map((element) => Math.pow(element, 3));
+    const evenNums = = numbers.filter((element) => element % 2 === 0);
+    const oddNums = numbers.filter((element) => element % 2 !== 0);
+    const total = numbers.reduce((accumulator, element) => accumulator + element); 
+}
+
+
+OBJECTS - собрание связанных характеристик и/или методов
+            Может обозначать объекты реального мира (людей, продукты, места)
+            object = {key:value, function()}
+{
+    const person1 = {
+        firstName: "Spongebob",
+        lastName: "Squarepants",
+        age: 30,
+        isEmployed: true,
+        sayHello: function(){console.log("Hi! I am Spongebob!")}
+        eat: function(){console.log("I'm eating a Krabby Patty")}
+    }
+    console.log(person1.firstName) # Выведет Spongebob
+    console.log(person1.lastName) # Выведет Squarepants
+    person1.sayHello();
+    person1.eat;
+
+    const person2 = {
+        firstName: "Patrick",
+        lastName: "Star",
+        age: 42,
+        isEmployed: false,    
+    }
+}
+
+this - ссылка на объект, в котором используется this.
+        (объект зависит от контекста)
+        person.name = this.name
+{
+    const person1 = {
+        firstName: "Spongebob",
+        lastName: "Squarepants",
+        age: 30,
+        isEmployed: true,
+        favFood: "hamburgers",
+        sayHello: function(){console.log(`Hi! I am ${this.name}!`)} # this не работает со стрелочными функциями
+        eat: function(){console.log(`${this.name} is eating a ${this.favFood}`)}
+    }
+} 
+
+Constructor - специальный метод для определения характеристик и методов объектов
+{
+    function Car(make, model, year, color){
+        this.make = make,
+        this.model = model,
+        this, year = year,
+        this.color = color
+    }
+
+    const car1 = new Car("Parshe", "911", 1977, "red");
+}
+
+
+Class - (ES6 feature) - дает доступ к более структурированному и чистому способу работы с объектами в сравнении с обычными функциями-конструкторами
+{
+    class Product {
+        constructor(name, price){
+            this.name = name;
+            this,price = price;
+        }
+
+        displayProduct(){
+            console.log(`Product: ${this.name}`);
+            console.log(`Price: $${this.price}`);
+        }
+
+        calculateTotal(salesTax){
+            return this.price + (this.price*salesTax);
+        }
+    }
+
+    const salesTax = 0.05;
+    const product1 = new Product("Shirt", 19.99);
+    const product2 = new Product("Pants", 22.50);
+    product1.displayProduct();
+
+    const total = product1.calculateTotal(salesTax);
+    console.log(`Total price (with tax): $${total.toFixed(2)}`);
+}
+
+
+STATIC - ключ, определяещий характеристики или методы, принадлежащие самому классу, а не объектам, созданным из данного класса
+        Классу принадлежит все static, не объекты
+{
+    class MathUtil {
+        static PI = 3.14159;
+
+        static getDiameter(radius){
+            return radius*2;
+        }
+    }
+
+    const MathUtil1 = new MathUtil
+
+    console.log(MathUtil.PI); # 3.14159
+    console.log(MathUtil.getDiameter(10));
+
+    class User {
+        static userCount = 0;
+
+        constructor(username){
+            this.username = username;
+            User.userCount++;
+        }
+
+        static.getUserCount{
+            console.log(`There are ${this.userCOunt} users!`);
+        }
+
+        sayHello() {
+            console.log(`Hello, my username is ${this.username}!`);
+        }
+    }
+
+    const user1 = new User("Spongebob");
+    const user2 = new User("Patrick");
+
+    console.log(user1.username) # Spongebob
+    console.log(user1.userCount) # undefined
+    console.log(User.userCount) # 0
+    console.log(User.getUserCount) # 0
+}
+
+
+Inheritance - Наследование - позволяет новому классу наследовать хакрактеристикии и методы существующего класса (parent -> child) 
+            Помогает с повторным использованием кода
+{
+    class Animal {
+        alive = true;
+
+        eat(){
+            console.log(`This ${this.name} is eating`)
+        }
+        sleep(){
+            console.log(`This ${this.name} is sleeping`)
+        }
+    }
+
+    class Rabbit extends Animal {
+        name = "Rabbit";
+        run(){
+            console.log(`This ${this.name} is running`)
+        }
+    }
+    class Fish extends Animal {
+        name = "Fish";
+        swim(){
+            console.log(`This ${this.name} is swimming`)
+        }
+    }
+    class Hawk extends Animal {
+        name = "Hawk";
+        fly(){
+            console.log(`This ${this.name} is flying`)
+        }
+    }
+
+    const rabbit = new Rabbit();
+    const fish = new Fish();
+    const hawk = new Hawk();
+
+    rabbit.alive = false;
+    console.log(rabbit.alive)
+    rabbit.eat();
+    rabbit.sleep();
+}
+
+
+super - ключ, используемый для вызова конструктора или доступа к данным и методам родителя(суперкласса)
+        this = this object
+        super = parent object
+{
+    class Animal {
+        constructor(){
+            this.name = name;
+            this.age = age;
+        }
+        alive = true;
+
+        move(speed){
+            console.log(`This ${this.name} is moving ${speed} mph`);
+        }
+    }
+
+    class Rabbit extends Animal {
+        constructor(name, age, runSpeed){
+            super(name, age); #Без вызова родительского конструктора будет выдавать ошибку
+            this.runSpeed = runSpeed;
+        }
+        run(){
+            console.log(`This ${this.name} is running`)
+            super.move(this.runSpeed);
+        }
+    }
+    class Fish extends Animal {
+        constructor(name, age, swimSpeed){
+            super(name, age);
+            this.swimSpeed = swimSpeed;
+        }
+        swim(){
+            console.log(`This ${this.name} is swimming`)
+            super.move(this.swimSpeed);
+        }
+    }
+    class Hawk extends Animal {
+        constructor(name, age, flySpeed){
+            super(name, age);
+            this.runSpeed = flySpeed;
+        }
+        fly(){
+            console.log(`This ${this.name} is flying`)
+            super.move(this.flySpeed);
+        }
+    }
+
+    const rabbit = new Rabbit("rabbit", 2, 5);
+    const fish = new Fish();
+    const hawk = new Hawk();
+}
+
+
+Getter - специальный метод, позволяющий читать свойство
+Setter - специальный метод, позволяющий переписывать свойство
+Помогает с проверкой при создании объектов
+{
+    class Rectangle {
+        constructor(width, height){
+            this.width = width;
+            this.height = height;
+        }
+    }
+    const rectangle = new Rectangle(-1000000, "pizza"); 
+    console.log(rectangle.width, rectangle.height); #получили прямоугольник с отрицательной шириной и высотой пицца
+
+
+    class Rectangle {
+        constructor(width, height){
+            this.width = width;
+            this.height = height;
+        }
+        set width(newWidth){
+            if(newWidth > 0){ this._width = newWidth;
+            }
+            else { console.error("Width must be a positive number");
+            }
+        }
+
+        set height(newHeight) {
+            if(newHeight > 0) { this._height = newHeight;
+            }
+            else { console.error("Height must be a positive number");
+            }
+        }
+        get width() { 
+            return this._width;
+        }
+        get height() { 
+            return this._height;
+        }
+        get area() { 
+            return this._width * this._height;
+        }
+    }
+    const rectangle = new Rectangle(-1000000, "pizza"); 
+    console.log(rectangle.width, rectangle.height); 
+
+    class Person {
+
+        constructor(firstName, lastName, age){
+            this.firstName = firstName;
+            this.lastName = lastName;
+            this.age = age;
+        }
+
+        set firstName(newFirstName){
+        if(typeof newFirstName === "string" && newFirstName.length > 0){
+            this._firstName = newFirstName;
+        }
+        else {console.log("Firstname must be a non-empty string") }
+        }
+        get  firstName() {return this._firstName; }
+
+        set lastName(newLastName){
+        if(typeof newLastName === "string" && newLastName.length > 0){
+            this._lastName = newLastName;
+        }
+        else {console.log("Last name must be a non-empty string") }
+        }
+        get  lastName() { 
+        return this._lastName; 
+        }    
+
+        set age(newAge){
+        if(typeof newAge === "number" && newAge > 0 && newAge < 150){
+            this._age = newAge;
+        }
+        else {console.log("Age must be a numbe between 0 and 150") }
+        }
+        get  age() { return this._age; }  
+
+    }
+
+    const person = newPerson(420, 69, "pizza")
+
+}
+
+
+Destructuring - Деструктурирование - выгрузка значений из массивов и объектов,
+                                    затем назначение их в переменные обычным способом
+                                    [] - для деструктурирования массива
+                                    {} - для деструктурирования объекта
+    ##Поменять местами значения двух переменных
+    let a = 1;
+    let b = 2;
+    [a,b] = [b, a];
+    
+    ##Поменять местами значения двух элементов в массиве
+    const colors = ["red", "green", "blue", "black", "white"]
+    [colors[0], colors[4]] = [colors[4], colors[0]];
+
+    ##Назначать элементы массива в переменные
+    const colors = ["red", "green", "blue", "black", "white"]
+    const [firstColor, secondColor, thirdColor, ...extraColors] = colors; #red, green, blue, [black, white]
+    
+    ##Извлекать значения из объектов
+    const person1 = {
+        firstName: "Spongebob",
+        lastName: "Squarepants",
+        age: 30,
+        job: "Fry Cook",
+    }
+    const person2 = {
+        firstName: "Patrick",
+        lastName: "Star",
+        age: 34,
+    }
+
+    const {firstName, lastName, age, job="Unemplyed"} = person1; 
+    job="Unemplyed" - default value
+
+    ##Деструктуризация входящих в функцию параметров
+    function displayPerson({firstName, lastName, age, job="Unemplyed"}) {
+        console.log(`name: ${firstName} ${lastName}`);
+        console.log(`age: ${age}`);
+        console.log(`job: ${job}`);
+    }
+.
+
+Nested Object - Объект, находящийся в качестве Элемента в другом Объекте
+                Позволяют создавать более сложную структуру данных
+                Дочерний Объект заключен в Родительский Объект
+
+                Person{Address{}, ContactInfo{}}
+                ShoppingCart{Keyboard{}, Mouse{}, Monitor{}}
+    const person = {
+        fullname: "Spongebob Sqaurepants",
+        age:30,
+        isStudent: treu,
+        hobbies: ["karate", "jellyfishing", "cooking"],
+        address: {
+            street: "124 Conch St.",
+            city: "Bikini Bottom",
+            country: "Int. Waters"
+        }
+    }
+    console.log(person.fullname)
+    console.log(person.hobbies) #Весь массив
+    console.log(person.hobbies[]) #один элемент массива
+    console.log(person.address) #Весь объект
+    console.log(person.address.street) #Одно свойство объекта
+
+    for(const property in person.address){#для каждого элемента в объекте
+        console.log(person.address[property]);№показать этот элемент
+    }
+
+    class Person {
+        constructor(name, age, ...address){
+            this.name = name;
+            this.age = age;
+            this.address = new Address(...address);
+        }
+    }
+    class Address {
+        constructor(street, city, country){
+            this.street = street;
+            this.city = city;
+            this.country = country;
+        }
+    }
+
+    const person1 = new Person("Spongebob", 30, "124 Conch St.", 
+                                                "Bikini Bottom", 
+                                                "Int.Waters");
+    const person2 = new Person("Patrick", 34, "128 Conch St.", 
+                                                "Bikini Bottom", 
+                                                "Int.Waters");
+    const person3 = new Person("Squidward", 45, "126 Conch St.", 
+                                                "Bikini Bottom", 
+                                                "Int.Waters");
+.
+
+Array of Objects - Массив Объектов
+    const fruits = [{name: "apple", color:"red", calories: 95},
+                    {name: "orange", color:"orange", calories: 45},
+                    {name: "banana", color:"yellow", calories: 105}]
+    console.log(fruits[1].name);
+    console.log(fruits[0].calories);
+    fruits.pish({name:"grapes", color: "purple", calories: 62}); #добавит в конец новый элемент
+    console.log(fruits); #[{...}, {...}, {...}]
+    fruits.pop(); #уберёт последний элемент
+    fruits.splice(1,2);  #уберёт элементы 1 и 2
+    ###----- forEach()-------###
+    fruits.forEach(fruit => console.log(fruit.name, fruit.color, fruit.calories));
+    ###-----map() ------###
+    const fruitNames = fruits.map(fruit => fruit.name);
+    const fruitColors = fruits.map(fruit => fruit.color);
+    const Calories = fruits.map(fruit => fruit.calories);
+    ###----- filter() --------###
+    const yellowFruits = fruits.filter(fruit => fruit.color === "yellow");
+    console.log(yellowFruits);
+    const lowCalFruits = fruits.filter(fruit => fruit.calories < 100);
+    console.log(lowCalFruits);
+    ###------ reduce() ----------###
+    const maxFruit = fruits.reduce((max, fruit) => 
+                                    fruit.calories > max.calories ? 
+                                    fruit : max);
+    console.log(maxFruit); #вернёт объект с наибольшими калориями
+.
+
+sort() - метод, используемый для сортировки элементов массива.
+        Сортирует элементы как строки в лексиграфическом порядке, не в алфавитном
+        Лексикографичеки = (алфавит + числа + символы) как строки
+    let fruits = ["apple", "orange", "banana", "coconut", "pineapple"]; 
+    fruits.sort(); # ["apple", "banana", "coconut", "orange", "pineapple"]
+
+    let numbers = [1,10,2,9,3,8,4,7,5,6];
+    numbers.sort(); #[1, 10, 2,3,4,5,6,7,8,9]
+    numbers.sort((a, b)=> a - b); #[1,2,3,4,5,6,7,8,9,10]
+    numbers.sort((a, b)=> b - a); #[10,9,8,7,6,5,4,3,2,1]
+
+    const people = [{name:"Spongebob", age:30, gpa:3.0}
+                    {name:"Patrick", age:34, gpa:1.5}
+                    {name:"Squidward", age:45, gpa:2.5}
+                    {name:"Sandy", age:27, gpa:4.0}];
+    people.sort((a, b) => a.age - b.age); #по возрастанию
+    people.sort((a, b) => b.age - a.age); #по убыванию
+    people.sort((a, b) => a.gpa - b.gpa); #по возрастанию
+    people.sort((a, b) => b.gpa - a.gpa); #по убыванию
+    people.sort((a, b) => a.name - b.name); # НЕ СРАБОТАЕТ, формула не для строк
+    people.sort((a, b) => a.gpa.localeCompare(b.name)); #сравнивает строки в лексикографическом порядке
+    people.sort((a, b) => b.gpa.localeCompare(a.name)); #для обратного порядка
+.
+
+Date objects - объекты, содержащие значение, отображающие дату и время
+                Эти объекты дат могут быть изменены и отформатированы
+
+    const date = new Date(); # выдаст текущие дату и время
+    # Date(year, month, day, hour, minute, second, ms);
+
+    const date = new Date("2024-01-02T12:00Z"); 
+    
+    const date = new Date(1700000000000); # 1,7 млрд миллисекунд с начальной точки отсчета времени моего компьютера
+
+    const date = new Date();
+    const year = date.getFullYear();
+    const year = date.getMonth();
+    const day = date.getDate();
+    const hour = date.getHours();
+    const minutes = date.getMinutes();
+    const seconds = date.getSeconds();
+    const dayOfWeek = date.getDay();
+
+    date.setFullYear(2024);
+    date.setMonth(0);
+    date.setDate(1);
+    date.setHours(2);
+    date.setMinutes(3);
+    date.setSeconds(4);
+
+    const date1 = new Date("2023-12-31");
+    const date2 = new Date("2024-01-01");
+
+    if (date2 > date1) {
+        console.log("Happy New year");
+    }
+
+.
+
+closure - функция, определенная внутри другой функции, внутренние функции имеют доступ к переменным и области внешней функции.
+        Позволяет создавать закрытые переменные и контролировать их изменение. Часто используется в JS React, Vue, Angular.
+
+    function outer(){
+
+        let message = "Hello";
+
+        function inner(){
+            console.log(message);
+        }
+
+        inner();
+    }
+
+    message = "goodbye"; # Отсюда доступа к message не будет.
+    function createCounter(){
+
+        let count = 0;
+
+        function increment(){
+            count++;
+            console.log(`Count increased to ${count}`);
+        }
+
+        return {increment};
+    }
+
+    const counter = createCounter();
+
+    counter.increment();
+
+    counter.count = 1; # Count not deifned, отсюда нет доступа к данной переменной
+
+
+
+
+    function createCounter(){
+
+        let count = 0;
+
+        function increment(){
+            count++;
+            console.log(`Count increased to ${count}`);
+        }
+
+        function getCount(){
+            return count;
+        }
+
+        return {increment};
+    }
+
+
+
+.
+
+setTimeout() - функция в JS позволяыющая запланировать выполнение функции после определенного периода времени(в мс)
+            Время примерно, варьируется на основе загруженности среды JS.
+            setTimeout(callback, delay);
+            clearTimeout(timeoutId) - может отменить timeout до его выполнения
+    
+    function sayHello(){
+        window.alert("Hello");
+    }
+
+    setTimeout(sayHello, 3000);
+    setTimeout(function(){window.alert("Hello")}, 3000);
+    setTimeout(()=>window.alert("hello"), 3000);
+
+    const timeoutId = setTimeout(()=> window.alert("Hello"), 3000);
+    clearTimeout(timeoutId);
+
+.
+
+ES6 modules - внешний файл, содержащий многоразовый код, который можно импортировать в другие файлы JS. 
+            Может содержать переменные, классы, функции ... и др.
+    HTML
+    <script type="module" src="index.js"> </script>
+
+    JS
+    
+    mathUtil.js
+    export const PI = 3.14159;
+    export function getCircumference(radius){
+        return 2*PI*radius;
+    }
+
+    export function getArea(radius){
+        return PI*radius*radius;
+    }
+
+    export function getVolume(radius){
+        return (4/3)*PI*radius*radius*radius;
+    }
+
+    export function getSurface(radius){
+        return 4*PI*radius*radius;
+    }
+
+
+    index.js
+    import {PI, getCircumference, getArea, getVolume, getSurface} from './mathUtil.js';
+
+    const circumference = getCircumference(10);
+    const area = getArea(10);
+    const volume = getVolume(10);
+    console.log(`${circumference.toFixed(2)} cm`);
+    console.log(`${area.toFixed(2)} cm^2`);
+    console.log(`${volume.toFixed(2)} cm^3`);
+.
+
+Synchronous code - выполняется линия за линией последовательно.
+                    Ждёт завершения операции перед началом новой.
+Asynchronous code - позволяет множество одновременных операций без ожидания их завершения.
+                    Не блокирует поток операций и позволяет программе продолжать 
+                    (Input/Output operations, сетевые запросы, запросы fetch)
+                    Используется с Callbacks, Promise, Async/Await.
+
+    function func1(callback){
+        setTimeout(() => {console.log("Task 1");
+                          callback()}, 3000);
+    }
+
+    function func 2(){
+        console.log("Task 1");
+        console.log("Task 2");
+        console.log("Task 3");
+    }
+
+.
+
+Error - Объект, создаваемый чтобы описать случившуюся проблему.
+        Часто происходит с вводом данных юзера или установлением соединения.
+
+    console.lag("Hello"); Uncaught - TypeError: console.lag is not a function
+
+    console.log(x); Uncaught - Reference Error: x is not defined
+
+    При Uncaught ошибках программа прекращает выполнение.
+
+    # Network Errors
+    # Promise Rejection
+    # Security Errors
+
+    try { }     - заключает в себе код, который потенциально может вызвать ошибку
+    catch { }   - ловит и обрабатывается любые Errors из блоков try { }
+    finally { } - (опционально) Выполняется всегда. В основном используется для зачистки
+                (закрытие файлов, соединений, освобождение ресурсов)
+
+    try {
+        console.log(x);
+    }
+    catch(error) {
+        console.log(error); # Когда ошибка была выловлена блоком catch, программа продолжает выполнение
+    }
+    finally {
+        # CLOSE FILES
+        # CLOSE CONNECTION
+        # RELEASE RESOURCES
+        console.log("This always executes")
+    }
+
+
+    try{
+        const dividend = Number(window.prompt("Enter a dividend: "));
+        const divisor = Number(window.prompt("Enter a divisor: "));
+
+        if(divisor == 0) {
+            throw new Error("You can't divide by zero!");
+        }
+        if(isNaN(dividend) || isNaN(divisor)){
+            throw new Error("Value must be a number!");
+        }
+        
+        const result = dividend / divisor;
+        console.log(result);
+    }
+    
+    catch(error){
+        console.log(error); # Error: You can't divide by zero!
+    }
+
+    console.log("You have reached the end");
+.
+
+DOM - DOCUMENT OBJECT MODEL - Object{}, отображающий страницу, которую ты увидишь в браузере и предоставляющий тебе API для взаимодействия с неё.
+        Веб-браузер составляет DOM при загрузке HTML документа, и структурирует все элементы в древоподобном представлении.
+        JS имеет доступ к DOM для динамического изменения контента, структуры и стилей веб-страницы.
+
+    document.getElementById("id")
+    document - Object{}
+    console.log(document) # отобразит объект веб-страницы, большой
+
+    document.title = "my website"; # DOM можно изменять в процессе
+    doument.body.style.backgroundColor = "hsl(0, 0%, 15%)"; #возможность изменять стили без CSS
+
+    <h1 id="welcome-msg">Welcome!</h1>
+    const username = "username";
+    const welcomeMsg = document.getElementById("welcome-msg");
+    welcomeMsg.textContent += username === "" ? `Guest` : username;
+
+
+.
+
+Element selector - методы, используемы для выборки и управления HTML-элементами
+                    Они позволяют выбирать один или несколько HTML-элементов из DOM (Document Object Model)
+
+    1. document.getElementById()  #Получит Элемент или, если не найдет, NULL 
+        const myHeading = document.getElementById("my-heading");
+        myHeading.style.backgroundColor = "yellow";
+        myHeading.style.textAlign = "center";
+
+        console.log(myHeading);
+
+    2. document.getElementClassName()  #HTML collection
+        const fruits = document.getElementClassName("fruits");
+        console.log(fruits); # HTMLCollectio(3) [0, 1, 2]
+
+        fruits[0].style.backgroundColor = "yellow";
+        for (let fruit of fruits) {
+            fruit.style.backgroundColor = "yellow";
+        }
+
+        У HTML Collection малое количество вспомогательных методов
+        fruits.forEach(); #Uncaught TypeError: fruits.forEach is not a function
+        Array.from(fruits).forEach(fruit => {
+            fruit.style.backgroundColor = "yellow";
+        });
+    3. document.getElementByTagName()  #HTML collection
+        const h4Elements = document.getElementByTagName("h4");
+        console.log(h4Elements); # HTMLCollection(2) [Root Vegetables, Non-Root Vegetables]
+        h4Elements[0].style.backgroundColor = "yellow";
+        for(let h4Element of h4Elements){
+            h4Element.style.backgroundColor = "yellow";
+        }
+
+        const liElements = document.getElementByTagName("li");
+        for(let liElement of liElements){
+            liElements.style.backgroundColor = "lightgreen";
+        }
+    4. document.querySelector()  #Получит первый элемент, подходящий под условие или NULL
+        const element = document.querySelector(".fruits"); .fruits - класс fruits
+        const element = document.querySelector("h4");
+        const element = document.querySelector("li");  
+        const element = document.querySelector("ul");
+        const element = document.querySelector("ol");  # NULL
+        element.style.backgroundColor = "yellow";
+
+    5. document.querySelectorAll()  #NODELIST
+        const fruits = document.querySelectorAll(".fruits");
+        fruits[0].style.backgroundColor = "yellow";
+
+        const foods = document.querySelectorAll("li");
+        console.log(foods); #NodeList(6)
+
+        NodeList имеет встроенный метод forEach();
+
+        foods.forEach(foor => {
+            food.style.background = "yellow";
+        })
+    HTML {
+        <h1 id="my-heading">Food R Us</h1>
+
+        <div class = "fruits">Apple</div>
+        <div class = "fruits">Orange</div>
+        <div class = "fruits">Banana</div>
+
+        <h4>Root Vegetables</h3>
+        <ul>
+            <li>Beets</li>
+            <li>Beets</li>
+            <li>Beets</li>
+        </ul>
+
+        <h4>Non-Root Vegetables</h3>
+        <ul>
+            <li>Broccoli</li>
+            <li>Celery</li>
+            <li>Onions</li>
+        </ul>
+    }
+
+.
+
+DOM Navigation - процесс навигации по структуре HTML документа используя JS
+
+    HTML {
+        <body>
+            <ul id="fruits">
+                <li id="apple">apple</li>
+                <li id="orange">orange</li>
+                <li id="banana">banana</li>
+            </ul>
+            <ul id="vegetables">
+                <li id="carrots">carrots</li>
+                <li id="onions">onions</li>
+                <li id="potatoes">potatoes</li>
+            </ul>
+            <ul id="desserts">
+                <li id="cake">cake</li>
+                <li id="pie">pie</li>
+                <li id="ice cream">ice cream</li>
+            </ul>
+    }
+
+    Дочерний элемент - любой элемент, находящийся внутри указанного элемента
+    .firstElementChild
+
+        const element = document.getElementById("fruits");
+        const firstChild = element.firstElementChild;
+        firstChild.style.backgroundColor = "yellow";
+
+        const ulElements = document.querySelectorAll("ul");
+        ulElements.forEach(ulElement => {
+            const firstChild = ulElement.firstElementChild;
+            firstChild.style.backgroundColor = "yellow";
+        });
+
+    .lastElementChild
+
+        const element = document.getElementById("fruits");
+        const lastChild = element.lastElementChild;
+        lastChild.style.backgroundColor = "yellow";
+
+        const ulElements = document.querySelectorAll("ul");
+        ulElements.forEach(ulElement => {
+            const lastChild = ulElement.lastElementChild;
+            lastChild.style.backgroundColor = "yellow";
+        });
+
+    .nextElementSibling
+
+        const element = document.getElementById("apple");
+        const nextSibling = element.nextElementSibling;
+        nextSibling.style.backgroundColor = "yellow";
+
+    .previousElementSibling
+
+        const element = document.getElementById("apple");
+        const prevSibling = element.previousElementSibling;
+        prevSibling.style.backgroundColor = "yellow";
+
+    .parentElement
+
+        const element = document.getElementById("apple");
+        const parent = element.parentElement;
+        parent.style.backgroundColor = "yellow";
+
+    .children # Возвращает HTMLCollection
+        const element = document.getElementById("fruits");
+        const children = element.children;
+        Array.from(children).forEach(child => {
+            child.style.backgroundColor = "yellow";
+        });
+.
+
+ADD & CHANGE HTML elements
+    HTML {
+        <div id="box1" class="box">
+            <p>Box1</p>
+        </div>
+        
+        <div id="box2" class="box">
+            <p>Box2</p>
+        </div>
+
+        <div id="box3" class="box">
+            <p>Box3</p>
+        </div>
+        
+        <div id="box4" class="box">
+            <p>Box4</p>
+        </div>
+
+        <ol id="fruits">
+            <li id="apple">apple</li>
+            <li id="orange">orange</li>
+            <li id="banana">banana</li>
+        </ol>
+            
+    }
+
+    CSS {
+        .box {
+            border: 3px solid;
+            width: 100%;
+            height: 125px;
+        }
+
+        #fruits {
+            border: 3px solid;
+            font-size: 2rem;
+        }
+    }
+    BOXES
+        1. CREATE THE ELEMENT
+            const newH1 = document.createElement("h1");
+        2. ADD ATTRIBUTES/PROPERTIES
+            newH1.textContent = "I like pizza";
+            newH1.id = "myH1";
+            newH1.style.color = "tomato";
+            newH1.style.textAlign = "center";
+        3. APPEND ELEMENT TO DOM
+            document.body.append(newH1); # В конец body
+            document.body.prepend(newH1); # В начало body
+            document.getElementByOd("box1").append(newH1);
+            const box2 = document.getElementById("box2");
+            document.body.insertBefore(newElement, currentElement);
+            document.body.insertBefore(newH1, box2);
+
+
+            const boxes = document.querySelectorAll(".box");
+            document.body.insertBefore(newH1, box[1]);
+        4. REMOVE
+            document.body.removeChild(newH1);
+            document.getElementById("box2").removeChild(newH1);
+
+    <li>
+        1. CREATE THE ELEMENT
+            const newListItem = document.createElement("li");
+        2. ADD ATTRIBUTES/PROPERTIES
+            newListItem.textContent = "coconut";
+
+            newListItem.id = "coconut";
+            newListItem.style.fontWeight = "bold";
+            newListItem.style.background = "lightgreen";
+        3. APPEND ELEMENT TO DOM
+            document.body.append(newListItem);
+            document.getElementById("fruits").append(newListItem);
+
+            const orange = document.getElementById("orange");
+            document.getElementById("fruits").insertBefore(newListItem, orange);
+
+        4. REMOVE
+
+.
+
+eventListener - реагирует на специфические события для создания интерактивных веб-страниц
+                Нажатия, наведение курсора, отведение курсора
+                .addEventListener(event, callback);
+                .addEventListener(event, changeColor);
+    HTML
+        <div id="myBox">
+            <p>Box1</p>
+        </div>
+
+        <button id="myButton">Click Me</button>
+    CSS
+        #myBox {
+            background-coor:lightgreen;
+            width: 300px;
+            height: 300px;
+            font-size: 4.5rem;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            text-align: center;
+        }
+        #myButton {
+            font-size: 3rem;
+        }
+    JS
+        const myBox = document.getElementById("myBox");
+
+        myBox.addEventListener("click", changeColor);
+        function changeColor(event) {
+            event.target.style.backgroundColor = "tomato";
+            event.target.textContent = "OUCH!";
+        }
+
+        myBox.addEventListener("click", function(event) {
+            event.target.style.backgroundColor = "tomato";
+            event.target.textContent = "OUCH!";
+        });
+
+        myBox.addEventListener("click", event => {
+            event.target.style.backgroundColor = "tomato";
+            event.target.textContent = "OUCH!";
+        });
+
+
+        myBox.addEventListener("mouseover", event => {
+            event.target.style.backgroundColor = "yellow";
+            event.target.textContent = "Don't do it";
+        });
+
+        myBox.addEventListener("mouseout", event => {
+            event.target.style.backgroundColor = "lightgreen";
+            event.target.textContent = "CLICK ME";
+        })
+
+
+        const myButton = document.getElementById("myButton");
+
+        myButton.addEventListener("click", event => {
+            myBox.style.backgroundColor = "tomato";
+            myBox.textContent = "OUCH!";
+        });
+
+
+        myButton.addEventListener("mouseover", event => {
+            myBox.target.style.backgroundColor = "yellow";
+            myBox.target.textContent = "Don't do it";
+        });
+
+        myButton.addEventListener("mouseout", event => {
+            myBox.style.backgroundColor = "lightgreen";
+            myBox.textContent = "CLICK ME";
+        })
+
+.
