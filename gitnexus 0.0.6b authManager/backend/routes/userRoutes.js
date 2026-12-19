@@ -41,6 +41,8 @@ router.use(authMiddleware);
 router.get('/me', UserController.getCurrentUser);
 
 // Session management routes
+router.get('/sessions', AuthController.sessions);
+router.delete('/sessions/:sessionId', AuthController.endSession);
 router.post('/revoke-all', AuthController.revokeAllSessions); 
 
 // User management routes

@@ -188,6 +188,7 @@ class UserController {
       const updatedProfile = await ProfileService.updateProfile(userId, profileData);
 
       res.json({
+        success: true,
         message: 'Profile updated successfully',
         profile: updatedProfile
       });

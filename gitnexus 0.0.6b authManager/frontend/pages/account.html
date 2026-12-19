@@ -8,21 +8,63 @@
   <link rel="stylesheet" href="../css/layout.css">
   <link rel="stylesheet" href="../css/responsive.css">
   <link rel="stylesheet" href="../css/account.css">
+  <link rel="stylesheet" href="../css/dashboard.css">
   <script type="module" src="../js/main.js"></script>
 </head>
 <body>
   <div class="wrapper">
     <div id="header"></div>
     <main>
-      <section id="account" class="panel" hidden>
-        <h1>My account</h1>
-        <dl>
-          <dt>Username</dt><dd id="username"></dd>
-          <dt>Email</dt><dd id="email"></dd>
-          <dt>Role</dt><dd id="role"></dd>
-        </dl>
-        <a data-visibility="admin" hidden href="admin.html">Open admin panel</a>
-      </section>
+      <div id="account" hidden>
+        <aside>
+          <div class="identity">
+            <div class="avatar" aria-hidden="true"></div>
+            <h1 id="username"></h1>
+            <p id="email"></p>
+            <span id="role"></span>
+          </div>
+          <nav aria-label="Account" id="sections">
+            <a href="#profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg>Profile</a>
+            <a href="#sessions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 4v5c0 6-6 10-9 11-3-1-9-5-9-11V6zM8 11l3 3 5-5"/></svg>Sessions</a>
+          </nav>
+        </aside>
+        <section id="profile" class="view">
+          <h2>Profile</h2>
+          <p>Manage your contact details and company information.</p>
+          <form id="profile-form" method="post">
+            <div class="fields">
+              <label>Company name<input name="company_name" maxlength="100" autocomplete="organization" placeholder="Company or brand"></label>
+              <label>Phone<input name="phone" type="tel" autocomplete="tel" maxlength="16" placeholder="+1234567890"></label>
+              <label class="wide">About you<textarea name="bio" maxlength="500" rows="4" placeholder="Describe your work and the audience you reach."></textarea>
+                <span class="counter"></span>
+              </label>
+              <label>Preferred language
+                <select name="preferred_language">
+                  <option value="en">English</option><option value="ru">Русский</option>
+                  <option value="es">Español</option><option value="fr">Français</option>
+                  <option value="de">Deutsch</option><option value="zh">中文</option>
+                  <option value="ja">日本語</option><option value="ar">العربية</option>
+                  <option value="pt">Português</option><option value="hi">हिन्दी</option>
+                </select>
+              </label>
+              <label>Time zone<select name="timezone"></select></label>
+            </div>
+            <div class="actions">
+              <p role="status" id="save-status"></p>
+              <button class="secondary" type="reset">Cancel</button>
+              <button class="primary" type="submit">Save changes</button>
+            </div>
+          </form>
+        </section>
+        <section id="sessions" class="view" hidden>
+          <h2>Active sessions</h2>
+          <p>End a session to sign out that browser. Times use this device’s time zone.</p>
+          <ul id="session-list"></ul>
+          <div class="actions"><p role="status" id="session-status"></p>
+            <button type="button" class="secondary" id="reload-sessions">Refresh</button>
+          </div>
+        </section>
+      </div>
     </main>
     <div id="footer"></div>
   </div>
