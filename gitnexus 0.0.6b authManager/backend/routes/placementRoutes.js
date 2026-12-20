@@ -8,6 +8,7 @@ const bookings = require('../services/campaign/bookingService');
 const placements = require('../services/campaign/placementService');
 
 const bookingId = validate(schema.bookingId, 'params');
+router.use('/bookings/:bookingId/report', bookingId, require('./reportRoutes'));
 router.use('/bookings/:bookingId/publication', bookingId, require('./publicationRoutes'));
 router.use('/bookings/:bookingId/creative', bookingId, require('./creativeRoutes'));
 

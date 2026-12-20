@@ -1,7 +1,7 @@
 const { database } = require('../../config/database');
 const notifications = require('../notification/notificationService');
-const { NotFoundError, AuthorizationError } = require('../../utils/errors');
-const { tables, visible, conflict } = require('./bookingScope');
+const { NotFoundError } = require('../../utils/errors');
+const { tables, visible, conflict, lockParticipant } = require('./bookingScope');
 const { joins, state } = require('./publicationScope');
 
 const approvedVersion = "CASE WHEN ad.status = 'approved' THEN ad.version END";
@@ -26,12 +26,8 @@ async function list(userId, bookingId, page) {
 }
 
 async function lock(userId, bookingId, role) {
+  const row = await lockParticipant(userId, bookingId, role);
   const values = [userId, bookingId];
-  const row = await database.get(`SELECT c.user_id AS advertiser, r.recipient_id AS publisher,
-      b.id, c.title, p.name ${tables} WHERE ${visible} AND b.id = $2
-      FOR UPDATE OF c, p, b FOR SHARE OF pm`, values);
-  if (!row) throw new NotFoundError('Booking not found');
-  if (row[role] !== userId) throw new AuthorizationError('This action belongs to the other party');
   // A concurrent submission or review may have committed while we waited.
   const latest = await database.get(`SELECT ${state} AS status, ${approvedVersion} AS creative_version,
       proof.id AS latest_id ${scope}`, values);

@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="../css/listing.css">
   <link rel="stylesheet" href="../css/creatives.css">
   <link rel="stylesheet" href="../css/publications.css">
+  <link rel="stylesheet" href="../css/reports.css">
   <script type="module" src="../js/main.js"></script>
 </head>
 <body>
@@ -189,6 +190,11 @@
                 <option value="changes_requested">Corrections requested</option><option value="confirmed">Confirmed</option>
                 <option value="paused">Change pending</option><option value="closed">Window closed</option>
                 <option value="unavailable">Unavailable</option>
+              </select></label>
+              <label>Performance report<select name="report" aria-label="Performance report"><option value="">All reports</option>
+                <option value="awaiting_publication">Awaiting publication</option><option value="ready">Ready for report</option>
+                <option value="submitted">Awaiting review</option><option value="changes_requested">Corrections requested</option>
+                <option value="confirmed">Confirmed</option><option value="unavailable">Unavailable</option>
               </select></label>
               <label>From<input type="date" name="from"></label>
               <label>Through<input type="date" name="to"></label>

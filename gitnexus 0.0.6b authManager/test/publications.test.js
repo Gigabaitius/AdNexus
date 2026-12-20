@@ -50,6 +50,9 @@ test('publication needs a visible, approved ad and a live booking without exposi
   assert.equal((await submit(item)).status, 409);
   await setWindow(database, item);
   await expectState(item, 'closed');
+  const booking = (await api(base + '?id=' + item.id, owner.token)).data[0];
+  assert.equal(booking.report_status, 'unavailable');
+  assert.equal((await api(base + '/' + item.id + '/report', buyer.token)).report_status, 'unavailable');
   assert.equal((await submit(item)).status, 409);
   assert.equal((await api(base + '?publication=unknown', buyer.token)).status, 400);
 });

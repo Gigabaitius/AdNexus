@@ -1,0 +1,17 @@
+const assert = require('node:assert/strict');
+const { approvedBooking, setWindow } = require('./publications');
+
+async function confirmedPlacement(database, market, buyer, publisher, options = {}) {
+  const item = await approvedBooking(market, buyer, publisher, false, options);
+  await setWindow(database, item);
+  const path = 'campaigns/bookings/' + item.id + '/publication';
+  const sent = await market.api(path, publisher.token, { previous_id: null, creative_version: 1,
+    publication_url: 'https://example.com/post/' + item.id });
+  assert.equal(sent.status, 201, sent.message);
+  const decision = await market.api(path + '/review', buyer.token,
+    { submission_id: sent.data.id, decision: 'confirmed' });
+  assert.equal(decision.status, 200);
+  return { ...item, publicationId: sent.data.id };
+}
+
+module.exports = { confirmedPlacement };
