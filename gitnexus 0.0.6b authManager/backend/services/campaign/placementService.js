@@ -4,7 +4,8 @@ const notifications = require('../notification/notificationService');
 const offer = require('../../models/platform/publicOffer');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
 
-const today = "(now() AT TIME ZONE 'UTC')::date";
+const { today } = require('./bookingScope');
+const { available, requestTables } = require('./requestScope');
 const draftFields = `id, draft_version, title, description, objective, budget_total, currency, status,
   to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date`;
 const ownDraft = "user_id = $1 AND planning_only AND deleted_at IS NULL AND status = 'draft'";
@@ -103,18 +104,12 @@ async function send(userId, { campaignId, draft_version, platforms, message }) {
   });
 }
 
-// Pending requests cannot be accepted after the offer disappears or the campaign ends.
-const available = `c.deleted_at IS NULL AND c.end_date >= ${today}
-  AND p.user_id = r.recipient_id AND ${offer.published}`;
-const requestTables = `FROM placement_requests r
-  JOIN campaigns c ON c.id = r.campaign_id
-  JOIN platforms p ON p.id = r.platform_id
-  JOIN platform_moderation pm ON pm.platform_id = p.id`;
-
-async function list(userId, { box, page }) {
+async function list(userId, { box, page, id }) {
   const limit = 10;
-  const filter = box === 'incoming' ? 'r.recipient_id = $1 AND p.user_id = $1' : 'c.user_id = $1';
-  const { total } = await database.get(`SELECT count(*)::int AS total ${requestTables} WHERE ${filter}`, [userId]);
+  const participant = box === 'incoming' ? 'r.recipient_id = $1 AND p.user_id = $1' : 'c.user_id = $1';
+  const filter = participant + (id ? ' AND r.id = $2' : '');
+  const values = id ? [userId, id] : [userId];
+  const { total } = await database.get(`SELECT count(*)::int AS total ${requestTables} WHERE ${filter}`, values);
   const data = await database.all(`SELECT r.id, r.platform_id, p.name AS platform_name,
     c.id AS campaign_id, c.title, c.description, c.objective, u.username AS advertiser,
     to_char(c.start_date, 'YYYY-MM-DD') AS start_date, to_char(c.end_date, 'YYYY-MM-DD') AS end_date,
@@ -131,7 +126,8 @@ async function list(userId, { box, page }) {
       FROM placement_proposals t WHERE t.request_id = r.id ORDER BY t.id DESC LIMIT 1) AS proposal
     ${requestTables} JOIN users u ON u.id = c.user_id
     LEFT JOIN campaign_platforms b ON b.placement_request_id = r.id
-    WHERE ${filter} ORDER BY r.id DESC LIMIT $2 OFFSET $3`, [userId, limit, (page - 1) * limit]);
+    WHERE ${filter} ORDER BY r.id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+  [...values, limit, (page - 1) * limit]);
   return { data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 }
 
