@@ -187,7 +187,7 @@ function versionHistory(result, url) {
   return history;
 }
 
-export function creativePanel(item) {
+export function creativePanel(item, onApproved) {
   const url = '/api/campaigns/bookings/' + item.id + '/creative';
   const panel = element('details', null, 'creative');
   const summary = element('summary');
@@ -235,6 +235,7 @@ export function creativePanel(item) {
       const result = await auth.fetch(url);
       const current = result.data[0];
       setState(current?.status || 'empty');
+      if (current?.status === 'approved' && item.creative_status !== 'approved') onApproved();
       const advertiser = result.role === 'advertiser';
       const editable = !result.locked && advertiser &&
         (!current || ['draft', 'changes_requested'].includes(current.status));

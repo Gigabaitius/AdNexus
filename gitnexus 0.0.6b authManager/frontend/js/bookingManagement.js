@@ -2,6 +2,7 @@ import auth from './authManager.js';
 import { button, element, paginate } from './listing.js';
 import { calendar } from './calendar.js';
 import { creativePanel } from './creatives.js';
+import { publicationPanel } from './publications.js';
 import { historyPanel } from './placementHistory.js';
 
 const byId = id => document.getElementById(id);
@@ -91,7 +92,7 @@ function pendingPanel(item, send) {
   return panel;
 }
 
-function card(item, refresh) {
+function card(item, refresh, params) {
   const article = element('article', null, 'listing reservation');
   const top = element('div', null, 'row');
   top.append(element('h3', item.title), element('span', labels[item.status], 'badge ' + item.status));
@@ -128,7 +129,10 @@ function card(item, refresh) {
 
   if (item.pending) article.append(pendingPanel(item, send));
   else if (item.editable) article.append(changeForm(item, send));
-  article.append(message, creativePanel(item), historyPanel(item.request_id));
+  const publication = publicationPanel(item, params.has('id'), (state, notice) => {
+    if (params.has('publication') && params.get('publication') !== state) refresh(notice);
+  });
+  article.append(message, creativePanel(item, publication.reload), publication.panel, historyPanel(item.request_id));
   return article;
 }
 
@@ -156,7 +160,7 @@ export function setupBookings() {
       if (!result.data.length && number > 1) return load(number - 1, notice);
       page = number;
       const refresh = text => load(page, text);
-      list.append(...result.data.map(row => card(row, refresh)));
+      list.append(...result.data.map(row => card(row, refresh, params)));
       if (!result.data.length) list.append(element('p', 'No bookings found.', 'empty'));
       paginate(list, result.pagination, load);
       status.textContent = notice;

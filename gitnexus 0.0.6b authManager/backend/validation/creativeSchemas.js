@@ -1,16 +1,8 @@
 const Joi = require('joi');
 const { bookingId } = require('./placementSchemas');
+const { plain, destination } = require('./contentFields');
 
 const revision = Joi.number().integer().min(0).max(2147483647).required();
-const plain = max => Joi.string().trim().max(max).pattern(/^[^\0]*$/);
-const destination = plain(2048).custom((value, helpers) => {
-  try {
-    const url = new URL(value);
-    if (/^https?:\/\//i.test(value) && !/[\s\\]/.test(value) && !url.username && !url.password &&
-        url.href.length <= 2048) return url.href;
-  } catch { /* Invalid URL */ }
-  return helpers.message({ custom: 'Use an HTTP or HTTPS destination without credentials' });
-});
 const onSubmit = field => Joi.when('action', {
   is: 'submit', then: field.required(), otherwise: field.allow('').default('')
 });

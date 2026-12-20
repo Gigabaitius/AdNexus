@@ -1,0 +1,21 @@
+.publication .ad-state.confirmed { color: #146342; background: #d7f6e8; }
+.publication form { margin-top: 16px; }
+.publication-entry {
+  border: 1px solid #dfe0ef;
+  padding: 16px;
+  margin-top: 14px;
+  border-radius: 12px;
+}
+.publication-entry .row { font-size: .9rem; gap: 4px; }
+.publication-entry time { color: #626782; font-size: .8rem; }
+.publication-entry a { display: inline-block; margin-top: 10px; max-width: 100%; }
+#account .publication-entry .host-warning {
+  background: #fff6dd; color: #754d00; padding: 10px; font-size: .88rem; border-radius: 8px;
+}
+.publication-decision { border-top: 1px solid #e6e5f1; margin-top: 14px; padding-top: 14px; }
+.publication-history { margin-top: 18px; border-top: 1px solid #e3e5ef; padding-top: 14px; }
+.publication-history > button { margin-top: 14px; }
+@media (max-width: 570px) {
+  .publication .listing-actions button { width: 100%; }
+  .publication-entry { padding: 12px; }
+}
