@@ -1,4 +1,5 @@
 import auth from './authManager.js';
+import { saveDownload } from './download.js';
 import { button, element, paginate } from './listing.js';
 
 const byId = name => document.getElementById('calendar-' + name);
@@ -33,6 +34,9 @@ export function setupPlacementCalendar() {
   const agenda = byId('agenda');
   const content = byId('content');
   const status = byId('status');
+  const download = byId('export');
+  const help = byId('export-help');
+  const feedback = byId('export-status');
   let period = utcToday().slice(0, 7);
   let selected = '';
   let page = 1;
@@ -101,16 +105,46 @@ export function setupPlacementCalendar() {
     if (focusedDay) active.focus({ preventScroll: true });
   }
 
+  function filters() {
+    const query = new URLSearchParams({ month: period });
+    if (selected) query.set('day', selected);
+    if (role.value) query.set('role', role.value);
+    if (platform.value) query.set('platform_id', platform.value);
+    return query;
+  }
+
+  download.addEventListener('click', async () => {
+    if (download.disabled) return;
+    const version = generation;
+    download.disabled = true;
+    feedback.classList.remove('error');
+    feedback.textContent = 'Preparing calendar…';
+    try {
+      const file = await auth.fetch('/api/campaigns/calendar.ics?' + filters(), { responseType: 'blob' });
+      if (version !== generation || document.getElementById('calendar').hidden) return;
+      saveDownload(file, 'adnexus-placements-' + (selected || period) + '.ics');
+      feedback.textContent = 'Calendar file ready.';
+    } catch (error) {
+      if (version !== generation) return;
+      if (error.status === 401) return location.replace('login.html');
+      feedback.classList.add('error');
+      feedback.textContent = error.status === 404 ? 'No matching bookings left. Refresh the calendar.'
+        : 'Unable to download the calendar. Please try again.';
+    } finally {
+      if (version === generation) download.disabled = false;
+    }
+  });
+
   async function load(number = 1) {
     const version = ++generation;
     page = number;
     picker.value = period;
     byId('previous').disabled = period === picker.min;
     byId('next').disabled = period === picker.max;
-    const query = new URLSearchParams({ month: period, page });
-    if (selected) query.set('day', selected);
-    if (role.value) query.set('role', role.value);
-    if (platform.value) query.set('platform_id', platform.value);
+    const query = filters();
+    query.set('page', page);
+    download.disabled = true;
+    feedback.textContent = '';
     status.classList.remove('error');
     status.textContent = 'Loading…';
     content.setAttribute('aria-busy', 'true');
@@ -120,6 +154,10 @@ export function setupPlacementCalendar() {
       if (version !== generation) return;
       if (!result.data.length && page > 1) return load(result.pagination.totalPages || 1);
       draw(result);
+      const total = result.pagination.total;
+      download.disabled = download.hidden = help.hidden = !total;
+      help.textContent = (total === 1 ? 'Exports this booking' : 'Exports all ' + total + ' bookings') +
+        ' with full dates. Imported events won’t update automatically.';
       status.textContent = '';
     } catch (error) {
       if (version !== generation) return;
