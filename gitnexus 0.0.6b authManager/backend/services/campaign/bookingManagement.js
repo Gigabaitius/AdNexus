@@ -2,36 +2,30 @@ const { database } = require('../../config/database');
 const calendar = require('../platform/calendarService');
 const notifications = require('../notification/notificationService');
 const offer = require('../../models/platform/publicOffer');
-const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
+const { NotFoundError, ValidationError } = require('../../utils/errors');
 
-const today = "(now() AT TIME ZONE 'UTC')::date";
-const conflict = message => new AppError(message, 409);
-const canChange = `b.status = 'approved' AND b.start_date > ${today}
-  AND b.payment_status = 'pending' AND b.paid_amount = 0 AND b.actual_start_date IS NULL`;
-const tables = `FROM campaign_platforms b
-  JOIN placement_requests r ON r.id = b.placement_request_id
-    AND r.platform_id = b.platform_id AND r.campaign_id = b.campaign_id
-  JOIN campaigns c ON c.id = b.campaign_id
-  JOIN platforms p ON p.id = b.platform_id
-  JOIN platform_moderation pm ON pm.platform_id = p.id`;
-const visible = `c.planning_only AND p.user_id = r.recipient_id
-  AND $1 IN (c.user_id, r.recipient_id)`;
+const { today, tables, visible, canChange, conflict } = require('./bookingScope');
 const state = `CASE WHEN b.status = 'cancelled' THEN 'cancelled'
   WHEN b.end_date < ${today} THEN 'past'
   WHEN b.start_date <= ${today} THEN 'ongoing'
   WHEN ch.status = 'pending' AND (${canChange}) THEN 'pending'
   ELSE 'confirmed' END`;
 
-async function list(userId, { page, id, role, status, from, to }) {
+async function list(userId, { page, id, role, status, creative, from, to }) {
   const values = [userId];
   const bind = value => '$' + values.push(value);
   const conditions = [visible];
   if (id) conditions.push('b.id = ' + bind(id));
   if (role) conditions.push(role === 'advertiser' ? 'c.user_id = $1' : 'r.recipient_id = $1');
   if (status) conditions.push(state + ' = ' + bind(status));
+  if (creative) conditions.push("coalesce(ad.status, 'empty') = " + bind(creative));
   if (from) conditions.push('b.end_date >= ' + bind(from));
   if (to) conditions.push('b.start_date <= ' + bind(to));
   const source = `${tables}
+    LEFT JOIN LATERAL (
+      SELECT status FROM booking_creatives WHERE booking_id = b.id AND (c.user_id = $1 OR status <> 'draft')
+      ORDER BY version DESC LIMIT 1
+    ) ad ON true
     LEFT JOIN LATERAL (
       SELECT * FROM booking_changes WHERE booking_id = b.id ORDER BY id DESC LIMIT 1
     ) ch ON true
@@ -40,6 +34,7 @@ async function list(userId, { page, id, role, status, from, to }) {
   const { total } = await database.get(`SELECT count(*)::int AS total ${source}`, values);
   const data = await database.all(`SELECT b.id, r.id AS request_id, c.title, p.name AS platform_name,
       CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END AS role,
+      coalesce(ad.status, 'empty') AS creative_status,
       b.ad_format, b.agreed_price, b.currency, r.pricing_model, r.metric,
       (SELECT volume FROM placement_proposals WHERE id = b.proposal_id) AS volume, ${state} AS status, (${canChange}) AS editable,
       (${offer.published} AND c.deleted_at IS NULL) AS published,

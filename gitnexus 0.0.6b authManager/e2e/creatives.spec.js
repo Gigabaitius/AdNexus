@@ -1,0 +1,136 @@
+const sharp = require('sharp');
+const { test, expect, login, menu, fits } = require('./fixtures');
+const { marketplace } = require('../testing/marketplace');
+const { reserve } = require('../testing/reservations');
+
+const section = (page, name) => page.getByRole('link', { name, exact: true }).click();
+const panel = page => page.locator('#booking-list .creative');
+async function open(page) {
+  const ad = panel(page);
+  await ad.locator('summary').first().click();
+  return ad;
+}
+async function switchTo(page, user) {
+  await menu(page, 'Log out');
+  await expect(page).toHaveURL(/index\.html$/);
+  await login(page, user.username);
+  await expect(page.locator('#username')).toHaveText(user.username);
+  await section(page, 'Bookings');
+  return open(page);
+}
+async function image(name, background) {
+  const buffer = await sharp({ create: { width: 120, height: 60, channels: 3, background } }).png().toBuffer();
+  return { name, mimeType: 'image/png', buffer };
+}
+
+test('advertiser previews and saves a private ad, publisher returns it, then approves the amended version', async ({ page, baseURL }) => {
+  const { api, member, publish } = marketplace(baseURL);
+  const publisher = await member('Host');
+  const buyer = await member('Buyer');
+  const site = await publish(publisher);
+  await reserve(api, buyer, publisher, site);
+  await login(page, buyer.username);
+  await section(page, 'Bookings');
+  const ad = await open(page);
+  const preview = ad.locator('.ad-preview').first();
+  const destination = 'https://example.com/guide?campaign=summer';
+  await ad.getByLabel('Headline').fill('Summer walks');
+  await ad.getByLabel('Ad text').fill('Meet at the trailhead at 10 AM.');
+  await ad.getByLabel('Button text').fill('Join us');
+  await ad.getByLabel('Destination URL').fill(destination);
+  await ad.getByLabel('Optional image').setInputFiles(await image('poster.png', '#1d7568'));
+  await expect(preview.locator('h4')).toHaveText('Summer walks');
+  await expect(preview.locator('a')).toHaveAttribute('href', destination);
+  await expect.poll(() => preview.locator('img').evaluate(node => node.naturalWidth)).toBe(120);
+  await fits(page);
+  await ad.getByText('Save ad draft').click();
+  await expect(ad.locator('[role=status]')).toHaveText('Draft saved');
+  await page.reload();
+  await open(page);
+  await expect(ad.getByLabel('Headline')).toHaveValue('Summer walks');
+  await expect.poll(() => preview.locator('img').evaluate(node => node.naturalWidth)).toBe(120);
+  await ad.getByText('Send for review').click();
+  await expect(ad.locator('.ad-state')).toHaveText('In review');
+  await expect(ad.getByLabel('Headline')).toHaveCount(0);
+
+  await switchTo(page, publisher);
+  await expect(preview).toContainText('Summer walks');
+  await expect.poll(() => preview.locator('img').evaluate(node => node.naturalWidth)).toBe(120);
+  await ad.getByText('Request changes').click();
+  await expect(ad.getByLabel('Review comment')).toBeFocused();
+  await ad.getByLabel('Review comment').fill('Please include the city.');
+  await ad.getByText('Request changes').click();
+  await expect(ad.locator('.ad-state')).toHaveText('Changes requested');
+  await switchTo(page, buyer);
+  await expect(ad.locator('.ad-feedback')).toContainText('Please include the city.');
+  await ad.getByLabel('Headline').fill('Summer walks in London');
+  await ad.getByText('Send for review').click();
+  await expect(ad.locator('.ad-state')).toHaveText('In review');
+  await expect(ad.locator('.ad-version')).toHaveText('Version 2');
+  await switchTo(page, publisher);
+  await expect(preview.locator('h4')).toHaveText('Summer walks in London');
+  await ad.getByText('Request changes').click();
+  await expect(ad.getByLabel('Review comment')).toBeFocused();
+  await ad.getByText('Approve ad').click();
+  await expect(ad.locator('.ad-state')).toHaveText('Approved');
+  await ad.getByText('Version history').click();
+  const history = ad.locator('.ad-history');
+  await history.getByText(/Version 1 · Changes requested/).click();
+  await expect(history.locator('.ad-preview h4')).toHaveText('Summer walks');
+  await expect(history).toContainText('Please include the city.');
+  await fits(page);
+  await switchTo(page, buyer);
+  await expect(ad.locator('.ad-state')).toHaveText('Approved');
+  await expect(ad.locator('.ad-editor')).toHaveCount(0);
+  await section(page, 'Notifications');
+  const notice = page.locator('#notice-list article').filter({ hasText: 'Ad approved' });
+  await notice.getByText('View booking').click();
+  await expect(ad.locator('.ad-state')).toHaveText('Approved');
+});
+
+test('carousel media can be replaced, restored and reviewed without fetching a landing page', async ({ page, baseURL }) => {
+  const { api, member, publish } = marketplace(baseURL);
+  const publisher = await member('Host');
+  const buyer = await member('Buyer');
+  const site = await publish(publisher, { ad_formats: { supports_carousel: true } });
+  await reserve(api, buyer, publisher, site, 7, 1, 'carousel');
+  const destinations = [];
+  page.on('request', request => { if (request.url().startsWith('https://example.com')) destinations.push(request.url()); });
+  await login(page, buyer.username);
+  await section(page, 'Bookings');
+  const ad = await open(page);
+  const picker = ad.locator('input[type=file]');
+  await ad.getByLabel('Headline').fill('Island guide');
+  await ad.getByText('Send for review').click();
+  await expect(ad.getByLabel('Ad text')).toBeFocused();
+  await ad.getByText('Save ad draft').click();
+  await expect(ad.locator('[role=status]')).toHaveText('Draft saved');
+  await ad.getByLabel('Ad text').fill('Read the guide');
+  await ad.getByLabel('Destination URL').fill('https://example.com/islands');
+  const files = [await image('one.png', '#ffd677'), await image('two.png', '#768add')];
+  await picker.setInputFiles(files);
+  await ad.getByText('Next image').click();
+  await expect(ad.locator('.slide-controls')).toContainText('2 / 2');
+  await ad.getByText('Save ad draft').click();
+  await expect(ad.locator('[role=status]')).toHaveText('Draft saved');
+  await ad.getByText('Remove media').click();
+  await expect(ad.locator('img')).toHaveCount(0);
+  await ad.getByText('Restore saved media').click();
+  await picker.setInputFiles([files[0]]);
+  await ad.getByText('Send for review').click();
+  await expect(ad.locator('[role=status]')).toContainText('at least two');
+  await ad.getByText('Restore saved media').click();
+  await ad.getByText('Send for review').click();
+  await expect(ad.locator('.ad-state')).toHaveText('In review');
+  await switchTo(page, publisher);
+  await ad.getByText('Next image').click();
+  await expect(ad.locator('.slide-controls')).toContainText('2 / 2');
+  await fits(page);
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  const filters = page.locator('#booking-filters');
+  if (!await filters.isVisible()) await page.locator('#booking-search summary').click();
+  await filters.getByLabel('Ad creative').selectOption('approved');
+  await filters.getByText('Apply filters').click();
+  await expect(page.locator('#booking-list')).toContainText('No bookings found');
+  expect(destinations).toEqual([]);
+});

@@ -17,10 +17,13 @@
     "cors": "^2.8.5",
     "dotenv": "^17.2.1",
     "express": "^5.1.0",
+    "file-type": "22.4.0",
     "joi": "^17.13.3",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
+    "multer": "2.5.0",
     "pg": "^8.16.3",
+    "sharp": "0.35.6",
     "ua-parser-js": "^2.0.6",
     "winston": "^3.17.0"
   },

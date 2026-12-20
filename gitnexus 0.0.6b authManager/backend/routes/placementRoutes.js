@@ -8,6 +8,7 @@ const bookings = require('../services/campaign/bookingService');
 const placements = require('../services/campaign/placementService');
 
 const bookingId = validate(schema.bookingId, 'params');
+router.use('/bookings/:bookingId/creative', bookingId, require('./creativeRoutes'));
 
 router.get('/bookings', validate(schema.bookingList, 'query'), async (req, res) => {
   res.json({ success: true, ...await management.list(req.user.id, req.query) });

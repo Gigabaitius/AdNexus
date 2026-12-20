@@ -2,14 +2,14 @@ const assert = require('node:assert/strict');
 const { day, unique } = require('./marketplace');
 
 // Create a marketplace booking through the same HTTP flow as a browser.
-async function reserve(api, buyer, publisher, platform, start = 5, length = 3) {
+async function reserve(api, buyer, publisher, platform, start = 5, length = 3, format = 'native') {
   const title = unique('Travel');
   const draft = await api('campaigns/drafts', buyer.token, { title, currency: 'EUR', budget_total: 100,
     objective: 'traffic', start_date: day(1), end_date: day(120) });
   assert.equal(draft.status, 201, draft.error);
   const campaignId = draft.data.id;
   const sent = await api('campaigns/requests', buyer.token, { campaignId, platforms: [
-    { id: platform.id, model: 'cpm', rate: 10, currency: 'EUR', format: 'native' }
+    { id: platform.id, model: 'cpm', rate: 10, currency: 'EUR', format }
   ] });
   assert.equal(sent.status, 201, sent.message);
   const requestId = sent.data[0].id;
