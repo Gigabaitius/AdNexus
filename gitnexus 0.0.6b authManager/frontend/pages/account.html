@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="../css/account.css">
   <link rel="stylesheet" href="../css/dashboard.css">
   <link rel="stylesheet" href="../css/listing.css">
+  <link rel="stylesheet" href="../css/creatives.css">
   <script type="module" src="../js/main.js"></script>
 </head>
 <body>
@@ -175,6 +176,11 @@
                 <option value="confirmed">Confirmed</option><option value="pending">Change pending</option>
                 <option value="ongoing">In progress</option><option value="past">Past</option>
                 <option value="cancelled">Cancelled</option>
+              </select></label>
+              <label>Ad creative<select name="creative"><option value="">All creatives</option>
+                <option value="empty">Not submitted</option><option value="draft">Private draft</option>
+                <option value="submitted">In review</option><option value="changes_requested">Changes requested</option>
+                <option value="approved">Approved</option>
               </select></label>
               <label>From<input type="date" name="from"></label>
               <label>Through<input type="date" name="to"></label>

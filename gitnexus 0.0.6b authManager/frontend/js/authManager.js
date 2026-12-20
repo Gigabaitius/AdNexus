@@ -3,10 +3,12 @@ const sessionKey = 'adnexus.session';
 // The browser owns the HttpOnly refresh cookie. Store no tokens or profile in localStorage.
 async function request(path, options = {}, token) {
   const headers = new Headers(options.headers);
-  if (options.body) headers.set('Content-Type', 'application/json');
+  if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
   if (token) headers.set('Authorization', 'Bearer ' + token);
   headers.set('X-Session-Mode', 'cookie');
-  const response = await fetch(path, { ...options, headers, credentials: 'same-origin' });
+  const { responseType, ...init } = options;
+  const response = await fetch(path, { ...init, headers, credentials: 'same-origin' });
+  if (response.ok && responseType === 'blob') return response.blob();
   const data = await response.json();
   if (!response.ok || data.success === false) {
     const message = data.error?.message || data.error || data.message || 'Request failed';

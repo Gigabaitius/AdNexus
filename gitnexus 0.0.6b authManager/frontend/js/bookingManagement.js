@@ -1,6 +1,7 @@
 import auth from './authManager.js';
 import { button, element, paginate } from './listing.js';
 import { calendar } from './calendar.js';
+import { creativePanel } from './creatives.js';
 import { historyPanel } from './placementHistory.js';
 
 const byId = id => document.getElementById(id);
@@ -127,7 +128,7 @@ function card(item, refresh) {
 
   if (item.pending) article.append(pendingPanel(item, send));
   else if (item.editable) article.append(changeForm(item, send));
-  article.append(message, historyPanel(item.request_id));
+  article.append(message, creativePanel(item), historyPanel(item.request_id));
   return article;
 }
 
