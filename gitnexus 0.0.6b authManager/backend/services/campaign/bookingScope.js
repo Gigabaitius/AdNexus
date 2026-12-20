@@ -6,6 +6,12 @@ const today = "(now() AT TIME ZONE 'UTC')::date";
 const conflict = message => new AppError(message, 409);
 const canChange = `b.status = 'approved' AND b.start_date > ${today}
   AND b.payment_status = 'pending' AND b.paid_amount = 0 AND b.actual_start_date IS NULL`;
+const bookingState = `CASE WHEN b.status = 'cancelled' THEN 'cancelled'
+  WHEN b.end_date < ${today} THEN 'past'
+  WHEN b.start_date <= ${today} THEN 'ongoing'
+  WHEN ch.status = 'pending' AND (${canChange}) THEN 'pending'
+  ELSE 'confirmed' END`;
+
 const tables = `FROM campaign_platforms b
   JOIN placement_requests r ON r.id = b.placement_request_id
     AND r.platform_id = b.platform_id AND r.campaign_id = b.campaign_id
@@ -28,4 +34,4 @@ async function lockParticipant(userId, bookingId, role) {
   return row;
 }
 
-module.exports = { lockParticipant, today, tables, visible, canChange, creativeOpen, conflict };
+module.exports = { lockParticipant, today, tables, visible, canChange, bookingState, creativeOpen, conflict };

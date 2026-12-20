@@ -4,14 +4,9 @@ const notifications = require('../notification/notificationService');
 const offer = require('../../models/platform/publicOffer');
 const { NotFoundError, ValidationError } = require('../../utils/errors');
 
-const { today, tables, visible, canChange, conflict } = require('./bookingScope');
+const { tables, visible, canChange, bookingState, conflict } = require('./bookingScope');
 const publication = require('./publicationScope');
 const reports = require('./reportScope');
-const state = `CASE WHEN b.status = 'cancelled' THEN 'cancelled'
-  WHEN b.end_date < ${today} THEN 'past'
-  WHEN b.start_date <= ${today} THEN 'ongoing'
-  WHEN ch.status = 'pending' AND (${canChange}) THEN 'pending'
-  ELSE 'confirmed' END`;
 
 async function list(userId, { page, id, role, status, creative, publication: publicationStatus, report, from, to }) {
   const values = [userId];
@@ -19,7 +14,7 @@ async function list(userId, { page, id, role, status, creative, publication: pub
   const conditions = [visible];
   if (id) conditions.push('b.id = ' + bind(id));
   if (role) conditions.push(role === 'advertiser' ? 'c.user_id = $1' : 'r.recipient_id = $1');
-  if (status) conditions.push(state + ' = ' + bind(status));
+  if (status) conditions.push(bookingState + ' = ' + bind(status));
   if (creative) conditions.push("coalesce(ad.status, 'empty') = " + bind(creative));
   if (publicationStatus) conditions.push(publication.state + ' = ' + bind(publicationStatus));
   if (report) conditions.push(reports.state + ' = ' + bind(report));
@@ -35,7 +30,7 @@ async function list(userId, { page, id, role, status, creative, publication: pub
       coalesce(ad.status, 'empty') AS creative_status, ${publication.state} AS publication_status,
       ${reports.state} AS report_status,
       b.ad_format, b.agreed_price, b.currency, r.pricing_model, r.metric,
-      (SELECT volume FROM placement_proposals WHERE id = b.proposal_id) AS volume, ${state} AS status, (${canChange}) AS editable,
+      (SELECT volume FROM placement_proposals WHERE id = b.proposal_id) AS volume, ${bookingState} AS status, (${canChange}) AS editable,
       (${offer.published} AND c.deleted_at IS NULL) AS published,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
       to_char(b.start_date, 'YYYY-MM-DD') AS start_date, to_char(b.end_date, 'YYYY-MM-DD') AS end_date,

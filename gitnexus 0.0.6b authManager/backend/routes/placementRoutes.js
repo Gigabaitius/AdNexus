@@ -2,6 +2,7 @@
 const router = require('express').Router();
 const validate = require('../middleware/validate');
 const schema = require('../validation/placementSchemas');
+const calendar = require('../services/campaign/placementCalendar');
 const tasks = require('../services/campaign/accountTasks');
 const management = require('../services/campaign/bookingManagement');
 const history = require('../services/campaign/placementHistory');
@@ -14,6 +15,11 @@ const bookingId = validate(schema.bookingId, 'params');
 router.use('/bookings/:bookingId/report', bookingId, require('./reportRoutes'));
 router.use('/bookings/:bookingId/publication', bookingId, require('./publicationRoutes'));
 router.use('/bookings/:bookingId/creative', bookingId, require('./creativeRoutes'));
+
+router.get('/calendar', validate(schema.calendar, 'query'), async (req, res) => {
+  const result = await calendar(req.user.id, req.query);
+  res.set('Cache-Control', 'private, no-store').json({ success: true, ...result });
+});
 
 router.get('/tasks', validate(schema.tasks, 'query'), async (req, res) => {
   const result = await tasks(req.user.id, req.query);

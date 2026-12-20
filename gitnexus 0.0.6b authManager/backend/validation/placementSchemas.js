@@ -99,6 +99,14 @@ exports.propose = Joi.object({
 });
 exports.book = Joi.object({ proposal_id: id });
 exports.month = Joi.object({ month: Joi.string().pattern(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/) });
+exports.calendar = exports.month.keys({
+  page,
+  day: date.pattern(/^[1-9]/).optional(),
+  role: Joi.string().valid('advertiser', 'publisher'),
+  platform_id: id.optional()
+}).custom((query, helpers) => query.month && query.day && query.day.slice(0, 7) !== query.month
+  ? helpers.message({ custom: 'Selected day must be in the requested month' }) : query);
+
 exports.block = Joi.object({ day: date, blocked: Joi.boolean().strict().required() });
 exports.decision = Joi.object({ status: Joi.string().valid('accepted', 'declined').required() });
 exports.inbox = Joi.object({
