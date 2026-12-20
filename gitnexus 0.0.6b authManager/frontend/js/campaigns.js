@@ -1,4 +1,5 @@
 import auth from './authManager.js';
+import { setupComparison } from './comparison.js';
 import { campaignResults } from './reports.js';
 import { historyPanel } from './placementHistory.js';
 import { bookingPanel } from './bookings.js';
@@ -119,6 +120,7 @@ function problem(item, draft, user) {
 
 export function setupCampaigns(user) {
   const inbox = setupInbox();
+  const compare = setupComparison();
   const ids = selected(user);
   const editor = byId('campaign-form');
   const picker = byId('campaign-picker');
@@ -137,6 +139,7 @@ export function setupCampaigns(user) {
     byId('new-campaign').hidden = !editor.hidden;
     byId('cancel-campaign').hidden = !campaigns.length;
     byId('campaign-choice').hidden = !draft;
+    compare(draft);
     if (draft) {
       const locked = draft.requested.length > 0;
       byId('edit-campaign').hidden = locked;

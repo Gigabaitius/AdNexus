@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="../css/creatives.css">
   <link rel="stylesheet" href="../css/publications.css">
   <link rel="stylesheet" href="../css/reports.css">
+  <link rel="stylesheet" href="../css/comparison.css">
   <script type="module" src="../js/main.js"></script>
 </head>
 <body>
@@ -141,6 +142,34 @@
           <div id="campaign-choice" hidden>
             <label>Choose campaign<select id="campaign-picker"></select></label>
             <div id="campaign-brief" class="brief"></div>
+            <details id="campaign-comparison" hidden>
+              <summary>Compare platforms</summary>
+              <p>Confirmed reports only. If any booking day falls within the selected dates (UTC), the entire report is included.</p>
+              <form id="comparison-filters">
+                <label>From<input type="date" name="from"></label>
+                <label>Through<input type="date" name="to"></label>
+                <label>Format<select name="format" aria-label="Format">
+                  <option value="">All formats</option><option value="native">Native</option>
+                  <option value="banner">Banner</option><option value="carousel">Carousel</option>
+                  <option value="stories">Stories</option><option value="audio">Audio</option><option value="video">Video</option>
+                </select></label>
+                <label>Rank by<select name="sort" aria-label="Rank by">
+                  <option value="impressions">Impressions</option><option value="clicks">Clicks</option>
+                  <option value="conversions">Actions</option><option value="ctr">CTR</option>
+                  <option value="conversion_rate">Action rate</option>
+                </select></label>
+                <div class="listing-actions wide">
+                  <button type="button" class="secondary" id="clear-comparison">Clear</button>
+                  <button type="submit" class="primary">Apply filters</button>
+                </div>
+              </form>
+              <div class="comparison-tools row">
+                <strong id="comparison-count"></strong>
+                <button type="button" class="secondary" id="download-results" disabled>Download CSV</button>
+              </div>
+              <p id="comparison-status" role="status"></p>
+              <div id="comparison-list"></div>
+            </details>
             <div class="row campaign-tools"><p id="edit-rule"></p><button class="secondary" id="edit-campaign">Edit campaign</button></div>
           </div>
           <div class="row selection-title"><h3>Selected platforms</h3><a href="index.html#catalog">Browse catalog</a></div>

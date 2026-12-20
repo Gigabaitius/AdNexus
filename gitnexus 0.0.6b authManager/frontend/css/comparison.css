@@ -1,0 +1,32 @@
+#campaign-comparison { margin: 18px 0; border-top: 1px solid #e5e6f0; padding-top: 16px; }
+#campaign-comparison summary { color: #5039b7; cursor: pointer; font-weight: 650; }
+#campaign-comparison p:not(:empty) { margin-top: 10px; }
+#comparison-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+#comparison-filters .listing-actions { margin-top: 0; }
+#comparison-filters input { min-width: 0; }
+.comparison-tools { margin-top: 20px; }
+#comparison-list { font-size: .86rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#comparison-list table { margin-top: 12px; border-collapse: collapse; width: 100%; }
+#comparison-list th, #comparison-list td { padding: 14px 6px; border-top: 1px solid #e3e3ed; text-align: right; vertical-align: top; }
+#comparison-list th:first-child { text-align: left; }
+#comparison-list thead th { font-size: .78rem; color: #565c79; }
+#comparison-list th[aria-sort], #comparison-list .ranked, #comparison-list .platform-target { color: #5039b7; font-weight: 650; }
+#comparison-list td span { display: none; }
+#comparison-list small { display: block; color: #565c79; font-size: .77rem; margin-top: 4px; font-weight: 400; }
+#comparison-list small:first-of-type { text-transform: capitalize; }
+#comparison-list tfoot { background: #f5f4fe; font-weight: 650; }
+#comparison-list .row { margin-top: 14px; }
+#campaign-comparison { container-type: inline-size; }
+@container (max-width: 630px) {
+  #comparison-list :is(table, thead, tbody, tfoot) { display: block; }
+  #comparison-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #comparison-list tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 14px 10px; border-top: 1px solid #e3e3ed; }
+  #comparison-list td, #comparison-list th { border: 0; padding: 0; text-align: left; }
+  #comparison-list th { grid-column: 1 / -1; }
+  #comparison-list td span { display: block; font-size: .78rem; color: #565c79; font-weight: 400; }
+}

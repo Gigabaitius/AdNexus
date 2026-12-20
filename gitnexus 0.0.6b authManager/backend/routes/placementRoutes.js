@@ -6,6 +6,8 @@ const management = require('../services/campaign/bookingManagement');
 const history = require('../services/campaign/placementHistory');
 const bookings = require('../services/campaign/bookingService');
 const placements = require('../services/campaign/placementService');
+const results = require('../services/campaign/campaignResults');
+const resultsCsv = require('../services/campaign/resultsCsv');
 
 const bookingId = validate(schema.bookingId, 'params');
 router.use('/bookings/:bookingId/report', bookingId, require('./reportRoutes'));
@@ -31,6 +33,17 @@ router.get('/requests/:requestId/history', validate(schema.requestId, 'params'),
   async (req, res) => {
     res.json({ success: true, ...await history(req.user.id, req.params.requestId, req.query.page) });
   });
+
+const resultFilters = [validate(schema.draftId, 'params'), validate(schema.results, 'query')];
+router.get('/drafts/:draftId/results', ...resultFilters, async (req, res) => {
+  const data = await results(req.user.id, req.params.draftId, req.query);
+  res.set('Cache-Control', 'private, no-store').json({ success: true, ...data });
+});
+router.get('/drafts/:draftId/results.csv', ...resultFilters, async (req, res) => {
+  const { data } = await results(req.user.id, req.params.draftId, req.query, true);
+  res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.attachment('campaign-' + req.params.draftId + '-results.csv').type('text/csv').send(resultsCsv(data));
+});
 
 router.get('/drafts', async (req, res) => {
   res.json({ success: true, data: await placements.listDrafts(req.user.id) });

@@ -49,6 +49,15 @@ exports.send = Joi.object({
 
 const page = Joi.number().integer().min(1).max(1000000).default(1);
 exports.history = Joi.object({ page });
+exports.results = Joi.object({
+  page,
+  from: date.optional(),
+  to: date.optional(),
+  format: Joi.string().valid(...formats),
+  sort: Joi.string().valid('impressions', 'clicks', 'conversions', 'ctr', 'conversion_rate').default('impressions')
+}).custom((query, helpers) => query.from && query.to && query.from > query.to
+  ? helpers.message({ custom: 'End date cannot precede start date' }) : query);
+
 exports.bookingList = Joi.object({
   page, id: id.optional(),
   role: Joi.string().valid('advertiser', 'publisher'),

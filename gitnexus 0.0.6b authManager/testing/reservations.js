@@ -6,7 +6,7 @@ async function reserve(api, buyer, publisher, platform, start = 5, length = 3, f
   let { campaignId, title } = options;
   if (!campaignId) {
     title = unique('Travel');
-    const draft = await api('campaigns/drafts', buyer.token, { title, currency: 'EUR', budget_total: 100,
+    const draft = await api('campaigns/drafts', buyer.token, { title, currency: 'EUR', budget_total: options.budget ?? 100,
       objective: 'traffic', start_date: day(1), end_date: day(120) });
     assert.equal(draft.status, 201, draft.error);
     campaignId = draft.data.id;
