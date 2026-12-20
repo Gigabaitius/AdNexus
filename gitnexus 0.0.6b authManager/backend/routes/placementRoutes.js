@@ -3,6 +3,7 @@ const router = require('express').Router();
 const validate = require('../middleware/validate');
 const schema = require('../validation/placementSchemas');
 const calendar = require('../services/campaign/placementCalendar');
+const calendarIcs = require('../services/campaign/calendarIcs');
 const tasks = require('../services/campaign/accountTasks');
 const management = require('../services/campaign/bookingManagement');
 const history = require('../services/campaign/placementHistory');
@@ -17,8 +18,15 @@ router.use('/bookings/:bookingId/publication', bookingId, require('./publication
 router.use('/bookings/:bookingId/creative', bookingId, require('./creativeRoutes'));
 
 router.get('/calendar', validate(schema.calendar, 'query'), async (req, res) => {
-  const result = await calendar(req.user.id, req.query);
+  const result = await calendar.list(req.user.id, req.query);
   res.set('Cache-Control', 'private, no-store').json({ success: true, ...result });
+});
+
+router.get('/calendar.ics', validate(schema.calendar, 'query'), async (req, res) => {
+  const { events, filename } = await calendar.exportEvents(req.user.id, req.query);
+  res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+  if (!events.length) return res.status(404).json({ success: false, message: 'No matching bookings. Refresh the calendar.' });
+  res.attachment(filename).type('text/calendar').send(calendarIcs(events));
 });
 
 router.get('/tasks', validate(schema.tasks, 'query'), async (req, res) => {

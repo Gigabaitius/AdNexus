@@ -80,3 +80,14 @@
   #calendar-agenda a::after { grid-area: 1 / 2 / 5; }
   .calendar-badge { grid-area: 4 / 1; margin-top: 2px; }
 }
+
+#calendar #calendar-export {
+  display: inline-flex; align-items: center; gap: 7px; color: #5039b7;
+  border-color: #cec6f4; background: #f5f4ff;
+}
+#calendar #calendar-export:hover { background: #ebe8ff; }
+#account #calendar-export-help { margin-top: 8px; font-size: 13px; }
+@container (max-width: 510px) {
+  #calendar #calendar-export { padding: 9px; font-size: 13px; }
+  .calendar-heading .calendar-tools { flex-wrap: wrap; }
+}

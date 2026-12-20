@@ -1,4 +1,5 @@
 import auth from './authManager.js';
+import { saveDownload } from './download.js';
 import { element, paginate } from './listing.js';
 
 const byId = id => document.getElementById(id);
@@ -154,11 +155,7 @@ export function setupComparison() {
     try {
       const blob = await auth.fetch(endpoint + '.csv?' + query, { responseType: 'blob' });
       if (version !== generation) return;
-      const link = element('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = 'campaign-' + campaignId + '-results.csv';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      saveDownload(blob, 'campaign-' + campaignId + '-results.csv');
       message('CSV ready.');
     } catch (error) {
       if (version === generation) fail(error);

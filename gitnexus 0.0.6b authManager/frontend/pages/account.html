@@ -262,8 +262,16 @@
             </div>
             <div class="calendar-heading row">
               <h3 id="agenda-title" aria-live="polite"></h3>
-              <button type="button" class="secondary" id="calendar-all" hidden>Show month</button>
+              <div class="calendar-tools">
+                <button type="button" class="secondary" id="calendar-all" hidden>Show month</button>
+                <button type="button" class="secondary" id="calendar-export" aria-describedby="calendar-export-help" hidden disabled>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+                  Download .ics
+                </button>
+              </div>
             </div>
+            <p id="calendar-export-help" hidden></p>
+            <p id="calendar-export-status" role="status"></p>
             <div id="calendar-agenda" aria-labelledby="agenda-title" role="region"></div>
           </div>
         </section>
