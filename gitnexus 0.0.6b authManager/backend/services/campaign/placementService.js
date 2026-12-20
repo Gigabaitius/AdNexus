@@ -56,7 +56,8 @@ async function send(userId, { campaignId, draft_version, platforms, message }) {
 
     const selected = new Map(platforms.map(item => [item.id, item]));
     const rows = await database.all(`SELECT p.id, p.user_id, p.name, ${offer.formatList} AS formats,
-        pp.pricing_model, pp.currency, pp.minimum_budget, ${offer.rate} AS rate
+        pp.pricing_model, pp.currency, pp.minimum_budget, ${offer.rate} AS rate,
+        ${offer.period} AS price_period, ${offer.metric} AS metric, ${offer.metricRate} AS metric_rate
       ${offer.joins} WHERE ${offer.published} AND p.id = ANY($1::int[])
       ORDER BY p.id FOR SHARE OF p, pm, pp, af`, [[...selected.keys()]]);
     if (rows.length !== platforms.length) throw conflict('A selected platform is no longer available');
@@ -69,15 +70,19 @@ async function send(userId, { campaignId, draft_version, platforms, message }) {
         throw new ValidationError('Check the currency and minimum budget for ' + row.name);
       }
       if (!row.formats.includes(expected.format) || row.pricing_model !== expected.model ||
-          row.currency !== expected.currency || Number(row.rate) !== expected.rate) {
+          row.currency !== expected.currency || Number(row.rate) !== expected.rate ||
+          row.price_period !== (expected.period ?? null) || row.metric !== (expected.metric ?? null) ||
+          Number(row.metric_rate) !== (expected.metricRate ?? 0)) {
         throw conflict('Terms changed for ' + row.name + '. Reload the page to review them.');
       }
       const result = await database.get(`INSERT INTO placement_requests
-        (campaign_id, platform_id, recipient_id, ad_format, pricing_model, unit_price, currency, message)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+        (campaign_id, platform_id, recipient_id, ad_format, pricing_model, unit_price, currency, message,
+         price_period, metric, metric_rate)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
         ON CONFLICT (campaign_id, platform_id) DO NOTHING
         RETURNING id, platform_id, status`,
-      [campaignId, row.id, row.user_id, expected.format, row.pricing_model, row.rate, row.currency, message]);
+      [campaignId, row.id, row.user_id, expected.format, row.pricing_model, row.rate, row.currency, message,
+        row.price_period, row.metric, row.metric_rate]);
       if (!result) throw conflict('A request already exists for ' + row.name);
       await notifications.send(row.user_id, 'placement_requested', 'New placement request',
         draft.title + ' · ' + row.name, 'requests');
@@ -103,8 +108,16 @@ async function list(userId, { box, page }) {
     c.id AS campaign_id, c.title, c.description, c.objective, u.username AS advertiser,
     to_char(c.start_date, 'YYYY-MM-DD') AS start_date, to_char(c.end_date, 'YYYY-MM-DD') AS end_date,
     r.ad_format, r.pricing_model, r.unit_price, r.currency, r.message, r.created_at, r.decided_at,
-    CASE WHEN r.status = 'pending' AND (${available}) IS NOT TRUE THEN 'unavailable' ELSE r.status END AS status
+    r.price_period, r.metric, r.metric_rate, b.id AS booking_id,
+    CASE WHEN b.id IS NOT NULL THEN 'booked'
+      WHEN r.status IN ('accepted','pending') AND (${available}) IS NOT TRUE THEN 'unavailable'
+      ELSE r.status END AS status,
+    (SELECT json_build_object('id', t.id, 'mine', t.author_id = $1, 'start_date', t.start_date,
+        'end_date', t.end_date, 'volume', t.volume, 'calculated_total', t.calculated_total,
+        'agreed_price', t.agreed_price)
+      FROM placement_proposals t WHERE t.request_id = r.id ORDER BY t.id DESC LIMIT 1) AS proposal
     ${requestTables} JOIN users u ON u.id = c.user_id
+    LEFT JOIN campaign_platforms b ON b.placement_request_id = r.id
     WHERE ${filter} ORDER BY r.id DESC LIMIT $2 OFFSET $3`, [userId, limit, (page - 1) * limit]);
   return { data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 }

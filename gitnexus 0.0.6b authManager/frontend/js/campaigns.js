@@ -1,12 +1,13 @@
 import auth from './authManager.js';
-import { button, element, paginate } from './listing.js';
+import { bookingPanel } from './bookings.js';
+import { button, element, paginate, rate } from './listing.js';
 import { selected, saveSelection, chosenCampaign, rememberCampaign } from './selection.js';
 
 const byId = id => document.getElementById(id);
 const base = '/api/campaigns/';
 const post = (path, body) => auth.fetch(base + path, { method: 'POST', body: JSON.stringify(body) });
-const terms = (item, model, price, currency) =>
-  [item.objective?.replaceAll('_', ' '), item.ad_format, price + ' ' + currency, model.toUpperCase()].filter(Boolean).join(' · ');
+const terms = item => [item.objective?.replaceAll('_', ' '), item.ad_format, rate(item.pricing || item)]
+  .filter(Boolean).join(' · ');
 const dates = item => item.start_date + ' — ' + item.end_date;
 
 function status(id, text = '', error = false) {
@@ -20,12 +21,12 @@ function fail(id, error) {
   byId(id).scrollIntoView({ block: 'nearest' });
 }
 
-function requestCard(item, incoming, decide) {
+function requestCard(item, incoming, decide, refresh) {
   const card = element('article', null, 'listing');
   const top = element('div', null, 'row');
   top.append(element('h3', item.title), element('span', item.status, 'badge ' + item.status));
   card.append(top, element('p', item.platform_name + ' · ' + dates(item), 'metrics'),
-    element('p', terms(item, item.pricing_model, item.unit_price, item.currency)));
+    element('p', terms(item)));
   if (incoming) card.append(element('p', 'From ' + item.advertiser));
   if (item.description) card.append(element('p', item.description));
   if (item.message) card.append(element('p', item.message, 'notes'));
@@ -46,6 +47,7 @@ function requestCard(item, incoming, decide) {
       button('Accept', () => decide(item.id, 'accepted'), 'primary'));
     card.append(row);
   }
+  if (['accepted', 'booked'].includes(item.status)) card.append(bookingPanel(item, refresh));
   return card;
 }
 
@@ -72,7 +74,7 @@ function setupInbox() {
       }
       const result = await auth.fetch(base + 'requests?box=' + box + '&page=' + page);
       const decide = (id, value) => load(page, { id, value });
-      list.replaceChildren(...result.data.map(item => requestCard(item, box === 'incoming', decide)));
+      list.replaceChildren(...result.data.map(item => requestCard(item, box === 'incoming', decide, () => load(page))));
       if (!result.data.length) list.append(element('p', 'No ' + box + ' requests yet.', 'empty'));
       paginate(list, result.pagination, load);
       status('request-status', notice);
@@ -157,7 +159,7 @@ export function setupCampaigns(user) {
       });
       top.append(element('h4', item?.name || 'Platform #' + id), remove);
       card.append(top);
-      if (item) card.append(element('p', terms(item, item.pricing.model, item.pricing.rate, item.pricing.currency), 'metrics'));
+      if (item) card.append(element('p', terms(item), 'metrics'));
       const reason = problem(item, draft, user);
       if (reason) {
         blocked = true;
@@ -276,8 +278,8 @@ export function setupCampaigns(user) {
     event.preventDefault();
     if (byId('send').disabled) return;
     const platforms = [...ids].map(id => {
-      const { model, rate, currency } = catalog.get(id).pricing;
-      return { id, format: formats.get(id), model, rate, currency };
+      const { model, rate, currency, period, metric, metricRate } = catalog.get(id).pricing;
+      return { id, format: formats.get(id), model, rate, currency, period, metric, metricRate };
     });
     run('send-status', async () => {
       const { data } = await post('requests', {

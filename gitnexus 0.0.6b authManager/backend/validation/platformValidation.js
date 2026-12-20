@@ -1,14 +1,43 @@
 // *project*\backend\validation\platformValidation.js
 
 const Joi = require('joi');
-const { formats } = require('../models/platform/publicOffer');
+const { formats, periodDays, priceFields } = require('../models/platform/publicOffer');
 const { MODEL_LIMITS, STATUS, PLATFORM_TYPES, PRICING_MODELS, CURRENCIES, PAGINATION } = require('../constants');
 
 /**
  * Схемы валидации для операций с площадками
  * @module validators/platformValidation
  */
+const rate = Joi.number().strict().positive().precision(2).max(99999999.99);
+const prices = Joi.object(Object.fromEntries(priceFields.map(field => [field, rate]))).min(1);
+
+function checkTariff(value, helpers) {
+  const { pricing_model: model, pricing } = value;
+  if (!model) return value;
+  const keys = Object.keys(pricing || {});
+  const periods = keys.filter(key => key.startsWith('flat_'));
+  const fixed = periods.length;
+  const max = value.availability?.max_booking_duration_days;
+  if (max && fixed && max < periodDays[periods[0].slice(5)]) {
+    return helpers.message({ custom: 'Maximum duration must cover at least one billing period' });
+  }
+  const valid = model === 'hybrid' ? fixed === 1 && keys.length === 2
+    : model === 'flat_rate' ? fixed === 1 && keys.length === 1
+    : keys.length === 1 && keys[0] === model;
+  return valid ? value : helpers.message({ custom: 'Specify one rate per component of the selected pricing model' });
+}
+
 const platformValidation = {
+  updatePricing: Joi.object({
+    pricing_model: Joi.string().valid(...Object.values(PRICING_MODELS)),
+    currency: Joi.string().uppercase().valid('USD', 'EUR', 'GBP', 'RUB'),
+    ...Object.fromEntries(priceFields.map(field => ['price_' + field, rate])),
+    minimum_budget: rate.allow(0),
+    minimum_duration_days: Joi.number().integer().min(1).max(366),
+    price_negotiable: Joi.boolean(),
+    bulk_discount_rates: Joi.object().unknown(),
+    seasonal_pricing: Joi.object().unknown()
+  }).min(1),
   /** Схема валидации для создания площадки
    * @type {import('joi').ObjectSchema}
    */
@@ -92,57 +121,7 @@ const platformValidation = {
       }),
 
     // Объект с ценами
-    pricing: Joi.object({
-      cpm: Joi.number().min(0).precision(2),
-      cpc: Joi.number().min(0).precision(2),
-      cpa: Joi.number().min(0).precision(2),
-      flat_daily: Joi.number().min(0).precision(2),
-      flat_weekly: Joi.number().min(0).precision(2),
-      flat_monthly: Joi.number().min(0).precision(2)
-    }).default({})
-      .when('pricing_model', {
-        is: 'cpm',
-        then: Joi.object({
-          cpm: Joi.number().positive().required().messages({
-            'any.required': 'CPM price is required for CPM pricing model',
-            'number.positive': 'CPM price must be greater than 0'
-          })
-        }).unknown(true),
-        otherwise: Joi.when('pricing_model', {
-          is: 'cpc',
-          then: Joi.object({
-            cpc: Joi.number().positive().required().messages({
-              'any.required': 'CPC price is required for CPC pricing model',
-              'number.positive': 'CPC price must be greater than 0'
-            })
-          }).unknown(true),
-          otherwise: Joi.when('pricing_model', {
-            is: 'cpa',
-            then: Joi.object({
-              cpa: Joi.number().positive().required().messages({
-                'any.required': 'CPA price is required for CPA pricing model',
-                'number.positive': 'CPA price must be greater than 0'
-              })
-            }).unknown(true),
-            otherwise: Joi.when('pricing_model', {
-              is: 'flat_rate',
-              then: Joi.object().or('flat_daily', 'flat_weekly', 'flat_monthly')
-                .messages({
-                  'object.missing': 'At least one flat rate price (daily, weekly, or monthly) is required'
-                })
-                .unknown(true),
-              otherwise: Joi.when('pricing_model', {
-                is: 'hybrid',
-                then: Joi.object().or('cpm', 'cpc', 'cpa')
-                  .messages({
-                    'object.missing': 'At least one price metric is required for hybrid pricing model'
-                  })
-                  .unknown(true)
-              })
-            })
-          })
-        })
-      }),
+    pricing: prices.required(),
 
     // Форматы рекламы (опционально)
     ad_formats: Joi.object({
@@ -159,6 +138,7 @@ const platformValidation = {
       availability_type: Joi.string()
         .valid('always', 'scheduled', 'seasonal')
         .default('always'),
+      max_booking_duration_days: Joi.number().integer().min(1).max(366).allow(null),
       advance_booking_days: Joi.number()
         .integer()
         .min(MODEL_LIMITS.PLATFORM.ADVANCE_BOOKING_DAYS_MIN)
@@ -167,7 +147,7 @@ const platformValidation = {
       instant_booking_enabled: Joi.boolean().default(false),
       auto_approve_bookings: Joi.boolean().default(false)
     }).default({})
-  }),
+  }).custom(checkTariff),
 
   /** Схема валидации для обновления площадки
    * @type {import('joi').ObjectSchema}
@@ -216,14 +196,7 @@ const platformValidation = {
       .uppercase()
       .valid(CURRENCIES.USD, CURRENCIES.EUR, CURRENCIES.RUB, CURRENCIES.GBP),
 
-    pricing: Joi.object({
-      cpm: Joi.number().min(0).precision(2),
-      cpc: Joi.number().min(0).precision(2),
-      cpa: Joi.number().min(0).precision(2),
-      flat_daily: Joi.number().min(0).precision(2),
-      flat_weekly: Joi.number().min(0).precision(2),
-      flat_monthly: Joi.number().min(0).precision(2)
-    }),
+    pricing: prices,
 
     // Форматы рекламы
     ad_formats: Joi.object({
@@ -239,6 +212,7 @@ const platformValidation = {
     availability: Joi.object({
       availability_type: Joi.string()
         .valid('always', 'scheduled', 'seasonal'),
+      max_booking_duration_days: Joi.number().integer().min(1).max(366).allow(null),
       advance_booking_days: Joi.number()
         .integer()
         .min(MODEL_LIMITS.PLATFORM.ADVANCE_BOOKING_DAYS_MIN)
@@ -246,46 +220,7 @@ const platformValidation = {
       instant_booking_enabled: Joi.boolean(),
       auto_approve_bookings: Joi.boolean()
     })
-  }).min(1) // Хотя бы одно поле должно быть передано
-    .custom((value, helpers) => {
-      // Дополнительная валидация при изменении pricing_model
-      if (value.pricing_model && value.pricing) {
-        const requiredPriceFields = {
-          'cpm': ['cpm'],
-          'cpc': ['cpc'],
-          'cpa': ['cpa'],
-          'flat_rate': ['flat_daily', 'flat_weekly', 'flat_monthly'],
-          'hybrid': ['cpm', 'cpc', 'cpa']
-        };
-
-        const required = requiredPriceFields[value.pricing_model];
-        if (required) {
-          const hasRequiredPrice = required.some(field =>
-            value.pricing[field] !== undefined && value.pricing[field] > 0
-          );
-
-          if (!hasRequiredPrice && value.pricing_model !== 'flat_rate' && value.pricing_model !== 'hybrid') {
-            return helpers.error('any.custom', {
-              message: `Price for ${value.pricing_model.toUpperCase()} model is required`
-            });
-          }
-
-          if (value.pricing_model === 'flat_rate' && !hasRequiredPrice) {
-            return helpers.error('any.custom', {
-              message: 'At least one flat rate price is required'
-            });
-          }
-
-          if (value.pricing_model === 'hybrid' && !hasRequiredPrice) {
-            return helpers.error('any.custom', {
-              message: 'At least one price metric is required for hybrid model'
-            });
-          }
-        }
-      }
-
-      return value;
-    }),
+  }).min(1).custom(checkTariff),
 
   /**
    * Схема валидации для изменения статуса

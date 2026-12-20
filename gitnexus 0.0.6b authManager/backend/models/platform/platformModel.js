@@ -425,6 +425,7 @@ class PlatformModel extends BaseModel {
           'cpm', pp.price_cpm, 'cpc', pp.price_cpc, 'cpa', pp.price_cpa,
           'flat_daily', pp.price_flat_daily, 'flat_weekly', pp.price_flat_weekly,
           'flat_monthly', pp.price_flat_monthly, 'range', pp.price_range,
+          'period', ${offer.period}, 'metric', ${offer.metric}, 'metricRate', ${offer.metricRate},
           'minimum_budget', pp.minimum_budget, 'rate', ${offer.rate}) AS pricing,
         json_build_object('quality_score', perf.quality_score, 'trust_score', perf.trust_score,
           'rating', perf.rating, 'reviews_count', perf.total_reviews) AS metrics

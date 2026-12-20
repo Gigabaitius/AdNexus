@@ -9,10 +9,12 @@ const platformController = require('../controllers/platformController');
 const { authMiddleware, requireRole } = require('../middleware/authMiddleware');
 const validate = require('../middleware/validate');
 const platformValidation = require('../validation/platformValidation');
+const dates = require('../validation/placementSchemas');
+const platformId = validate(platformValidation.platformId, 'params');
 
 // Публичные маршруты
 router.get('/search', validate(platformValidation.searchPlatforms, 'query'), platformController.searchPlatforms);
-router.get('/:id/availability', platformController.getPlatformAvailability);
+router.get('/:id/availability', platformId, validate(dates.month, 'query'), platformController.getPlatformAvailability);
 
 // Защищенные маршруты (требуется аутентификация)
 router.use(authMiddleware);
@@ -43,7 +45,6 @@ router.post('/:id/status',
 
 // Модерация и верификация
 router.post('/:id/submit-moderation', platformController.submitForModeration);
-const platformId = validate(platformValidation.platformId, 'params');
 const reviewer = requireRole(['admin', 'moderator']);
 router.get('/verification/pending', reviewer, validate(platformValidation.verificationPage, 'query'),
   platformController.verificationQueue);
@@ -64,7 +65,8 @@ router.use(['/verification/:id', '/:id/verify', '/:id/verify/check'], (err, req,
 router.post('/:id/clone', platformController.clonePlatform);
 router.get('/:id/stats', platformController.getPlatformStats);
 router.get('/:id/export', platformController.exportPlatform);
-router.put('/:id/pricing', platformController.updatePlatformPricing);
+router.put('/:id/pricing', platformId, validate(platformValidation.updatePricing), platformController.updatePlatformPricing);
+router.put('/:id/availability', platformId, validate(dates.block), platformController.blockDay);
 router.get('/:id/compliance', platformController.checkCompliance);
 
 // Жалобы

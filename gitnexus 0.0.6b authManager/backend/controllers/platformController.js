@@ -8,7 +8,8 @@ const platformModerationService = require('../services/platform/platformModerati
 const platformVerificationService = require('../services/platform/platformVerificationService');
 const PlatformPerformanceModel = require('../models/platform/platformPerformanceModel');
 const PlatformPricingModel = require('../models/platform/platformPricingModel');
-const PlatformAvailabilityModel = require('../models/platform/platformAvailabilityModel');
+const calendar = require('../services/platform/calendarService');
+const { database } = require('../config/database');
 const platformValidation = require('../validation/platformValidation');
 const { ValidationError, NotFoundError, BusinessError } = require('../utils/errors');
 const { HTTP_STATUS, PAGINATION } = require('../constants');
@@ -504,33 +505,13 @@ class PlatformController {
    * GET /api/platforms/:id/availability
    */
   static async getPlatformAvailability(req, res) {
-    try {
-      const platformId = parseInt(req.params.id);
-      const { startDate, endDate } = req.query;
+    const data = await calendar.month(req.params.id, req.query.month);
+    res.json({ success: true, data });
+  }
 
-      const availability = await PlatformAvailabilityModel.findByPlatformId(platformId);
-
-      // Получаем занятые слоты
-      const bookings = await PlatformAvailabilityModel.getBookedSlots(
-        platformId,
-        startDate,
-        endDate
-      );
-
-      res.json({
-        success: true,
-        data: {
-          settings: availability,
-          bookedSlots: bookings
-        }
-      });
-    } catch (error) {
-      console.error('Get platform availability error:', error);
-      res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
-        success: false,
-        message: 'Failed to fetch platform availability'
-      });
-    }
+  static async blockDay(req, res) {
+    await calendar.block(req.params.id, req.user.id, req.body);
+    res.json({ success: true });
   }
 
   /**
@@ -547,7 +528,7 @@ class PlatformController {
       await platformService.getPlatformById(platformId, userId);
 
       // Обновляем цены
-      await PlatformPricingModel.update(platformId, pricingData);
+      await database.withTransaction(() => PlatformPricingModel.update(platformId, pricingData));
 
       res.json({
         success: true,
@@ -555,13 +536,7 @@ class PlatformController {
         data: await PlatformPricingModel.findByPlatformId(platformId)
       });
     } catch (error) {
-      if (error instanceof BusinessError) {
-        return res.status(HTTP_STATUS.BAD_REQUEST).json({
-          success: false,
-          message: error.message
-        });
-      }
-
+      if (error.isOperational) return res.status(error.statusCode).json({ success: false, message: error.message });
       console.error('Update platform pricing error:', error);
       res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
         success: false,

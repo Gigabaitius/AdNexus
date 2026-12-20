@@ -12,14 +12,26 @@ export function button(text, onClick, className = 'secondary') {
   return node;
 }
 
-function rate(pricing) {
+export const periodDays = { daily: 1, weekly: 7, monthly: 30 };
+
+export function rate(pricing) {
   const model = pricing.pricing_model || pricing.model;
-  const keys = model === 'flat_rate' ? ['flat_daily', 'flat_weekly', 'flat_monthly']
-    : model === 'hybrid' ? ['cpm', 'cpc', 'cpa'] : [model];
-  return keys.map(key => {
-    const price = pricing['price_' + key] ?? pricing[key];
-    return price ? [price, pricing.currency, key.replace('_', ' ').toUpperCase()].join(' ') : '';
-  }).filter(Boolean).join(' / ');
+  const amount = key => pricing['price_' + key] ?? pricing[key];
+  const unit = pricing.currency;
+  if (!model) return '';
+  if (!['flat_rate', 'hybrid'].includes(model)) {
+    const price = pricing.unit_price ?? amount(model);
+    return price ? [price, unit, model.toUpperCase()].join(' ') : '';
+  }
+  const period = pricing.price_period ?? pricing.period ?? Object.keys(periodDays).find(k => amount('flat_' + k) > 0);
+  const base = pricing.unit_price ?? amount('flat_' + period);
+  if (!base) return '';
+  const label = period === 'daily' ? 'day' : periodDays[period] + ' days';
+  const fixed = base + ' ' + unit + ' / ' + label;
+  if (model === 'flat_rate') return fixed;
+  const metric = pricing.metric ?? ['cpm','cpc','cpa'].find(k => amount(k) > 0);
+  const extra = pricing.metric_rate ?? amount(metric);
+  return extra ? fixed + ' + ' + [extra, unit, metric.toUpperCase()].join(' ') : '';
 }
 
 export function listing(item) {

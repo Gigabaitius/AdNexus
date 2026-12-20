@@ -327,26 +327,8 @@ class PlatformService {
         pricingUpdates.currency = updates.currency;
       }
 
-      // Маппинг полей pricing
-      if (updates.pricing) {
-        if (updates.pricing.cpm !== undefined) {
-          pricingUpdates.price_cpm = updates.pricing.cpm;
-        }
-        if (updates.pricing.cpc !== undefined) {
-          pricingUpdates.price_cpc = updates.pricing.cpc;
-        }
-        if (updates.pricing.cpa !== undefined) {
-          pricingUpdates.price_cpa = updates.pricing.cpa;
-        }
-        if (updates.pricing.flat_daily !== undefined) {
-          pricingUpdates.price_flat_daily = updates.pricing.flat_daily;
-        }
-        if (updates.pricing.flat_weekly !== undefined) {
-          pricingUpdates.price_flat_weekly = updates.pricing.flat_weekly;
-        }
-        if (updates.pricing.flat_monthly !== undefined) {
-          pricingUpdates.price_flat_monthly = updates.pricing.flat_monthly;
-        }
+      for (const [key, price] of Object.entries(updates.pricing || {})) {
+        pricingUpdates['price_' + key] = price;
       }
 
       await PlatformPricingModel.update(platformId, pricingUpdates);

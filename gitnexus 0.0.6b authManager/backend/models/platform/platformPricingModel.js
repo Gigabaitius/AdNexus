@@ -4,6 +4,8 @@
  * @requires models/BaseModel
  */
 
+const { priceFields, fixedFields, metrics } = require('./publicOffer');
+const { database } = require('../../config/database');
 const BaseModel = require('../baseModel');
 const { ValidationError, NotFoundError } = require('../../utils/errors');
 const { MODEL_LIMITS, STATUS, RANGES, PAGINATION } = require('../../constants');
@@ -92,6 +94,24 @@ price_cpm, price_cpc, price_cpa,
    * @returns {Promise<Object>} Обновленная запись
    */
   static async update(platformId, updates) {
+    // A complete tariff replaces stale rates. A partial edit keeps the other component.
+    const current = await database.get('SELECT pricing_model FROM platform_pricing WHERE platform_id = $1 FOR UPDATE', [platformId]);
+    if (!current) throw new NotFoundError('Platform pricing not found');
+    const model = updates.pricing_model || current.pricing_model;
+    for (const group of [fixedFields, metrics]) {
+      const provided = group.filter(name => updates['price_' + name] != null);
+      const required = group === fixedFields ? ['flat_rate', 'hybrid'].includes(model) : model !== 'flat_rate';
+      if (provided.length > 1 || (!required && provided.length) ||
+          (group === metrics && provided.length && model !== 'hybrid' && !provided.includes(model))) {
+        throw new ValidationError('Rate does not match the pricing model');
+      }
+      if (!required || provided.length) {
+        for (const name of group) updates['price_' + name] ??= null;
+      } else if (model !== current.pricing_model) {
+        throw new ValidationError('Specify all rates when changing the pricing model');
+      }
+    }
+
     const allowedFields = [
       'pricing_model', 'currency',
       'price_cpm', 'price_cpc', 'price_cpa',
@@ -133,8 +153,7 @@ price_cpm, price_cpc, price_cpa,
     }
 
     // Обновляем price_range при изменении цен
-    const priceFields = ['price_cpm', 'price_cpc', 'price_cpa', 'price_flat_daily', 'price_flat_weekly', 'price_flat_monthly'];
-    if (fieldsToUpdate.some(field => priceFields.includes(field))) {
+    if (priceFields.some(key => fieldsToUpdate.includes('price_' + key))) {
       await this.updatePriceRange(platformId);
     }
 
@@ -163,7 +182,7 @@ price_cpm, price_cpc, price_cpa,
       if (pricing.price_cpm < RANGES.PRICE.LOW.max) range = 'low';
       else if (pricing.price_cpm > RANGES.PRICE.HIGH.max) range = 'premium';
       else if (pricing.price_cpm > RANGES.PRICE.MEDIUM.max) range = 'high';
-    } else if (pricing.pricing_model === 'flat_rate') {
+    } else if (['flat_rate', 'hybrid'].includes(pricing.pricing_model)) {
       const dailyPrice = pricing.price_flat_daily || 
                         (pricing.price_flat_weekly / 7) || 
                         (pricing.price_flat_monthly / 30) || 0;

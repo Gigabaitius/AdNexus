@@ -127,3 +127,28 @@
   #sections a { min-width: 0; gap: 5px; }
   #sections svg { flex-shrink: 0; width: 16px; }
 }
+
+.badge.booked, .month-grid .available, .day-key .available { color: #15583f; background: #d7f6e8; }
+.booking { margin-top: 16px; padding: 18px; border-radius: 12px; background: #f6f5ff; }
+.booking .fields { margin: 18px 0; gap: 14px; }
+.booking input { min-width: 0; }
+.calendar, .booking details { margin-top: 14px; }
+.calendar summary, .booking summary { cursor: pointer; color: #5039b7; font-weight: 600; font-size: 14px; }
+.calendar { max-width: 376px; }
+.calendar .row { margin-top: 12px; gap: 4px; }
+#catalog .calendar .row button, #account .calendar .row button {
+  margin: 0; padding: 6px 12px; font-size: 20px; line-height: 1.2;
+}
+.month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin: 12px 0; }
+.month-grid b { text-align: center; font-size: .75rem; color: #626782; padding: 5px 0; }
+.month-grid :is(button,span), .day-key span {
+  display: grid; place-items: center; min-height: 36px; border-radius: 7px; font-size: .86rem;
+}
+#account .month-grid button { padding: 0; border: 1px solid currentColor; border-radius: 7px; }
+#account .month-grid [aria-pressed=true] { color: white; background: #5740c6; border-color: #5740c6; }
+#account .month-grid button:hover { color: white; background: #5138c1; }
+.calendar .booked { color: #8a1f39; background: #ffe4e9; text-decoration: line-through; }
+.calendar .blocked { color: #815504; background: #fff1c9; }
+.calendar :is(.closed, .too_soon) { color: #575d72; background: #eceef5; }
+.day-key { display: flex; flex-wrap: wrap; gap: 4px; }
+.day-key span { min-height: 24px; padding: 2px 6px; font-size: .75rem; }
