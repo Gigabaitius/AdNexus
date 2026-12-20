@@ -1,3 +1,6 @@
+const { database } = require('../../config/database');
+const PlatformAudienceModel = require('../../models/platform/platformAudienceModel');
+const PlatformPricingModel = require('../../models/platform/platformPricingModel');
 /**
  * @file Сервис модерации площадок
  * @module services/platform/platformModerationService
@@ -27,58 +30,25 @@ class PlatformModerationService {
    * @param {number} platformId - ID площадки
    * @returns {Promise<Object>} Результат отправки
    */
-  static async submitForModeration(platformId) {
-    const platform = await PlatformModel.findById(platformId);
-    
-    if (!platform) {
-      throw new NotFoundError('Platform not found');
-    }
-
-    if (platform.status !== 'draft') {
-      throw new BusinessError('Only draft platforms can be submitted for moderation');
-    }
-
-    // Выполняем автоматические проверки
-    const autoCheckResult = await this.performAutomaticChecks(platformId);
-
-    if (autoCheckResult.status === 'rejected') {
-      // Автоматически отклоняем
-      await PlatformModerationModel.updateStatus(
-        platformId,
-        'rejected',
-        null,
-        autoCheckResult.reasons.join('; ')
+  static async submitForModeration(platformId, userId) {
+    return database.withTransaction(async () => {
+      const row = await database.get(
+        'SELECT status FROM platforms WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE',
+        [platformId, userId]
       );
-
-      return {
-        status: 'rejected',
-        automatic: true,
-        reasons: autoCheckResult.reasons
-      };
-    }
-
-    // Обновляем статус на pending_review
-    await PlatformModel.updateStatus(platformId, 'pending_review');
-    await PlatformModerationModel.updateStatus(platformId, 'pending', null);
-
-    // Устанавливаем приоритет модерации
-    if (autoCheckResult.warnings.length > 0 || autoCheckResult.requiresManualReview) {
-      await PlatformModerationModel.update(platformId, {
-        moderation_priority: 'high',
-        moderation_notes: `Auto-check warnings: ${autoCheckResult.warnings.join('; ')}`
-      });
-    }
-
-    logger.info('Platform submitted for moderation', {
-      platformId,
-      warnings: autoCheckResult.warnings
+      if (!row) throw new NotFoundError('Platform not found');
+      if (row.status !== 'draft') throw new BusinessError('Only drafts can be submitted');
+      const checks = await this.performAutomaticChecks(platformId);
+      if (checks.status === 'rejected') {
+        await PlatformModerationModel.updateStatus(platformId, 'requires_changes', null, checks.reasons.join('; '));
+        return { status: 'rejected', automatic: true, reasons: checks.reasons };
+      }
+      await PlatformModel.updateStatus(platformId, 'pending_review');
+      await PlatformModerationModel.updateStatus(platformId, 'pending', null, checks.warnings.join('; ') || null);
+      await database.run('UPDATE platform_moderation SET moderation_priority = $1 WHERE platform_id = $2',
+        [checks.warnings.length ? 'high' : 'normal', platformId]);
+      return { status: 'pending', automatic: false, warnings: checks.warnings };
     });
-
-    return {
-      status: 'pending',
-      automatic: false,
-      warnings: autoCheckResult.warnings
-    };
   }
 
   /**
@@ -147,28 +117,18 @@ class PlatformModerationService {
    * @returns {Promise<Object>} Результат модерации
    */
   static async moderatePlatform(platformId, moderatorId, decision, notes = null) {
-    const platform = await PlatformModel.findById(platformId);
-    
-    if (!platform) {
-      throw new NotFoundError('Platform not found');
-    }
-
-    const moderation = await PlatformModerationModel.findByPlatformId(platformId);
-    if (!moderation || moderation.moderation_status !== 'pending') {
-      throw new BusinessError('Platform is not pending moderation');
-    }
-
-    // Обновляем статус модерации
-    await PlatformModerationModel.updateStatus(platformId, decision, moderatorId, notes);
-
-    // Обновляем основной статус площадки
-    if (decision === 'approved') {
-      await PlatformModel.updateStatus(platformId, 'active');
-      // Автоматически подтверждаем базовую верификацию
-      await PlatformVerificationModel.verifyOwnership(platformId, true);
-    } else if (decision === 'rejected') {
-      await PlatformModel.updateStatus(platformId, 'rejected');
-    }
+    const platform = await database.withTransaction(async () => {
+      const row = await database.get(
+        'SELECT user_id, status FROM platforms WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [platformId]
+      );
+      if (!row) throw new NotFoundError('Platform not found');
+      if (row.user_id === moderatorId) throw new BusinessError('A different moderator must review your platform');
+      if (row.status !== 'pending_review') throw new BusinessError('Platform is not pending moderation');
+      const status = { approved: 'active', rejected: 'rejected', requires_changes: 'draft' }[decision];
+      await PlatformModerationModel.updateStatus(platformId, decision, moderatorId, notes);
+      await PlatformModel.updateStatus(platformId, status);
+      return row;
+    });
 
     // Отправляем уведомление владельцу
     await NotificationService.sendPlatformModerationResult(

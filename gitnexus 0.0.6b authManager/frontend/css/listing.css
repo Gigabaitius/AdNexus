@@ -1,0 +1,46 @@
+.row, .listing-actions, .decision {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.listing, #platform-form, .empty {
+  border-top: 1px solid #e5e6f0;
+  margin-top: 22px;
+  padding-top: 22px;
+  overflow-wrap: anywhere;
+}
+.listing a { font-size: 14px; }
+.listing p { margin-top: 10px; white-space: pre-line; font-size: .94rem; }
+.listing .metrics { font-weight: 600; }
+.listing .notes { padding: 12px; background: #f5f4fe; border-radius: 8px; }
+.listing-actions, .decision { justify-content: flex-end; margin-top: 14px; }
+.badge { color: #474f67; background: #edf0f6; padding: 5px 12px; font-size: .8rem; border-radius: 24px; font-weight: 600; text-transform: capitalize; }
+.badge.active { color: #146342; background: #d7f6e8; }
+.badge.pending_review { color: #865200; background: #fff3d4; }
+.badge.rejected { color: #922a40; background: #ffe4e9; }
+#account fieldset { border: 0; margin: 0; min-width: 0; padding: 0; }
+#account legend { font-weight: 600; font-size: 14px; margin-bottom: 5px; }
+#account fieldset label { display: inline-flex; gap: 6px; align-items: center; margin: 6px 12px 0 0; }
+#account input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: #5740c6; }
+#account [role=status]:not(:empty) { margin-top: 12px; }
+@media (max-width: 800px) {
+  #sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 2px; }
+  #sections a { padding: 9px 5px; font-size: 13px; justify-content: center; }
+}
+.market { display: block; padding: 48px 16px; }
+.market .intro, #catalog { width: min(100%, 940px); margin: auto; }
+.market .intro h1 { font-size: clamp(2.4rem, 5vw, 4.6rem); }
+.market .intro p { margin: 14px 0; }
+#catalog { background: white; padding: clamp(18px, 4vw, 36px); border-radius: 20px; margin-top: 40px; box-shadow: 0 10px 40px #2723600d; }
+#catalog p { color: #565a76; }
+#search { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
+#search input, #search select, #catalog .secondary {
+  min-width: 0; padding: 12px; border: 1px solid #cdd1e0; color: #292a42;
+  font: inherit; background: white; border-radius: 8px;
+}
+#search input { flex: 1 1 270px; }
+#search select { flex: 1 1 145px; }
+#catalog .secondary { cursor: pointer; margin-top: 20px; }
+@media (max-width: 500px) { #search > * { width: 100%; } }

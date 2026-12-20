@@ -32,7 +32,11 @@ class PlatformAvailabilityModel extends BaseModel {
         auto_approve_bookings,
         instant_booking_enabled
       ) VALUES (\$1, \$2, \$3, \$4, \$5, \$6, \$7, \$8, \$9, \$10)
-      ON CONFLICT (platform_id) DO NOTHING
+      ON CONFLICT (platform_id) DO UPDATE SET
+        availability_type = EXCLUDED.availability_type,
+        advance_booking_days = EXCLUDED.advance_booking_days,
+        instant_booking_enabled = EXCLUDED.instant_booking_enabled,
+        auto_approve_bookings = EXCLUDED.auto_approve_bookings
       RETURNING *
     `;
 

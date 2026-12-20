@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="../css/responsive.css">
   <link rel="stylesheet" href="../css/account.css">
   <link rel="stylesheet" href="../css/dashboard.css">
+  <link rel="stylesheet" href="../css/listing.css">
   <script type="module" src="../js/main.js"></script>
 </head>
 <body>
@@ -25,6 +26,8 @@
           </div>
           <nav aria-label="Account" id="sections">
             <a href="#profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg>Profile</a>
+            <a href="#platforms"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>Platforms</a>
+            <a href="#review" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L21 6"/></svg>Review</a>
             <a href="#sessions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 4v5c0 6-6 10-9 11-3-1-9-5-9-11V6zM8 11l3 3 5-5"/></svg>Sessions</a>
           </nav>
         </aside>
@@ -55,6 +58,49 @@
               <button class="primary" type="submit">Save changes</button>
             </div>
           </form>
+        </section>
+        <section id="platforms" class="view" hidden>
+          <div class="row"><h2>My platforms</h2><button class="primary" id="add-platform">+ Add platform</button></div>
+          <p role="status" id="platform-status"></p>
+          <div id="owner-list"></div>
+          <form id="platform-form" method="post" hidden>
+            <h3 id="draft-title">New platform</h3>
+            <div class="fields">
+              <label>Name<input name="name" required minlength="3" maxlength="100" placeholder="Publication name"></label>
+              <label>Platform type<select name="type">
+                <option value="website">Website</option><option value="telegram_channel">Telegram channel</option>
+                <option value="telegram_group">Telegram group</option><option value="youtube">YouTube</option>
+                <option value="instagram">Instagram</option><option value="vk">VK</option>
+                <option value="tiktok">TikTok</option><option value="facebook">Facebook</option>
+                <option value="email_newsletter">Newsletter</option><option value="mobile_app">Mobile app</option>
+                <option value="podcast">Podcast</option><option value="other">Other</option>
+              </select></label>
+              <label class="wide">Address<input name="url" type="url" pattern="https?://.+" placeholder="https://example.com" required></label>
+              <label class="wide">Description<textarea name="description" rows="3" maxlength="1000" placeholder="Tell advertisers about your audience."></textarea></label>
+              <label>Audience size<input type="number" min="1" name="audience_size" max="1000000000" required></label>
+              <label>Category<input name="primary_category" maxlength="50" placeholder="Design, sports, travel…"></label>
+              <label>Pricing model<select name="pricing_model">
+                <option value="cpm">Per 1,000 impressions</option><option value="cpc">Per click</option><option value="cpa">Per action</option>
+              </select></label>
+              <label>Currency<select name="currency"><option>USD</option><option>EUR</option><option>RUB</option><option>GBP</option></select></label>
+              <label>Price<input type="number" name="price" step="0.01" min="0.01" max="99999999.99" required></label>
+              <fieldset class="wide"><legend>Ad formats</legend>
+                <label><input type="checkbox" name="supports_banner">Banner</label>
+                <label><input type="checkbox" name="supports_native">Native</label>
+                <label><input type="checkbox" name="supports_video">Video</label>
+                <label><input type="checkbox" name="supports_audio">Audio</label>
+                <label><input type="checkbox" name="supports_carousel">Carousel</label>
+                <label><input type="checkbox" name="supports_stories">Stories</label>
+              </fieldset>
+            </div>
+            <div class="actions"><p id="draft-status" role="status"></p><button class="secondary" type="button" id="cancel-draft">Cancel</button>
+              <button class="primary" type="submit">Save draft</button></div>
+          </form>
+        </section>
+        <section id="review" class="view" hidden>
+          <div class="row"><h2>Review queue</h2><button id="review-refresh" class="secondary">Refresh</button></div>
+          <p id="review-status" role="status"></p>
+          <div id="review-list"></div>
         </section>
         <section id="sessions" class="view" hidden>
           <h2>Active sessions</h2>

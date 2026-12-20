@@ -22,7 +22,6 @@ class PlatformController {
     try {
       const userId = req.user.id;
       const platformData = req.body;
-      console.log(`platformController.js creaPlatform got req.body:`, platformData);
       const platform = await platformService.createPlatform(userId, platformData);
 
       res.status(HTTP_STATUS.CREATED).json({
@@ -34,7 +33,7 @@ class PlatformController {
       if (error instanceof ValidationError) {
         return res.status(HTTP_STATUS.BAD_REQUEST).json({
           success: false,
-          message: 'Validation failed',
+          message: error.errors?.[0]?.message || error.message,
           errors: error.errors
         });
       }
@@ -62,8 +61,6 @@ class PlatformController {
  */
   static async getAllPlatforms(req, res) {
     try {
-      console.log(`platformController getAllPlatforms req.query:`, req.query);
-      console.log(`platformController getAllPlatforms req.user:`, req.user);
       const { error, value } = platformValidation.getAllPlatforms.validate(req.query);
       if (error) {
         return res.status(400).json({
@@ -159,7 +156,7 @@ class PlatformController {
   static async getPlatform(req, res) {
     try {
       const platformId = parseInt(req.params.id);
-      const userId = req.user?.id;
+      const userId = req.user.is_admin || req.user.is_moderator ? null : req.user.id;
 
       const platform = await platformService.getPlatformById(platformId, userId);
 
@@ -211,7 +208,7 @@ class PlatformController {
       if (error instanceof ValidationError) {
         return res.status(HTTP_STATUS.BAD_REQUEST).json({
           success: false,
-          message: 'Validation failed',
+          message: error.errors?.[0]?.message || error.message,
           errors: error.errors
         });
       }
@@ -339,10 +336,7 @@ class PlatformController {
       const platformId = parseInt(req.params.id);
       const userId = req.user.id;
 
-      // Проверяем владельца
-      const platform = await platformService.getPlatformById(platformId, userId);
-
-      const result = await platformModerationService.submitForModeration(platformId);
+      const result = await platformModerationService.submitForModeration(platformId, userId);
 
       res.json({
         success: true,
@@ -352,6 +346,7 @@ class PlatformController {
         data: result
       });
     } catch (error) {
+      if (error instanceof NotFoundError) return res.status(404).json({ success: false, message: error.message });
       if (error instanceof BusinessError) {
         return res.status(HTTP_STATUS.BAD_REQUEST).json({
           success: false,
@@ -455,7 +450,7 @@ class PlatformController {
       const filters = {
         query: req.query.q,
         type: req.query.type,
-        status: req.query.status || 'active',
+        status: 'active',
         category: req.query.category,
         minAudience: req.query.minAudience ? parseInt(req.query.minAudience) : undefined,
         maxAudience: req.query.maxAudience ? parseInt(req.query.maxAudience) : undefined,
@@ -787,7 +782,7 @@ class PlatformController {
   static async getPlatformsForModeration(req, res) {
     try {
       // Проверка прав модератора
-      if (!req.user.roles?.includes('moderator')) {
+      if (!req.user.is_moderator && !req.user.is_admin) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({
           success: false,
           message: 'Access denied'
@@ -822,7 +817,7 @@ class PlatformController {
   static async moderatePlatform(req, res) {
     try {
       // Проверка прав модератора
-      if (!req.user.roles?.includes('moderator')) {
+      if (!req.user.is_moderator && !req.user.is_admin) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({
           success: false,
           message: 'Access denied'
@@ -882,7 +877,7 @@ class PlatformController {
   static async getModerationReport(req, res) {
     try {
       // Проверка прав модератора
-      if (!req.user.roles?.includes('moderator')) {
+      if (!req.user.is_moderator && !req.user.is_admin) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({
           success: false,
           message: 'Access denied'

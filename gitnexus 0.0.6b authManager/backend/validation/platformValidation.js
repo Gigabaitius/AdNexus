@@ -37,7 +37,7 @@ const platformValidation = {
       .allow(null, ''),
 
     url: Joi.string()
-      .uri()
+      .uri({ scheme: ['http', 'https'] })
       .required()
       .messages({
         'string.uri': 'Please provide a valid URL',
@@ -83,7 +83,7 @@ const platformValidation = {
     currency: Joi.string()
       .length(3)
       .uppercase()
-      .valid(...Object.values(CURRENCIES))
+      .valid(CURRENCIES.USD, CURRENCIES.EUR, CURRENCIES.RUB, CURRENCIES.GBP)
       .default(CURRENCIES.USD)
       .messages({
         'string.length': 'Currency code must be 3 characters',
@@ -186,7 +186,7 @@ const platformValidation = {
       .allow(null, ''),
 
     url: Joi.string()
-      .uri(),
+      .uri({ scheme: ['http', 'https'] }),
 
     description: Joi.string()
       .max(MODEL_LIMITS.PLATFORM.DESCRIPTION_MAX)
@@ -213,7 +213,7 @@ const platformValidation = {
     currency: Joi.string()
       .length(3)
       .uppercase()
-      .valid(...Object.values(CURRENCIES)),
+      .valid(CURRENCIES.USD, CURRENCIES.EUR, CURRENCIES.RUB, CURRENCIES.GBP),
 
     pricing: Joi.object({
       cpm: Joi.number().min(0).precision(2),
@@ -312,7 +312,7 @@ const platformValidation = {
         'any.only': 'Invalid moderation decision'
       }),
 
-    notes: Joi.string()
+    notes: Joi.string().trim()
       .max(MODEL_LIMITS.PLATFORM.NOTES_MAX_LENGTH || 500)
       .when('decision', {
         is: Joi.valid('rejected', 'requires_changes'),
@@ -394,7 +394,7 @@ const platformValidation = {
    */
   checkUrl: Joi.object({
     url: Joi.string()
-      .uri()
+      .uri({ scheme: ['http', 'https'] })
       .required()
       .messages({
         'string.uri': 'Please provide a valid URL',
@@ -475,7 +475,7 @@ const platformValidation = {
         'any.only': 'Invalid decision'
       }),
 
-    notes: Joi.string()
+    notes: Joi.string().trim()
       .max(MODEL_LIMITS.PLATFORM.NOTES_MAX_LENGTH || 500)
       .when('decision', {
         is: Joi.valid('rejected', 'requires_changes'),
