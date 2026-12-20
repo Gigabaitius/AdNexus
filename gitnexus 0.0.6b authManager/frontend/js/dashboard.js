@@ -1,5 +1,6 @@
 import auth from './authManager.js';
 import { setupPlatforms } from './platforms.js';
+import { setupCampaigns } from './campaigns.js';
 
 const byId = id => document.getElementById(id);
 
@@ -122,6 +123,7 @@ export function mountDashboard(user) {
   byId('reload-sessions').addEventListener('click', sessions);
 
   const showPlatforms = setupPlatforms();
+  const showCampaigns = setupCampaigns(user);
   document.querySelector('#sections a[href="#review"]').hidden = !(user.is_admin || user.is_moderator);
   const links = [...document.querySelectorAll('#sections a:not([hidden])')];
   function selectSection() {
@@ -132,6 +134,7 @@ export function mountDashboard(user) {
       else link.removeAttribute('aria-current');
     }
     if (active.hash === '#sessions') sessions();
+    if (active.hash === '#campaigns' || active.hash === '#requests') showCampaigns(active.hash);
     if (active.hash === '#platforms' || active.hash === '#review') showPlatforms(active.hash);
   }
   window.addEventListener('hashchange', selectSection);

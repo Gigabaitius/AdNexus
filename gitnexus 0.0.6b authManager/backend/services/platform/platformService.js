@@ -460,52 +460,8 @@ class PlatformService {
    * @returns {Promise<Object>} Результаты поиска
    */
   static async searchPlatforms(filters, options = {}) {
-    const result = await PlatformModel.search(filters, options);
-
-    // Обогащаем данные
-    const enrichedPlatforms = await Promise.all(
-      result.data.map(async (platform) => {
-        const [audience, pricing, performance] = await Promise.all([
-          PlatformAudienceModel.findByPlatformId(platform.id),
-          PlatformPricingModel.findByPlatformId(platform.id),
-          PlatformPerformanceModel.findByPlatformId(platform.id)
-        ]);
-
-        return {
-          ...platform,
-          audience: {
-            size: audience?.audience_size || 0,
-            demographics: {
-              age: audience?.demographics_age || {},
-              gender: audience?.demographics_gender || {},
-              location: audience?.demographics_location || {}
-            }
-          },
-          pricing: {
-            model: pricing?.pricing_model,
-            currency: pricing?.currency,
-            cpm: pricing?.price_cpm,
-            cpc: pricing?.price_cpc,
-            cpa: pricing?.price_cpa,
-            flat_daily: pricing?.price_flat_daily,
-            flat_weekly: pricing?.price_flat_weekly,
-            flat_monthly: pricing?.price_flat_monthly,
-            range: pricing?.price_range
-          },
-          metrics: {
-            quality_score: performance?.quality_score || 0,
-            trust_score: performance?.trust_score || 0,
-            rating: performance?.rating || 0,
-            reviews_count: performance?.total_reviews || 0
-          }
-        };
-      })
-    );
-
-    return {
-      platforms: enrichedPlatforms,
-      pagination: result.pagination
-    };
+    const { data, pagination } = await PlatformModel.search(filters, options);
+    return { platforms: data, pagination };
   }
 
   /** Проверяет лимиты подписки

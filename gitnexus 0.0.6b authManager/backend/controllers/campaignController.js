@@ -344,7 +344,7 @@ class CampaignController {
                     message = 'Campaign completed successfully';
                     break;
                 case 'submit':
-                    result = await CampaignModerationService.submitForModeration(campaignId);
+                    result = await CampaignModerationService.submitForModeration(campaignId, userId);
 
                     if (result.status === 'rejected') {
                         return res.status(HTTP_STATUS.BAD_REQUEST).json({
@@ -377,6 +377,9 @@ class CampaignController {
                 });
             }
 
+            if (error instanceof NotFoundError) {
+                return res.status(HTTP_STATUS.NOT_FOUND).json({ success: false, message: error.message });
+            }
             console.error('Update campaign status error:', error);
             res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
                 success: false,
@@ -717,9 +720,9 @@ class CampaignController {
 
             const { page = PAGINATION.DEFAULT_PAGE, limit = PAGINATION.DEFAULT_LIMIT, } = req.query;
 
-            const campaigns = await campaignService.getCampaignsForModeration({
-                page: parseInt(page),
-                limit: parseInt(limit)
+            const campaigns = await CampaignModerationService.getCampaignsForModeration({
+                page: Math.max(1, parseInt(page) || 1),
+                limit: Math.min(PAGINATION.MAX_LIMIT, Math.max(1, parseInt(limit) || PAGINATION.DEFAULT_LIMIT))
             });
 
             res.json({

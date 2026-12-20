@@ -5,6 +5,7 @@
  */
 
 const BaseModel = require('../baseModel');
+const offer = require('./publicOffer');
 const { ValidationError, NotFoundError } = require('../../utils/errors');
 const logger = require('../../utils/logger');
 const { MODEL_LIMITS, STATUS, RANGES, PAGINATION } = require('../../constants');
@@ -377,142 +378,64 @@ class PlatformModel extends BaseModel {
    * @returns {Promise<Object>} Результаты поиска
    */
   static async search(filters = {}, options = {}) {
-    const {
-      query,
-      type,
-      status = 'active',
-      category,
-      minAudience,
-      maxAudience,
-      priceRange,
-      verificationStatus,
-      language
-    } = filters;
-
-    const {
-      page = 1,
-      limit = 20,
-      orderBy = 'created_at',
-      orderDir = 'DESC'
-    } = options;
-
-    const whereConditions = ['p.deleted_at IS NULL', "p.visibility = 'public'"];
+    const { page = 1, limit = 20, orderBy, orderDir } = options;
     const params = [];
-    let paramIndex = 1;
-
-    // Полнотекстовый поиск
-    if (query) {
-      whereConditions.push(`(
-        p.fts_vector @@ plainto_tsquery('english', $${paramIndex}) OR
-        p.name ILIKE $${paramIndex + 1} OR
-        p.description ILIKE $${paramIndex + 1}
-      )`);
-      params.push(query, `%${query}%`);
-      paramIndex += 2;
+    const bind = value => '$' + params.push(value);
+    const conditions = [offer.published];
+    if (filters.query) {
+      const term = bind(filters.query);
+      const like = bind(`%${filters.query}%`);
+      conditions.push(`(p.fts_vector @@ plainto_tsquery('english', ${term})
+        OR p.name ILIKE ${like} OR p.description ILIKE ${like})`);
     }
-
-    // Фильтр по статусу
-    if (status) {
-      whereConditions.push(`p.status = $${paramIndex}`);
-      params.push(status);
-      paramIndex++;
-    }
-
-    // Фильтр по типу
-    if (type) {
-      whereConditions.push(`p.type = $${paramIndex}`);
-      params.push(type);
-      paramIndex++;
-    }
-
-    // Фильтр по категории
-    if (category) {
-      whereConditions.push(`p.primary_category = $${paramIndex}`);
-      params.push(category);
-      paramIndex++;
-    }
-
-    // Фильтр по языку
-    if (language) {
-      whereConditions.push(`p.language = $${paramIndex}`);
-      params.push(language);
-      paramIndex++;
-    }
-
-    // Дополнительные фильтры через JOIN с другими таблицами
-    const sortColumns = new Map([
-      ['quality_score', 'perf.quality_score'], ['created_at', 'p.created_at'],
-      ['name', 'p.name'], ['updated_at', 'p.updated_at'], ['published_at', 'p.published_at']
-    ]);
-    const sortColumn = sortColumns.get(orderBy) || 'p.created_at';
-    const direction = orderDir === 'ASC' ? 'ASC' : 'DESC';
-    let joins = sortColumn === 'perf.quality_score'
-      ? ' LEFT JOIN platform_performance perf ON p.id = perf.platform_id' : '';
-
-    if (minAudience || maxAudience) {
-      joins += ' JOIN platform_audience pa ON p.id = pa.platform_id';
-      if (minAudience) {
-        whereConditions.push(`pa.audience_size >= $${paramIndex}`);
-        params.push(minAudience);
-        paramIndex++;
-      }
-      if (maxAudience) {
-        whereConditions.push(`pa.audience_size <= $${paramIndex}`);
-        params.push(maxAudience);
-        paramIndex++;
-      }
-    }
-
-    if (priceRange) {
-      joins += ' JOIN platform_pricing pp ON p.id = pp.platform_id';
-      whereConditions.push(`pp.price_range = $${paramIndex}`);
-      params.push(priceRange);
-      paramIndex++;
-    }
-
-    if (verificationStatus) {
-      joins += ' JOIN platform_verification pv ON p.id = pv.platform_id';
-      whereConditions.push(`pv.verification_status = $${paramIndex}`);
-      params.push(verificationStatus);
-      paramIndex++;
-    }
-
-    const whereClause = whereConditions.join(' AND ');
-    const offset = (page - 1) * limit;
-
-    // Получение данных
-    params.push(limit, offset);
-    const dataQuery = `
-      SELECT p.* 
-      FROM ${this.tableName} p
-      ${joins}
-      WHERE ${whereClause}
-      ORDER BY ${query ? `ts_rank(p.fts_vector, plainto_tsquery('english', $1)) DESC,` : ''} 
-               ${sortColumn} ${direction} NULLS LAST, p.id
-      LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
-    `;
-
-    const data = await this.safeQuery('all', dataQuery, params);
-
-    // Подсчет общего количества
-    const countQuery = `
-      SELECT COUNT(*) as total 
-      FROM ${this.tableName} p
-      ${joins}
-      WHERE ${whereClause}
-    `;
-
-    const { total } = await this.safeQuery('get', countQuery, params.slice(0, -2)) || { total: 0 };
-
-    return {
-      data,
-      pagination: {
-        page,
-        limit,
-        total: parseInt(total),
-        totalPages: Math.ceil(total / limit)
-      }
+    const fields = {
+      type: 'p.type =', category: 'p.primary_category =', language: 'p.language =',
+      minAudience: 'pa.audience_size >=', maxAudience: 'pa.audience_size <=',
+      priceRange: 'pp.price_range =', model: 'pp.pricing_model =', currency: 'pp.currency =',
+      maxPrice: offer.rate + ' <=', verificationStatus: 'pv.verification_status ='
     };
+    for (const [key, sql] of Object.entries(fields)) {
+      if (filters[key] != null) conditions.push(`${sql} ${bind(filters[key])}`);
+    }
+    if (filters.format) conditions.push(`${bind(filters.format)} = ANY(${offer.formatList})`);
+    if (filters.ids) conditions.push(`p.id = ANY(${bind(filters.ids)}::int[])`);
+
+    const columns = new Map([
+      ['quality_score', 'perf.quality_score'], ['created_at', 'p.created_at'],
+      ['name', 'p.name'], ['updated_at', 'p.updated_at'], ['published_at', 'p.published_at'],
+      ['audience_size', 'pa.audience_size'], ['price', offer.rate]
+    ]);
+    const sort = columns.get(orderBy) || 'p.created_at';
+    const direction = orderDir === 'ASC' ? 'ASC' : 'DESC';
+    const from = `${offer.joins}
+      LEFT JOIN platform_audience pa ON pa.platform_id = p.id
+      LEFT JOIN platform_verification pv ON pv.platform_id = p.id
+      WHERE ${conditions.join(' AND ')}`;
+    const { total } = await this.safeQuery('get', `SELECT count(*)::int AS total ${from}`, params);
+    // Select public fields explicitly. Do not fetch moderation notes or verification credentials.
+    const data = await this.safeQuery('all', `
+      SELECT p.id, p.user_id, p.name, p.type, p.url, p.description, p.status, p.primary_category,
+        p.language, p.published_at, pv.verification_status, ${offer.formatList} AS formats,
+        av.advance_booking_days, av.availability_type, af.approval_time_hours,
+        json_build_object('size', COALESCE(pa.audience_size, 0), 'demographics',
+          json_build_object('age', pa.demographics_age, 'gender', pa.demographics_gender,
+            'location', pa.demographics_location)) AS audience,
+        json_build_object('model', pp.pricing_model, 'currency', pp.currency,
+          'cpm', pp.price_cpm, 'cpc', pp.price_cpc, 'cpa', pp.price_cpa,
+          'flat_daily', pp.price_flat_daily, 'flat_weekly', pp.price_flat_weekly,
+          'flat_monthly', pp.price_flat_monthly, 'range', pp.price_range,
+          'minimum_budget', pp.minimum_budget, 'rate', ${offer.rate}) AS pricing,
+        json_build_object('quality_score', perf.quality_score, 'trust_score', perf.trust_score,
+          'rating', perf.rating, 'reviews_count', perf.total_reviews) AS metrics
+      ${offer.joins}
+      LEFT JOIN platform_audience pa ON pa.platform_id = p.id
+      LEFT JOIN platform_verification pv ON pv.platform_id = p.id
+      LEFT JOIN platform_performance perf ON perf.platform_id = p.id
+      LEFT JOIN platform_availability av ON av.platform_id = p.id
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY ${sort} ${direction} NULLS LAST, p.id
+      LIMIT ${bind(limit)} OFFSET ${bind((page - 1) * limit)}`, params);
+    return { data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
   /**

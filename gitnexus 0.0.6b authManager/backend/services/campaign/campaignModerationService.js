@@ -25,15 +25,17 @@ class CampaignModerationService {
   /**
    * Отправляет кампанию на модерацию
    * @param {number} campaignId - ID кампании
+   * @param {number} userId - ID владельца
    * @returns {Promise<Object>} Результат отправки
    */
-  static async submitForModeration(campaignId) {
+  static async submitForModeration(campaignId, userId) {
     const campaign = await CampaignModel.findById(campaignId);
 
-    if (!campaign) {
+    if (!campaign || campaign.user_id !== userId || campaign.deleted_at) {
       throw new NotFoundError('Campaign not found');
     }
 
+    if (campaign.planning_only) throw new BusinessError('Planning drafts cannot enter moderation');
     if (campaign.status !== 'draft') {
       throw new BusinessError('Only draft campaigns can be submitted for moderation');
     }
@@ -275,6 +277,7 @@ class CampaignModerationService {
     }
 
     // Проверяем текущий статус
+    if (campaign.planning_only) throw new BusinessError('Planning drafts cannot enter moderation');
     if (!['pending_approval', 'draft', 'rejected'].includes(campaign.status)) {
       throw new BusinessError(`Campaign cannot be moderated in status: ${campaign.status}`);
     }
@@ -364,10 +367,7 @@ class CampaignModerationService {
   static async getCampaignsForModeration(options = {}) {
     const { page = 1, limit = 20 } = options;
 
-    const campaigns = await CampaignModel.findPendingModeration({
-      limit,
-      offset: (page - 1) * limit
-    });
+    const { data: campaigns, pagination } = await CampaignModel.findPendingModeration({ page, limit });
 
     // Обогащаем данные дополнительной информацией
     const enrichedCampaigns = await Promise.all(
@@ -398,20 +398,9 @@ class CampaignModerationService {
       })
     );
 
-    // Считаем общее количество
-    const totalCount = await CampaignModel.count({
-      approval_status: 'pending',
-      deleted_at: null
-    });
-
     return {
       campaigns: enrichedCampaigns,
-      pagination: {
-        page,
-        limit,
-        totalCount,
-        totalPages: Math.ceil(totalCount / limit)
-      }
+      pagination: { ...pagination, totalCount: pagination.total }
     };
   }
 

@@ -44,3 +44,42 @@
 #search select { flex: 1 1 145px; }
 #catalog .secondary { cursor: pointer; margin-top: 20px; }
 @media (max-width: 500px) { #search > * { width: 100%; } }
+
+#catalog summary { cursor: pointer; color: #5039b7; font-weight: 600; }
+.filter-panel { flex-basis: 100%; min-width: 0; }
+.wrapper { background: inherit; }
+.filter-grid, .offer-details dl {
+  margin: 14px 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr));
+  align-items: end;
+  gap: 14px;
+}
+.filter-grid label { min-width: 0; font-size: 14px; font-weight: 600; }
+#search .filter-grid :is(input, select) { margin-top: 6px; width: 100%; font: 16px system-ui; }
+#catalog .filter-grid button { margin: 0; min-height: 48px; }
+.offer-details { margin-top: 16px; font-size: 14px; }
+.offer-details dl, .selection-bar, .brief {
+  padding: 18px;
+  border-radius: 12px;
+  background: #f5f4fe;
+}
+.offer-details dd { margin: 0; }
+.offer-details dd::first-letter { text-transform: uppercase; }
+.selection-bar { position: sticky; top: 8px; z-index: 1; margin-top: 20px; font-size: 15px; border: 1px solid #e1dcfb; }
+#catalog [aria-pressed=true] { color: #5039b7; background: #efedff; }
+#catalog button:hover { box-shadow: none; }
+#catalog :focus-visible { outline: 3px solid #9683ea; outline-offset: 2px; }
+#catalog button:disabled { cursor: default; }
+
+#campaign-choice, .selection-title, #send-panel, #send-panel p, #campaigns .actions { margin-top: 24px; }
+.brief { margin-top: 14px; font-size: 15px; }
+.brief p { margin-top: 6px; white-space: pre-line; }
+#campaigns label { display: block; }
+#chosen label { max-width: 240px; margin-top: 12px; }
+#chosen .issue { color: #a0273a; }
+#mailboxes { justify-content: flex-start; }
+#mailboxes [aria-pressed=true] { color: #5138c1; background: #efedff; border-color: #bcb3ee; }
+.badge.accepted { color: #146342; background: #d7f6e8; }
+.badge.pending { color: #865200; background: #fff3d4; }
+.badge.declined { color: #922a40; background: #ffe4e9; }

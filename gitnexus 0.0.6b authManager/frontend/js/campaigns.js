@@ -1,0 +1,257 @@
+import auth from './authManager.js';
+import { button, element, paginate } from './listing.js';
+import { selected, saveSelection, chosenCampaign, rememberCampaign } from './selection.js';
+
+const byId = id => document.getElementById(id);
+const base = '/api/campaigns/';
+const post = (path, body) => auth.fetch(base + path, { method: 'POST', body: JSON.stringify(body) });
+const terms = (item, model, price, currency) =>
+  [item.objective?.replaceAll('_', ' '), item.ad_format, price + ' ' + currency, model.toUpperCase()].filter(Boolean).join(' · ');
+const dates = item => item.start_date + ' — ' + item.end_date;
+
+function status(id, text = '', error = false) {
+  byId(id).classList.toggle('error', error);
+  byId(id).textContent = text;
+}
+
+function fail(id, error) {
+  if (error.status === 401) return location.replace('login.html');
+  status(id, error.status ? error.message : 'Connection failed. Please try again.', true);
+  byId(id).scrollIntoView({ block: 'nearest' });
+}
+
+function requestCard(item, incoming, decide) {
+  const card = element('article', null, 'listing');
+  const top = element('div', null, 'row');
+  top.append(element('h3', item.title), element('span', item.status, 'badge ' + item.status));
+  card.append(top, element('p', item.platform_name + ' · ' + dates(item), 'metrics'),
+    element('p', terms(item, item.pricing_model, item.unit_price, item.currency)));
+  if (incoming) card.append(element('p', 'From ' + item.advertiser));
+  if (item.description) card.append(element('p', item.description));
+  if (item.message) card.append(element('p', item.message, 'notes'));
+  if (incoming && item.status === 'pending') {
+    const row = element('div', null, 'listing-actions');
+    row.append(button('Decline', () => decide(item.id, 'declined')),
+      button('Accept', () => decide(item.id, 'accepted'), 'primary'));
+    card.append(row);
+  }
+  return card;
+}
+
+function setupInbox() {
+  const list = byId('request-list');
+  const tabs = [...document.querySelectorAll('#mailboxes button')];
+  let box = 'incoming';
+  let notice = '';
+  let busy = false;
+
+  async function load(page = 1, decision) {
+    if (busy) return;
+    busy = true;
+    const controls = document.querySelectorAll('#requests button');
+    for (const control of controls) control.disabled = true;
+    for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.box === box));
+    status('request-status', 'Loading…');
+    try {
+      if (decision) {
+        await post('requests/' + decision.id, { status: decision.value });
+        notice = 'Request ' + decision.value;
+      }
+      const result = await auth.fetch(base + 'requests?box=' + box + '&page=' + page);
+      const decide = (id, value) => load(page, { id, value });
+      list.replaceChildren(...result.data.map(item => requestCard(item, box === 'incoming', decide)));
+      if (!result.data.length) list.append(element('p', 'No ' + box + ' requests yet.', 'empty'));
+      paginate(list, result.pagination, load);
+      status('request-status', notice);
+      notice = '';
+    } catch (error) {
+      list.replaceChildren();
+      fail('request-status', error);
+    } finally {
+      for (const control of controls) control.disabled = false;
+      busy = false;
+    }
+  }
+
+  for (const tab of tabs) tab.addEventListener('click', () => {
+    box = tab.dataset.box;
+    load();
+  });
+  byId('refresh-requests').addEventListener('click', () => load());
+  return {
+    load,
+    sent(count) {
+      box = 'sent';
+      notice = count === 1 ? '1 request sent' : count + ' requests sent';
+      location.hash = 'requests';
+    }
+  };
+}
+
+function problem(item, draft, user) {
+  if (!item || !item.formats.length || !(item.pricing.rate > 0)) return 'Platform unavailable. Remove it to continue.';
+  if (item.user_id === user.id) return 'This is your own platform.';
+  if (!draft) return '';
+  if (draft.requested.includes(item.id)) return 'Already requested for this campaign.';
+  if (item.pricing.currency !== draft.currency) return 'Select a campaign in ' + item.pricing.currency + '.';
+  if (item.pricing.minimum_budget > Number(draft.budget_total)) return 'Minimum budget is ' + item.pricing.minimum_budget + ' ' + draft.currency;
+  return '';
+}
+
+export function setupCampaigns(user) {
+  const inbox = setupInbox();
+  const ids = selected(user);
+  const editor = byId('campaign-form');
+  const picker = byId('campaign-picker');
+  const form = byId('placement-form');
+  const chosen = byId('chosen');
+  const formats = new Map();
+  let campaigns = [];
+  let catalog = new Map();
+  let busy = false;
+
+  const current = () => campaigns.find(item => item.id === Number(picker.value));
+
+  function render() {
+    const draft = editor.hidden ? current() : null;
+    byId('new-campaign').hidden = !editor.hidden;
+    byId('cancel-campaign').hidden = !campaigns.length;
+    byId('campaign-choice').hidden = !draft;
+    if (draft) {
+      const summary = [draft.objective.replaceAll('_', ' '), draft.budget_total + ' ' + draft.currency, dates(draft)];
+      const brief = byId('campaign-brief');
+      brief.replaceChildren(element('strong', summary.join(' · ')));
+      if (draft.description) brief.append(element('p', draft.description));
+      if (draft.expired) brief.append(element('p', 'Campaign dates have passed. Create a new campaign.'));
+    }
+    chosen.replaceChildren();
+    let blocked = !!draft?.expired;
+    if (!ids.size) chosen.append(element('p', 'Choose one or more platforms in the catalog.', 'empty'));
+    for (const id of ids) {
+      const item = catalog.get(id);
+      const card = element('article', null, 'listing');
+      const top = element('div', null, 'row');
+      const remove = button('Remove', () => {
+        ids.delete(id);
+        saveSelection(user, ids);
+        status('send-status');
+        render();
+      });
+      top.append(element('h4', item?.name || 'Platform #' + id), remove);
+      card.append(top);
+      if (item) card.append(element('p', terms(item, item.pricing.model, item.pricing.rate, item.pricing.currency), 'metrics'));
+      const reason = problem(item, draft, user);
+      if (reason) {
+        blocked = true;
+        card.append(element('p', reason, 'issue'));
+      } else {
+        const label = element('label', 'Ad format');
+        const select = element('select');
+        for (const name of item.formats) select.add(new Option(name, name));
+        if (item.formats.includes(formats.get(id))) select.value = formats.get(id);
+        formats.set(id, select.value);
+        select.addEventListener('change', () => formats.set(id, select.value));
+        label.append(select);
+        card.append(label);
+      }
+      chosen.append(card);
+    }
+    byId('send-panel').hidden = !draft || !ids.size;
+    byId('send').disabled = blocked || !draft || !ids.size;
+    byId('send').textContent = ids.size === 1 ? 'Send request' : 'Send ' + ids.size + ' requests';
+  }
+
+  function newDraft() {
+    editor.reset();
+    editor.hidden = false;
+    editor.elements.start_date.min = new Date().toISOString().slice(0, 10);
+    const first = catalog.values().next().value;
+    if (first) editor.elements.currency.value = first.pricing.currency;
+    render();
+  }
+
+  async function run(statusId, action) {
+    if (busy) return;
+    busy = true;
+    const panel = byId('campaigns');
+    panel.inert = true;
+    status(statusId, 'Working…');
+    try {
+      const result = await action();
+      status(statusId, result);
+    } catch (error) {
+      fail(statusId, error);
+    } finally {
+      panel.inert = false;
+      busy = false;
+    }
+  }
+
+  function load() {
+    return run('campaign-status', async () => {
+      const [drafts, platforms] = await Promise.all([
+        auth.fetch(base + 'drafts'),
+        ids.size ? auth.fetch('/api/platforms/search?limit=20&ids=' + [...ids].join(',')) : { data: [] }
+      ]);
+      catalog = new Map(platforms.data.map(item => [item.id, item]));
+      campaigns = drafts.data;
+      const previous = picker.value || chosenCampaign(user);
+      picker.replaceChildren(...campaigns.map(item => new Option(item.title, item.id)));
+      if (campaigns.some(c => c.id === Number(previous))) picker.value = previous;
+      if (!campaigns.length && editor.hidden) newDraft();
+      else render();
+    });
+  }
+
+  editor.addEventListener('input', () => status('campaign-status'));
+  picker.addEventListener('change', () => {
+    rememberCampaign(user, picker.value);
+    status('send-status');
+    form.reset();
+    render();
+  });
+  byId('new-campaign').addEventListener('click', () => {
+    newDraft();
+    editor.elements.title.focus();
+  });
+  byId('cancel-campaign').addEventListener('click', () => {
+    editor.hidden = true;
+    status('campaign-status');
+    render();
+  });
+  editor.addEventListener('submit', event => {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(editor));
+    fields.budget_total = Number(fields.budget_total);
+    run('campaign-status', async () => {
+      const { data } = await post('drafts', fields);
+      campaigns.unshift({ ...data, requested: [] });
+      picker.prepend(new Option(data.title, data.id));
+      picker.value = data.id;
+      rememberCampaign(user, data.id);
+      editor.hidden = true;
+      form.reset();
+      render();
+      return 'Campaign created';
+    });
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (byId('send').disabled) return;
+    const platforms = [...ids].map(id => {
+      const { model, rate, currency } = catalog.get(id).pricing;
+      return { id, format: formats.get(id), model, rate, currency };
+    });
+    run('send-status', async () => {
+      const { data } = await post('requests', {
+        campaignId: current().id, platforms, message: form.elements.message.value
+      });
+      ids.clear();
+      saveSelection(user, ids);
+      form.reset();
+      render();
+      inbox.sent(data.length);
+    });
+  });
+  return hash => hash === '#requests' ? inbox.load() : load();
+}

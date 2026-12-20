@@ -1,6 +1,7 @@
 // *project*\backend\validation\platformValidation.js
 
 const Joi = require('joi');
+const { formats } = require('../models/platform/publicOffer');
 const { MODEL_LIMITS, STATUS, PLATFORM_TYPES, PRICING_MODELS, CURRENCIES, PAGINATION } = require('../constants');
 
 /**
@@ -570,55 +571,29 @@ const platformValidation = {
    * @type {import('joi').ObjectSchema}
    */
   searchPlatforms: Joi.object({
-    q: Joi.string()
-      .max(100),
-
-    type: Joi.string()
-      .valid(...Object.values(PLATFORM_TYPES)),
-
-    status: Joi.string()
-      .valid('active')
-      .default('active'),
-
-    category: Joi.string()
-      .max(50),
-
-    minAudience: Joi.number()
-      .integer()
-      .min(0),
-
-    maxAudience: Joi.number()
-      .integer()
-      .min(0),
-
-    priceRange: Joi.string()
-      .valid('low', 'medium', 'high', 'premium'),
-
-    verificationStatus: Joi.string()
-      .valid(...Object.values(STATUS.VERIFICATION)),
-
-    language: Joi.string()
-      .length(2),
-
-    page: Joi.number()
-      .integer()
-      .min(1)
-      .default(PAGINATION.DEFAULT_PAGE),
-
-    limit: Joi.number()
-      .integer()
-      .min(1)
-      .max(PAGINATION.MAX_LIMIT)
-      .default(PAGINATION.DEFAULT_LIMIT),
-
-    orderBy: Joi.string()
-      .valid('quality_score', 'popularity', 'created_at', 'price', 'audience_size')
-      .default('quality_score'),
-
-    orderDir: Joi.string()
-      .valid('ASC', 'DESC')
-      .default('DESC')
-  })
+    q: Joi.string().trim().empty('').max(120),
+    type: Joi.string().empty('').valid(...Object.values(PLATFORM_TYPES)),
+    category: Joi.string().trim().empty('').max(50),
+    minAudience: Joi.number().empty('').integer().min(0).max(2147483647),
+    maxAudience: Joi.number().empty('').integer().min(0).max(2147483647),
+    priceRange: Joi.string().empty('').valid('low', 'medium', 'high', 'premium'),
+    model: Joi.string().empty('').valid(...Object.values(PRICING_MODELS)),
+    currency: Joi.string().empty('').valid('USD', 'EUR', 'GBP', 'RUB'),
+    maxPrice: Joi.number().empty('').positive().max(99999999.99),
+    format: Joi.string().empty('').valid(...formats),
+    verificationStatus: Joi.string().empty('').valid(...Object.values(STATUS.VERIFICATION)),
+    language: Joi.string().empty('').length(2),
+    ids: Joi.string().pattern(/^[1-9]\d{0,9}(,[1-9]\d{0,9}){0,19}$/).custom((value, helpers) => {
+      const ids = value.split(',').map(Number);
+      return ids.some(id => id > 2147483647) ? helpers.error('any.invalid') : ids;
+    }),
+    page: Joi.number().integer().min(1).max(1000000).default(PAGINATION.DEFAULT_PAGE),
+    limit: Joi.number().integer().min(1).max(PAGINATION.MAX_LIMIT).default(PAGINATION.DEFAULT_LIMIT),
+    orderBy: Joi.string().valid('quality_score', 'created_at', 'name', 'updated_at', 'published_at', 'price', 'audience_size').default('quality_score'),
+    orderDir: Joi.string().valid('ASC', 'DESC').default('DESC')
+  }).custom((values, helpers) => values.minAudience > values.maxAudience
+    ? helpers.message({ custom: 'Maximum audience must be at least the minimum audience' })
+    : values)
 };
 
 module.exports = platformValidation;

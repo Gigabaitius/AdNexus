@@ -25,6 +25,8 @@ router.use((req, res, next) => {
   next();
 });
 
+router.use(require('./placementRoutes'));
+
 // Основные CRUD операции
 router.post('/', validate(campaignCreateSchema), campaignController.createCampaign);
 router.get('/', campaignController.getUserCampaigns);
@@ -32,6 +34,7 @@ router.get('/stats', campaignController.getUserCampaignStats);
 router.get('/check-name', campaignController.checkCampaignName);
 // Админский маршрут для получения ВСЕХ кампаний (должен быть перед /:id)
 router.get('/all', campaignController.getAllCampaigns);
+router.get('/moderation', campaignController.getModerationQueue);
 router.get('/:id', campaignController.getCampaign);
 router.put('/:id', validate(campaignUpdateSchema), campaignController.updateCampaign);
 router.delete('/:id', campaignController.deleteCampaign);
@@ -59,7 +62,6 @@ router.post('/:id/metrics', campaignController.updateMetrics);
 router.get('/:id/matching-platforms', campaignController.getMatchingPlatforms);
 
 // Модерация (только для админов/модераторов)
-router.get('/moderation', campaignController.getModerationQueue);
 router.post('/:id/moderate', campaignController.moderateCampaign);
 
 // Пакетные операции

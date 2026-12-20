@@ -1,5 +1,5 @@
 const { test: base, expect } = require('@playwright/test');
-const { randomUUID } = require('node:crypto');
+const { password, unique } = require('../testing/marketplace');
 
 const test = base.extend({
   origin: [async ({}, use) => {
@@ -28,9 +28,6 @@ const test = base.extend({
     expect(errors).toEqual([]);
   }, { auto: true }]
 });
-
-const password = 'Temporary7!';
-const unique = prefix => prefix + randomUUID().replaceAll('-', '').slice(0, 10);
 
 async function menu(page, action) {
   const nav = page.getByRole('navigation', { name: 'Main' });

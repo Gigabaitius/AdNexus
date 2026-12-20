@@ -316,6 +316,8 @@ class CampaignService {
       throw new BusinessError('Access denied');
     }
 
+    if (campaign.planning_only) throw new BusinessError('Planning drafts cannot be edited here');
+
     // Валидация обновлений
     const validationResult = await campaignValidationService.validateCampaignUpdate(campaign, updates);
     if (!validationResult.isValid) {
@@ -399,6 +401,8 @@ class CampaignService {
    */
   static async launchCampaign(campaignId, userId) {
     const campaign = await this.getCampaignById(campaignId, userId);
+
+    if (campaign.planning_only) throw new BusinessError('Planning drafts cannot be launched');
 
     // Проверки перед запуском - теперь принимаем статус approved
     if (!['approved', 'draft'].includes(campaign.status)) {
@@ -529,6 +533,8 @@ class CampaignService {
    */
   static async deleteCampaign(campaignId, userId) {
     const campaign = await this.getCampaignById(campaignId, userId);
+
+    if (campaign.planning_only) throw new BusinessError('Planning drafts cannot be deleted here');
 
     // Активные кампании нельзя удалять
     if (campaign.status === 'active') {

@@ -11,7 +11,7 @@ const validate = require('../middleware/validate');
 const platformValidation = require('../validation/platformValidation');
 
 // Публичные маршруты
-router.get('/search', platformController.searchPlatforms);
+router.get('/search', validate(platformValidation.searchPlatforms, 'query'), platformController.searchPlatforms);
 router.get('/:id/availability', platformController.getPlatformAvailability);
 
 // Защищенные маршруты (требуется аутентификация)
