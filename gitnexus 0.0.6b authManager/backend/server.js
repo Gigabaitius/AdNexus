@@ -92,7 +92,7 @@ async function createInitialAdmin() {
     await AuthService.register(fields, {}, false);
 }
 
-async function startServer(port = PORT) {
+async function startServer(port = PORT, host) {
     const { SECRET_KEY, JWT_REFRESH_SECRET } = process.env;
     if (!SECRET_KEY || !JWT_REFRESH_SECRET || SECRET_KEY === JWT_REFRESH_SECRET) {
         throw new Error('Set distinct SECRET_KEY and JWT_REFRESH_SECRET in backend/.env');
@@ -100,7 +100,7 @@ async function startServer(port = PORT) {
     await runMigrations();
     await createInitialAdmin();
     return new Promise((resolve, reject) => {
-        const server = app.listen(port, () => {
+        const server = app.listen(port, host, () => {
             console.log('AdNexus listening on port', server.address().port);
             resolve(server);
         });
