@@ -1,4 +1,5 @@
 import auth from './authManager.js';
+import { historyPanel } from './placementHistory.js';
 import { bookingPanel } from './bookings.js';
 import { button, element, paginate, rate } from './listing.js';
 import { selected, saveSelection, chosenCampaign, rememberCampaign } from './selection.js';
@@ -47,7 +48,8 @@ function requestCard(item, incoming, decide, refresh) {
       button('Accept', () => decide(item.id, 'accepted'), 'primary'));
     card.append(row);
   }
-  if (['accepted', 'booked'].includes(item.status)) card.append(bookingPanel(item, refresh));
+  if (item.status === 'accepted' || item.booking_id) card.append(bookingPanel(item, refresh));
+  card.append(historyPanel(item.id));
   return card;
 }
 
@@ -141,6 +143,9 @@ export function setupCampaigns(user) {
       const summary = [draft.objective.replaceAll('_', ' '), draft.budget_total + ' ' + draft.currency, dates(draft)];
       const brief = byId('campaign-brief');
       brief.replaceChildren(element('strong', summary.join(' · ')));
+      const booked = draft.booked_total ?? '0.00';
+      const remaining = draft.budget_remaining ?? draft.budget_total;
+      brief.append(element('p', 'Booked ' + booked + ' ' + draft.currency + ' · Remaining ' + remaining + ' ' + draft.currency, 'budget'));
       if (draft.description) brief.append(element('p', draft.description));
       if (draft.expired) brief.append(element('p', 'Campaign dates have passed. Create a new campaign.'));
     }

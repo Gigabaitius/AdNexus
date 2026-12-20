@@ -1,0 +1,149 @@
+const { database } = require('../../config/database');
+const calendar = require('../platform/calendarService');
+const notifications = require('../notification/notificationService');
+const offer = require('../../models/platform/publicOffer');
+const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
+
+const today = "(now() AT TIME ZONE 'UTC')::date";
+const conflict = message => new AppError(message, 409);
+const canChange = `b.status = 'approved' AND b.start_date > ${today}
+  AND b.payment_status = 'pending' AND b.paid_amount = 0 AND b.actual_start_date IS NULL`;
+const tables = `FROM campaign_platforms b
+  JOIN placement_requests r ON r.id = b.placement_request_id
+    AND r.platform_id = b.platform_id AND r.campaign_id = b.campaign_id
+  JOIN campaigns c ON c.id = b.campaign_id
+  JOIN platforms p ON p.id = b.platform_id
+  JOIN platform_moderation pm ON pm.platform_id = p.id`;
+const visible = `c.planning_only AND p.user_id = r.recipient_id
+  AND $1 IN (c.user_id, r.recipient_id)`;
+const state = `CASE WHEN b.status = 'cancelled' THEN 'cancelled'
+  WHEN b.end_date < ${today} THEN 'past'
+  WHEN b.start_date <= ${today} THEN 'ongoing'
+  WHEN ch.status = 'pending' AND (${canChange}) THEN 'pending'
+  ELSE 'confirmed' END`;
+
+async function list(userId, { page, id, role, status, from, to }) {
+  const values = [userId];
+  const bind = value => '$' + values.push(value);
+  const conditions = [visible];
+  if (id) conditions.push('b.id = ' + bind(id));
+  if (role) conditions.push(role === 'advertiser' ? 'c.user_id = $1' : 'r.recipient_id = $1');
+  if (status) conditions.push(state + ' = ' + bind(status));
+  if (from) conditions.push('b.end_date >= ' + bind(from));
+  if (to) conditions.push('b.start_date <= ' + bind(to));
+  const source = `${tables}
+    LEFT JOIN LATERAL (
+      SELECT * FROM booking_changes WHERE booking_id = b.id ORDER BY id DESC LIMIT 1
+    ) ch ON true
+    WHERE ${conditions.join(' AND ')}`;
+  const limit = 10;
+  const { total } = await database.get(`SELECT count(*)::int AS total ${source}`, values);
+  const data = await database.all(`SELECT b.id, r.id AS request_id, c.title, p.name AS platform_name,
+      CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END AS role,
+      b.ad_format, b.agreed_price, b.currency, r.pricing_model, r.metric,
+      (SELECT volume FROM placement_proposals WHERE id = b.proposal_id) AS volume, ${state} AS status, (${canChange}) AS editable,
+      (${offer.published} AND c.deleted_at IS NULL) AS published,
+      to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
+      to_char(b.start_date, 'YYYY-MM-DD') AS start_date, to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
+      b.end_date - b.start_date + 1 AS duration, ch.id AS latest_id,
+      CASE WHEN ch.status = 'pending' AND (${canChange}) THEN json_build_object(
+        'id', ch.id, 'kind', ch.kind, 'mine', ch.author_id = $1, 'note', ch.note,
+        'start_date', ch.start_date, 'end_date', ch.end_date) END AS pending,
+      CASE WHEN c.user_id = $1 THEN (SELECT budget_remaining FROM campaign_budget_summary
+        WHERE campaign_id = c.id) END AS budget_remaining
+    ${source}
+    ORDER BY ((ch.status = 'pending' AND ch.author_id <> $1 AND (${canChange})) IS TRUE) DESC,
+      b.id DESC LIMIT ${bind(limit)} OFFSET ${bind((page - 1) * limit)}`, values);
+  return { data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+}
+
+async function booking(userId, id, lock = false) {
+  // Lock the campaign and then the platform as in initial confirmation.
+  const row = await database.get(`SELECT b.id, b.platform_id, r.recipient_id, c.user_id AS advertiser,
+      c.title, p.name, (${canChange}) AS editable, (${offer.published} AND c.deleted_at IS NULL) AS published,
+      to_char(b.start_date, 'YYYY-MM-DD') AS start_date, to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
+      to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
+      b.end_date - b.start_date + 1 AS duration
+    ${tables} WHERE ${visible} AND b.id = $2
+    ${lock ? 'FOR UPDATE OF c, p, b FOR SHARE OF pm' : ''}`, [userId, id]);
+  if (!row) throw new NotFoundError('Booking not found');
+  if (!row.editable) throw conflict('Only upcoming, unpaid bookings can be changed');
+  return row;
+}
+
+async function month(userId, id, month) {
+  const row = await booking(userId, id);
+  // Only a participant can see availability excluding their own booking.
+  return calendar.month(row.platform_id, month, row.id);
+}
+
+async function checkMove(row, start) {
+  if (!row.published) throw conflict('Platform unavailable for rescheduling');
+  if (start === row.start_date) throw new ValidationError('Choose a different start date');
+  const end = new Date(Date.parse(start) + (row.duration - 1) * 86400000).toISOString().slice(0, 10);
+  if (start < row.first || start > row.last || end < start || end > row.last) {
+    throw new ValidationError('The entire placement must fit within the campaign');
+  }
+  await calendar.check(row.platform_id, start, end, row.id);
+  return end;
+}
+
+async function notify(row, userId, kind, status) {
+  const other = row.advertiser === userId ? row.recipient_id : row.advertiser;
+  const subject = kind === 'cancel' ? 'Cancellation' : 'Reschedule';
+  await notifications.send(other, 'booking_' + kind + '_' + status, subject + ' ' + status,
+    'Booking #' + row.id + ' · ' + row.title + ' · ' + row.name, 'bookings/' + row.id);
+}
+
+async function requestChange(userId, id, { kind, previous_id, start_date, note }) {
+  return database.withTransaction(async () => {
+    const row = await booking(userId, id, true);
+    // A separate statement sees any decision committed while waiting for the lock.
+    const last = await database.get(`SELECT id, status FROM booking_changes
+      WHERE booking_id = $1 ORDER BY id DESC LIMIT 1`, [id]);
+    if (last?.status === 'pending' || (last?.id ?? null) !== previous_id) {
+      throw conflict('Booking changed. Refresh before submitting another request.');
+    }
+    const end = kind === 'reschedule' ? await checkMove(row, start_date) : null;
+    const change = await database.get(`INSERT INTO booking_changes
+        (booking_id, author_id, kind, original_start, original_end, start_date, end_date, note)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, status`,
+    [id, userId, kind, row.start_date, row.end_date, start_date, end, note]);
+    await notify(row, userId, kind, 'requested');
+    return change;
+  });
+}
+
+async function decide(userId, id, { change_id, decision }) {
+  try {
+    return await database.withTransaction(async () => {
+      const row = await booking(userId, id, true);
+      const change = await database.get(`SELECT author_id, kind, to_char(start_date, 'YYYY-MM-DD') AS start_date
+        FROM booking_changes WHERE booking_id = $1 AND id = $2 AND status = 'pending'
+          AND original_start = $3 AND original_end = $4 FOR UPDATE`,
+      [id, change_id, row.start_date, row.end_date]);
+      if (!change) throw conflict('This request is no longer pending');
+      if ((change.author_id === userId) !== (decision === 'withdrawn')) {
+        throw conflict('Only the other party can approve or decline a change');
+      }
+      if (decision === 'approved') {
+        if (change.kind === 'cancel') {
+          await database.run("UPDATE campaign_platforms SET status = 'cancelled' WHERE id = $1", [id]);
+        } else {
+          const end = await checkMove(row, change.start_date);
+          await database.run('UPDATE campaign_platforms SET start_date = $2, end_date = $3 WHERE id = $1',
+            [id, change.start_date, end]);
+        }
+      }
+      await database.run(`UPDATE booking_changes SET status = $2, decided_by = $3, decided_at = now()
+        WHERE id = $1`, [change_id, decision, userId]);
+      await notify(row, userId, change.kind, decision);
+      return { id: change_id, status: decision };
+    });
+  } catch (error) {
+    if (['23P01', '23505'].includes(error.code)) throw conflict('Dates already booked');
+    throw error;
+  }
+}
+
+module.exports = { list, month, requestChange, decide };

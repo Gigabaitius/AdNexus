@@ -105,9 +105,12 @@ export function bookingPanel(item, refresh) {
     const unit = units[item.metric ?? item.pricing_model];
     const volume = offer.volume ? ' · ' + offer.volume + ' ' + unit.toLowerCase() : '';
     panel.append(element('strong', heading + ' · ' + offer.agreed_price.toFixed(2) + ' ' + item.currency),
-      element('p', offer.start_date + ' — ' + offer.end_date + volume));
+      element('p', (item.booking_start || offer.start_date) + ' — ' + (item.booking_end || offer.end_date) + volume));
     if (item.booking_id) {
-      panel.append(element('p', 'Dates reserved. No payment taken.'));
+      const link = element('a', 'View booking');
+      link.href = '#bookings/' + item.booking_id;
+      const message = item.status === 'cancelled' ? 'Booking cancelled. Dates released.' : 'Dates reserved. No payment taken.';
+      panel.append(element('p', message), link);
       return panel;
     }
     panel.append(element('p', 'Calculated total ' + offer.calculated_total.toFixed(2) + ' ' + item.currency));

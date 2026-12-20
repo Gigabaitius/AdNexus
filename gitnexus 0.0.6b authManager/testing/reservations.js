@@ -1,0 +1,29 @@
+const assert = require('node:assert/strict');
+const { day, unique } = require('./marketplace');
+
+// Create a marketplace booking through the same HTTP flow as a browser.
+async function reserve(api, buyer, publisher, platform, start = 5, length = 3) {
+  const title = unique('Travel');
+  const draft = await api('campaigns/drafts', buyer.token, { title, currency: 'EUR', budget_total: 100,
+    objective: 'traffic', start_date: day(1), end_date: day(120) });
+  assert.equal(draft.status, 201, draft.error);
+  const campaignId = draft.data.id;
+  const sent = await api('campaigns/requests', buyer.token, { campaignId, platforms: [
+    { id: platform.id, model: 'cpm', rate: 10, currency: 'EUR', format: 'native' }
+  ] });
+  assert.equal(sent.status, 201, sent.message);
+  const requestId = sent.data[0].id;
+  const path = 'campaigns/requests/' + requestId;
+  assert.equal((await api(path, publisher.token, { status: 'accepted' })).status, 200);
+  const params = { start_date: day(start), end_date: day(start + length - 1), volume: 4500 };
+  const proposal = await api(path + '/proposals', buyer.token, { ...params, previous_id: null });
+  assert.equal(proposal.status, 201, proposal.message);
+  const revised = await api(path + '/proposals', publisher.token,
+    { ...params, previous_id: proposal.data.id, agreed_price: 40.25 });
+  assert.equal(revised.status, 201, revised.message);
+  const booked = await api(path + '/book', buyer.token, { proposal_id: revised.data.id });
+  assert.equal(booked.status, 201, booked.message);
+  return { id: booked.data.id, campaignId, requestId, title };
+}
+
+module.exports = { reserve };

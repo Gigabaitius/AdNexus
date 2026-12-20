@@ -43,8 +43,10 @@ export function setupNotifications() {
     entry.append(top, element('p', item.message));
     const actions = element('div', null, 'listing-actions');
     if (!item.read) actions.append(button('Mark as read', () => load(page, item.id + '/read')));
-    if (destinations.has(item.action_url)) {
-      const link = element('a', destinations.get(item.action_url));
+    const destination = /^\/pages\/account\.html#bookings\/[1-9]\d{0,9}$/.test(item.action_url)
+      ? 'View booking' : destinations.get(item.action_url);
+    if (destination) {
+      const link = element('a', destination);
       link.href = item.action_url;
       link.addEventListener('click', async event => {
         if (item.read || event.ctrlKey || event.metaKey || event.shiftKey) return;

@@ -19,9 +19,10 @@ async function createDraft(userId, draft) {
 }
 
 async function listDrafts(userId) {
-  return database.all(`SELECT ${draftFields}, end_date < ${today} AS expired,
+  return database.all(`SELECT ${draftFields}, booked_total, budget_remaining, end_date < ${today} AS expired,
     ARRAY(SELECT platform_id FROM placement_requests WHERE campaign_id = campaigns.id) AS requested
-    FROM campaigns WHERE ${ownDraft} ORDER BY id DESC`, [userId]);
+    FROM campaigns JOIN campaign_budget_summary totals ON totals.campaign_id = campaigns.id
+    WHERE ${ownDraft} ORDER BY id DESC`, [userId]);
 }
 
 function conflict(message) {
@@ -109,7 +110,9 @@ async function list(userId, { box, page }) {
     to_char(c.start_date, 'YYYY-MM-DD') AS start_date, to_char(c.end_date, 'YYYY-MM-DD') AS end_date,
     r.ad_format, r.pricing_model, r.unit_price, r.currency, r.message, r.created_at, r.decided_at,
     r.price_period, r.metric, r.metric_rate, b.id AS booking_id,
-    CASE WHEN b.id IS NOT NULL THEN 'booked'
+    to_char(b.start_date, 'YYYY-MM-DD') AS booking_start, to_char(b.end_date, 'YYYY-MM-DD') AS booking_end,
+    CASE WHEN b.status = 'cancelled' THEN 'cancelled'
+      WHEN b.id IS NOT NULL THEN 'booked'
       WHEN r.status IN ('accepted','pending') AND (${available}) IS NOT TRUE THEN 'unavailable'
       ELSE r.status END AS status,
     (SELECT json_build_object('id', t.id, 'mine', t.author_id = $1, 'start_date', t.start_date,

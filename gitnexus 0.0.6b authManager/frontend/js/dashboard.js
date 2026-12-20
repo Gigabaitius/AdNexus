@@ -1,6 +1,7 @@
 import auth from './authManager.js';
 import { setupNotifications } from './notifications.js';
 import { setupPlatforms } from './platforms.js';
+import { setupBookings } from './bookingManagement.js';
 import { setupCampaigns } from './campaigns.js';
 
 const byId = id => document.getElementById(id);
@@ -125,11 +126,13 @@ export function mountDashboard(user) {
 
   const showPlatforms = setupPlatforms();
   const showCampaigns = setupCampaigns(user);
+  const showBookings = setupBookings();
   const notifications = setupNotifications();
   document.querySelector('#sections a[href="#review"]').hidden = !(user.is_admin || user.is_moderator);
   const links = [...document.querySelectorAll('#sections a:not([hidden])')];
   function selectSection() {
-    const hash = location.hash === '#requests-sent' ? '#requests' : location.hash;
+    const booking = location.hash.match(/^#bookings\/([1-9]\d{0,9})$/);
+    const hash = booking ? '#bookings' : location.hash === '#requests-sent' ? '#requests' : location.hash;
     const active = links.find(link => link.hash === hash) || links[0];
     for (const link of links) {
       byId(link.hash.slice(1)).hidden = active !== link;
@@ -138,6 +141,7 @@ export function mountDashboard(user) {
     }
     if (active.hash === '#sessions') sessions();
     if (active.hash === '#campaigns' || active.hash === '#requests') showCampaigns(location.hash);
+    if (active.hash === '#bookings') showBookings(booking?.[1]);
     if (active.hash === '#notifications') notifications.load();
     else notifications.count();
     if (active.hash === '#platforms' || active.hash === '#review') showPlatforms(active.hash);
