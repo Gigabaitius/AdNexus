@@ -1,141 +1,143 @@
-/**
- * @file Сервис верификации площадок
- * @module services/platform/platformVerificationService
- */
-
+const { randomBytes, randomUUID } = require('node:crypto');
+const { Resolver } = require('node:dns/promises');
+const { isIP } = require('node:net');
+const { database } = require('../../config/database');
+const { AppError, NotFoundError, BusinessError } = require('../../utils/errors');
+const notifications = require('../notification/notificationService');
 const PlatformVerificationModel = require('../../models/platform/platformVerificationModel');
+const PlatformAudienceModel = require('../../models/platform/platformAudienceModel');
 const PlatformModel = require('../../models/platform/platformModel');
-const { BusinessError, NotFoundError } = require('../../utils/errors');
-const logger = require('../../utils/logger');
+
+function recordName(platform) {
+  const url = new URL(platform.url);
+  const domain = url.hostname.replace(/\.$/, '');
+  if (platform.type !== 'website' || !['https:', 'http:'].includes(url.protocol) ||
+      url.username || url.password || isIP(domain) || domain.length > 243 ||
+      !domain.includes('.') || !domain.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) {
+    throw new BusinessError('DNS verification requires a website with a domain name');
+  }
+  return '_adnexus.' + domain;
+}
+
+const source = `FROM platforms p JOIN platform_verification v ON p.id = v.platform_id
+  JOIN current_platform_verification cv ON cv.platform_id = p.id WHERE p.deleted_at IS NULL`;
+
+async function getProof(id, owner, lock = false) {
+  const row = await database.get(`SELECT p.id, p.user_id, p.type, p.url, p.name,
+    cv.verification_status AS status, v.ownership_method AS method, v.verification_code AS code,
+    v.challenge_id, v.proof_expires_at AS expires_at, v.proof_submitted_at AS submitted_at,
+    v.proof_note AS note, v.dns_checked_at > now() - interval '10 seconds' AS cooling
+    ${source} AND p.id = $1 AND ($2::int IS NULL OR p.user_id = $2)
+    ${lock ? 'FOR UPDATE OF p, v' : ''}`, [id, owner]);
+  if (!row) throw new NotFoundError('Platform not found');
+  return row;
+}
+
+function describe(row) {
+  const proof = { status: row.status, method: row.method, note: row.note };
+  if (row.status !== 'pending') return proof;
+  return { ...proof, code: row.code, challenge_id: row.challenge_id,
+    expires_at: row.expires_at, submitted: !!row.submitted_at,
+    record: row.method === 'dns_record' ? recordName(row) : undefined };
+}
+
+function checkActive(row, challenge) {
+  if (row.status !== 'pending' || row.challenge_id !== challenge || !row.code) {
+    throw new AppError('Verification expired or changed. Reopen verification.', 409);
+  }
+}
+
+async function finish(row, moderatorId, approved, notes) {
+  const status = approved ? 'verified' : 'failed';
+  const result = await database.run(`UPDATE platform_verification SET verification_status = $2,
+    verification_code = NULL, ownership_verified = $3, verified_by = $4, proof_note = $5,
+    expires_at = CASE WHEN $3 THEN (now() AT TIME ZONE 'UTC') + interval '365 days' END,
+    last_verification_at = now(), challenge_id = NULL, proof_submitted_at = NULL, proof_expires_at = NULL
+    WHERE platform_id = $1 AND challenge_id = $6 AND proof_expires_at > clock_timestamp()`,
+  [row.id, status, approved, moderatorId, notes, row.challenge_id]);
+  if (!result.changes) throw new AppError('Verification expired. Request a new code.', 409);
+  await PlatformVerificationModel.updateVerificationLevel(row.id);
+  await notifications.send(row.user_id, 'platform_ownership', approved ? 'Ownership verified' : 'Ownership not verified',
+    [row.name, notes].filter(Boolean).join(' — '), 'platforms');
+  return { status, method: row.method, note: notes };
+}
 
 class PlatformVerificationService {
-  /**
-   * Инициирует процесс верификации
-   * @param {number} platformId - ID площадки
-   * @param {string} method - Метод верификации
-   * @returns {Promise<Object>} Данные для верификации
-   */
-  static async initiateVerification(platformId, method) {
-    const platform = await PlatformModel.findById(platformId);
-    
-    if (!platform) {
-      throw new NotFoundError('Platform not found');
-    }
-
-    if (platform.status === 'draft') {
-      throw new BusinessError('Platform must be published before verification');
-    }
-
-    const validMethods = Object.values(PlatformVerificationModel.VERIFICATION_METHODS);
-    if (!validMethods.includes(method)) {
-      throw new BusinessError('Invalid verification method');
-    }
-
-    // Генерируем код верификации
-    const verificationCode = await PlatformVerificationModel.generateVerificationCode(
-      platformId,
-      method
-    );
-
-    // Обновляем статус
-    await PlatformVerificationModel.updateStatus(platformId, 'pending', {
-      method,
-      initiated_at: new Date().toISOString()
-    });
-
-    logger.info('Verification initiated', {
-      platformId,
-      method
-    });
-
-    // Возвращаем инструкции в зависимости от метода
-    return this.getVerificationInstructions(method, verificationCode, platform);
+  static async status(id, owner) {
+    return describe(await getProof(id, owner));
   }
 
-  /**
-   * Проверяет верификацию
-   * @param {number} platformId - ID площадки
-   * @param {string} method - Метод верификации
-   * @param {Object} verificationData - Данные для проверки
-   * @returns {Promise<Object>} Результат верификации
-   */
-  static async verifyPlatform(platformId, method, verificationData) {
-    const platform = await PlatformModel.findById(platformId);
-    
-    if (!platform) {
-      throw new NotFoundError('Platform not found');
+  static async initiateVerification(id, owner, method) {
+    return database.withTransaction(async () => {
+      const row = await getProof(id, owner, true);
+      if (row.status === 'verified') throw new AppError('Ownership is already verified', 409);
+      if (row.status === 'pending' && row.submitted_at) throw new AppError('Awaiting moderator review', 409);
+      if (method === 'dns_record') recordName(row);
+      if (row.status === 'pending' && row.method === method) return describe(row);
+      await database.run(`UPDATE platform_verification SET ownership_method = $2,
+        verification_code = $3, challenge_id = $4, verification_status = 'pending',
+        ownership_verified = false, verification_level = 0, expires_at = NULL, proof_expires_at = now() + interval '72 hours',
+        proof_submitted_at = NULL, proof_note = NULL, verified_by = NULL, verification_attempts = 0
+        WHERE platform_id = $1`, [id, method, 'adnexus-verify-' + randomBytes(16).toString('hex'), randomUUID()]);
+      return describe(await getProof(id, owner));
+    });
+  }
+
+  static async verifyPlatform(id, owner, challenge) {
+    const row = await database.withTransaction(async () => {
+      const active = await getProof(id, owner, true);
+      checkActive(active, challenge);
+      if (active.method === 'manual') {
+        if (active.submitted_at) throw new AppError('Already awaiting review', 409);
+        await database.run('UPDATE platform_verification SET proof_submitted_at = now() WHERE platform_id = $1', [id]);
+        return getProof(id, owner);
+      }
+      if (active.cooling) throw new AppError('Wait 10 seconds before checking DNS again.', 429);
+      await database.run(`UPDATE platform_verification SET dns_checked_at = now(),
+        verification_attempts = verification_attempts + 1 WHERE platform_id = $1`, [id]);
+      return active;
+    });
+    if (row.method === 'manual') return describe(row);
+
+    // Query only the derived TXT name. No HTTP requests, no transaction during network I/O.
+    const host = recordName(row);
+    let records;
+    try {
+      records = await new Resolver({ timeout: 3000, tries: 1 }).resolveTxt(host + '.');
+    } catch (error) {
+      if (!['ENODATA', 'ENOTFOUND'].includes(error.code)) throw new AppError('DNS lookup failed. Retry later.', 503);
+      records = [];
     }
-
-    let verified = false;
-    let failureReason = null;
-
-    switch (method) {
-      case PlatformVerificationModel.VERIFICATION_METHODS.META_TAG:
-        verified = await this.verifyMetaTag(platform.url, verificationData.code);
-        if (!verified) failureReason = 'Meta tag not found on website';
-        break;
-
-      case PlatformVerificationModel.VERIFICATION_METHODS.DNS_RECORD:
-        verified = await this.verifyDnsRecord(platform.url, verificationData.code);
-        if (!verified) failureReason = 'DNS record not found';
-        break;
-
-      case PlatformVerificationModel.VERIFICATION_METHODS.FILE_UPLOAD:
-        verified = await this.verifyFileUpload(platform.url, verificationData.code);
-        if (!verified) failureReason = 'Verification file not found';
-        break;
-
-      case PlatformVerificationModel.VERIFICATION_METHODS.OAUTH:
-        verified = await this.verifyOAuth(platform.type, verificationData);
-        if (!verified) failureReason = 'OAuth verification failed';
-        break;
-
-      default:
-        throw new BusinessError('Invalid verification method');
+    if (!records.some(parts => parts.join('') === row.code)) {
+      throw new BusinessError('Matching TXT record not found. Allow time for DNS changes, then retry.');
     }
+    return database.withTransaction(async () => {
+      const current = await getProof(id, owner, true);
+      checkActive(current, challenge);
+      return finish(current, null, true, null);
+    });
+  }
 
-    // Обновляем статус верификации
-    if (verified) {
-      await PlatformVerificationModel.updateStatus(platformId, 'verified', {
-        method,
-        verified_at: new Date().toISOString()
-      });
+  static async queue(moderator, page) {
+    const limit = 10;
+    const where = `${source} AND p.user_id <> $1 AND cv.verification_status = 'pending'
+      AND v.ownership_method = 'manual' AND v.proof_submitted_at IS NOT NULL`;
+    const { total } = await database.get(`SELECT count(*)::int AS total ${where}`, [moderator]);
+    const data = await database.all(`SELECT p.id, p.name, p.url, p.type, v.challenge_id,
+      v.proof_expires_at AS expires_at ${where} ORDER BY v.proof_submitted_at, p.id LIMIT $2 OFFSET $3`,
+    [moderator, limit, (page - 1) * limit]);
+    return { data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  }
 
-      // Обновляем уровень верификации
-      await PlatformVerificationModel.verifyOwnership(platformId, true);
-      const newLevel = await PlatformVerificationModel.updateVerificationLevel(platformId);
-
-      logger.info('Platform verified successfully', {
-        platformId,
-        method,
-        level: newLevel
-      });
-
-      return {
-        verified: true,
-        method,
-        level: newLevel,
-        message: 'Platform verified successfully'
-      };
-    } else {
-      await PlatformVerificationModel.updateStatus(platformId, 'failed', {
-        method,
-        reason: failureReason
-      });
-
-      logger.warn('Platform verification failed', {
-        platformId,
-        method,
-        reason: failureReason
-      });
-
-      return {
-        verified: false,
-        method,
-        reason: failureReason,
-        message: 'Verification failed'
-      };
-    }
+  static async review(id, moderator, { challenge_id, decision, code, notes }) {
+    return database.withTransaction(async () => {
+      const row = await getProof(id, null, true);
+      if (row.user_id === moderator) throw new AppError('Another moderator must verify your platform', 403);
+      checkActive(row, challenge_id);
+      if (row.method !== 'manual' || !row.submitted_at) throw new AppError('No pending review', 409);
+      if (decision === 'approved' && code !== row.code) throw new BusinessError('The published code does not match');
+      return finish(row, moderator, decision === 'approved', notes || null);
+    });
   }
 
   /**
@@ -185,119 +187,6 @@ class PlatformVerificationService {
     await PlatformVerificationModel.updateVerificationLevel(platformId);
 
     return true;
-  }
-
-  /**
-   * Получает инструкции для верификации
-   * @private
-   * @param {string} method - Метод верификации
-   * @param {string} code - Код верификации
-   * @param {Object} platform - Данные площадки
-   * @returns {Object} Инструкции
-   */
-  static getVerificationInstructions(method, code, platform) {
-    const instructions = {
-      method,
-      code,
-      expires_in: '24 hours'
-    };
-
-    switch (method) {
-      case PlatformVerificationModel.VERIFICATION_METHODS.META_TAG:
-        instructions.steps = [
-          'Add the following meta tag to your website\'s <head> section:',
-          `<meta name="adnexus-verification" content="${code}" />`,
-          'Make sure the tag is accessible without authentication',
-          'Click "Verify" once the tag is added'
-        ];
-        break;
-
-      case PlatformVerificationModel.VERIFICATION_METHODS.DNS_RECORD:
-        instructions.steps = [
-          'Add a TXT record to your domain\'s DNS settings:',
-          `Name: _adnexus`,
-          `Value: ${code}`,
-          'DNS changes may take up to 48 hours to propagate',
-          'Click "Verify" once the record is added'
-        ];
-        break;
-
-      case PlatformVerificationModel.VERIFICATION_METHODS.FILE_UPLOAD:
-        instructions.steps = [
-          'Create a file with the following name and content:',
-          `Filename: adnexus-verification.txt`,
-          `Content: ${code}`,
-          `Upload it to: ${platform.url}/adnexus-verification.txt`,
-          'Make sure the file is publicly accessible',
-          'Click "Verify" once the file is uploaded'
-        ];
-        break;
-
-      case PlatformVerificationModel.VERIFICATION_METHODS.OAUTH:
-        instructions.steps = [
-          `Click the "Connect with ${platform.type}" button`,
-          'Authorize AdNexus to access your account',
-          'Select the correct page/channel/profile',
-          'Verification will be completed automatically'
-        ];
-        instructions.oauth_url = `/api/platforms/${platform.id}/verify/oauth/${platform.type}`;
-        break;
-    }
-
-    return instructions;
-  }
-
-  /**
-   * Проверяет мета-тег на сайте
-   * @private
-   * @param {string} url - URL сайта
-   * @param {string} code - Код верификации
-   * @returns {Promise<boolean>} Найден ли тег
-   */
-  static async verifyMetaTag(url, code) {
-    // В реальном приложении здесь был бы HTTP запрос и парсинг HTML
-    // Сейчас возвращаем заглушку
-    logger.info('Checking meta tag', { url, code });
-    return true; // Заглушка
-  }
-
-  /**
-   * Проверяет DNS запись
-   * @private
-   * @param {string} url - URL сайта
-   * @param {string} code - Код верификации
-   * @returns {Promise<boolean>} Найдена ли запись
-   */
-  static async verifyDnsRecord(url, code) {
-    // В реальном приложении здесь была бы проверка DNS
-    logger.info('Checking DNS record', { url, code });
-    return true; // Заглушка
-  }
-
-  /**
-   * Проверяет файл верификации
-   * @private
-   * @param {string} url - URL сайта
-   * @param {string} code - Код верификации
-   * @returns {Promise<boolean>} Найден ли файл
-   */
-  static async verifyFileUpload(url, code) {
-    // В реальном приложении здесь был бы HTTP запрос
-    logger.info('Checking verification file', { url, code });
-    return true; // Заглушка
-  }
-
-  /**
-   * Проверяет через OAuth
-   * @private
-   * @param {string} platformType - Тип площадки
-   * @param {Object} oauthData - Данные OAuth
-   * @returns {Promise<boolean>} Успешность верификации
-   */
-  static async verifyOAuth(platformType, oauthData) {
-    // В реальном приложении здесь была бы интеграция с OAuth провайдерами
-    logger.info('OAuth verification', { platformType });
-    return true; // Заглушка
   }
 
   /**

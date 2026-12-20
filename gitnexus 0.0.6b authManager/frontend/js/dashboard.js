@@ -1,4 +1,5 @@
 import auth from './authManager.js';
+import { setupNotifications } from './notifications.js';
 import { setupPlatforms } from './platforms.js';
 import { setupCampaigns } from './campaigns.js';
 
@@ -124,17 +125,21 @@ export function mountDashboard(user) {
 
   const showPlatforms = setupPlatforms();
   const showCampaigns = setupCampaigns(user);
+  const notifications = setupNotifications();
   document.querySelector('#sections a[href="#review"]').hidden = !(user.is_admin || user.is_moderator);
   const links = [...document.querySelectorAll('#sections a:not([hidden])')];
   function selectSection() {
-    const active = links.find(link => link.hash === location.hash) || links[0];
+    const hash = location.hash === '#requests-sent' ? '#requests' : location.hash;
+    const active = links.find(link => link.hash === hash) || links[0];
     for (const link of links) {
       byId(link.hash.slice(1)).hidden = active !== link;
       if (active === link) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
     if (active.hash === '#sessions') sessions();
-    if (active.hash === '#campaigns' || active.hash === '#requests') showCampaigns(active.hash);
+    if (active.hash === '#campaigns' || active.hash === '#requests') showCampaigns(location.hash);
+    if (active.hash === '#notifications') notifications.load();
+    else notifications.count();
     if (active.hash === '#platforms' || active.hash === '#review') showPlatforms(active.hash);
   }
   window.addEventListener('hashchange', selectSection);

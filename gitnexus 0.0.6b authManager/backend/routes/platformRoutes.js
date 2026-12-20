@@ -43,11 +43,22 @@ router.post('/:id/status',
 
 // Модерация и верификация
 router.post('/:id/submit-moderation', platformController.submitForModeration);
-router.post('/:id/verify',
-  validate(platformValidation.verify),
-  platformController.initiateVerification
-);
-router.post('/:id/verify/check', platformController.checkVerification);
+const platformId = validate(platformValidation.platformId, 'params');
+const reviewer = requireRole(['admin', 'moderator']);
+router.get('/verification/pending', reviewer, validate(platformValidation.verificationPage, 'query'),
+  platformController.verificationQueue);
+router.post('/verification/:id', reviewer, platformId, validate(platformValidation.reviewProof),
+  platformController.reviewVerification);
+router.get('/:id/verify', platformId, platformController.getVerification);
+router.post('/:id/verify', platformId, validate(platformValidation.verify), platformController.initiateVerification);
+router.post('/:id/verify/check', platformId, validate(platformValidation.checkProof), platformController.checkVerification);
+
+// Do not include proof codes in request-body logs.
+router.use(['/verification/:id', '/:id/verify', '/:id/verify/check'], (err, req, res, next) => {
+  if (req.body) delete req.body.code;
+  if (!err.isOperational) return next(err);
+  res.status(err.statusCode).json({ success: false, message: err.message });
+});
 
 // Дополнительные операции
 router.post('/:id/clone', platformController.clonePlatform);

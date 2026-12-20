@@ -39,6 +39,7 @@ export function listing(item) {
   const size = item.metrics?.audience_size ?? item.audience?.size ?? item.audience_size;
   const summary = [item.type.replaceAll('_', ' '), 'Audience ' + Number(size || 0).toLocaleString(), rate(item.pricing || item)];
   card.append(element('p', summary.filter(Boolean).join('  ·  '), 'metrics'));
+  if (item.verification_status === 'verified') card.append(element('p', '✓ Ownership verified', 'owner-verified'));
   if (item.moderation_notes) card.append(element('p', item.moderation_notes, 'notes'));
   return card;
 }

@@ -362,83 +362,29 @@ class PlatformController {
     }
   }
 
-  /**
-   * Инициирует верификацию площадки
-   * POST /api/platforms/:id/verify
-   */
-  static async initiateVerification(req, res) {
-    try {
-      const platformId = parseInt(req.params.id);
-      const userId = req.user.id;
-      const { method } = req.body;
-
-      // Проверяем владельца
-      await platformService.getPlatformById(platformId, userId);
-
-      const instructions = await platformVerificationService.initiateVerification(
-        platformId,
-        method
-      );
-
-      res.json({
-        success: true,
-        message: 'Verification initiated',
-        data: instructions
-      });
-    } catch (error) {
-      if (error instanceof BusinessError) {
-        return res.status(HTTP_STATUS.BAD_REQUEST).json({
-          success: false,
-          message: error.message
-        });
-      }
-
-      console.error('Initiate verification error:', error);
-      res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
-        success: false,
-        message: 'Failed to initiate verification'
-      });
-    }
+  static async getVerification(req, res) {
+    const data = await platformVerificationService.status(req.params.id, req.user.id);
+    res.json({ success: true, data });
   }
 
-  /**
-   * Проверяет верификацию
-   * POST /api/platforms/:id/verify/check
-   */
+  static async initiateVerification(req, res) {
+    const data = await platformVerificationService.initiateVerification(req.params.id, req.user.id, req.body.method);
+    res.json({ success: true, data });
+  }
+
   static async checkVerification(req, res) {
-    try {
-      const platformId = parseInt(req.params.id);
-      const userId = req.user.id;
-      const { method, ...verificationData } = req.body;
+    const data = await platformVerificationService.verifyPlatform(req.params.id, req.user.id, req.body.challenge_id);
+    res.json({ success: true, data });
+  }
 
-      // Проверяем владельца
-      await platformService.getPlatformById(platformId, userId);
+  static async verificationQueue(req, res) {
+    const result = await platformVerificationService.queue(req.user.id, req.query.page);
+    res.json({ success: true, ...result });
+  }
 
-      const result = await platformVerificationService.verifyPlatform(
-        platformId,
-        method,
-        verificationData
-      );
-
-      res.json({
-        success: true,
-        message: result.message,
-        data: result
-      });
-    } catch (error) {
-      if (error instanceof BusinessError) {
-        return res.status(HTTP_STATUS.BAD_REQUEST).json({
-          success: false,
-          message: error.message
-        });
-      }
-
-      console.error('Check verification error:', error);
-      res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
-        success: false,
-        message: 'Failed to verify platform'
-      });
-    }
+  static async reviewVerification(req, res) {
+    const data = await platformVerificationService.review(req.params.id, req.user.id, req.body);
+    res.json({ success: true, data });
   }
 
   /**

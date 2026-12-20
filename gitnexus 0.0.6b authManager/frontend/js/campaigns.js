@@ -29,6 +29,17 @@ function requestCard(item, incoming, decide) {
   if (incoming) card.append(element('p', 'From ' + item.advertiser));
   if (item.description) card.append(element('p', item.description));
   if (item.message) card.append(element('p', item.message, 'notes'));
+  if (!incoming && item.status === 'pending') {
+    const row = element('div', null, 'listing-actions');
+    const withdraw = button('Withdraw request', () => {
+      const cancel = button('Keep request', () => row.replaceChildren(withdraw));
+      const confirm = button('Confirm withdrawal', () => decide(item.id, 'withdrawn'), 'secondary danger');
+      row.replaceChildren(element('p', 'You cannot resend this request for the same campaign.'), cancel, confirm);
+      cancel.focus();
+    });
+    row.append(withdraw);
+    card.append(row);
+  }
   if (incoming && item.status === 'pending') {
     const row = element('div', null, 'listing-actions');
     row.append(button('Decline', () => decide(item.id, 'declined')),
@@ -54,7 +65,9 @@ function setupInbox() {
     status('request-status', 'Loading…');
     try {
       if (decision) {
-        await post('requests/' + decision.id, { status: decision.value });
+        const path = 'requests/' + decision.id;
+        if (decision.value === 'withdrawn') await post(path + '/withdraw', {});
+        else await post(path, { status: decision.value });
         notice = 'Request ' + decision.value;
       }
       const result = await auth.fetch(base + 'requests?box=' + box + '&page=' + page);
@@ -74,16 +87,17 @@ function setupInbox() {
   }
 
   for (const tab of tabs) tab.addEventListener('click', () => {
-    box = tab.dataset.box;
-    load();
+    location.hash = tab.dataset.box === 'sent' ? 'requests-sent' : 'requests';
   });
   byId('refresh-requests').addEventListener('click', () => load());
   return {
-    load,
+    open(hash) {
+      box = hash === '#requests-sent' ? 'sent' : 'incoming';
+      load();
+    },
     sent(count) {
-      box = 'sent';
       notice = count === 1 ? '1 request sent' : count + ' requests sent';
-      location.hash = 'requests';
+      location.hash = 'requests-sent';
     }
   };
 }
@@ -106,6 +120,7 @@ export function setupCampaigns(user) {
   const form = byId('placement-form');
   const chosen = byId('chosen');
   const formats = new Map();
+  let editing = null;
   let campaigns = [];
   let catalog = new Map();
   let busy = false;
@@ -118,6 +133,9 @@ export function setupCampaigns(user) {
     byId('cancel-campaign').hidden = !campaigns.length;
     byId('campaign-choice').hidden = !draft;
     if (draft) {
+      const locked = draft.requested.length > 0;
+      byId('edit-campaign').hidden = locked;
+      byId('edit-rule').textContent = locked ? 'Details locked after the first request.' : 'Editable until the first request.';
       const summary = [draft.objective.replaceAll('_', ' '), draft.budget_total + ' ' + draft.currency, dates(draft)];
       const brief = byId('campaign-brief');
       brief.replaceChildren(element('strong', summary.join(' · ')));
@@ -161,12 +179,17 @@ export function setupCampaigns(user) {
     byId('send').textContent = ids.size === 1 ? 'Send request' : 'Send ' + ids.size + ' requests';
   }
 
-  function newDraft() {
+  function newDraft(draft = null) {
+    editing = draft;
+    status('campaign-status');
     editor.reset();
+    byId('save-campaign').textContent = draft ? 'Save campaign' : 'Create campaign';
     editor.hidden = false;
     editor.elements.start_date.min = new Date().toISOString().slice(0, 10);
     const first = catalog.values().next().value;
-    if (first) editor.elements.currency.value = first.pricing.currency;
+    if (draft) {
+      for (const field of editor.querySelectorAll('[name]')) field.value = draft[field.name] ?? '';
+    } else if (first) editor.elements.currency.value = first.pricing.currency;
     render();
   }
 
@@ -210,6 +233,10 @@ export function setupCampaigns(user) {
     form.reset();
     render();
   });
+  byId('edit-campaign').addEventListener('click', () => {
+    newDraft(current());
+    editor.elements.title.focus();
+  });
   byId('new-campaign').addEventListener('click', () => {
     newDraft();
     editor.elements.title.focus();
@@ -224,15 +251,25 @@ export function setupCampaigns(user) {
     const fields = Object.fromEntries(new FormData(editor));
     fields.budget_total = Number(fields.budget_total);
     run('campaign-status', async () => {
-      const { data } = await post('drafts', fields);
-      campaigns.unshift({ ...data, requested: [] });
-      picker.prepend(new Option(data.title, data.id));
+      const { data } = editing
+        ? await auth.fetch(base + 'drafts/' + editing.id, {
+          method: 'PUT', body: JSON.stringify({ ...fields, draft_version: editing.draft_version })
+        })
+        : await post('drafts', fields);
+      const saved = { ...data, requested: [] };
+      if (editing) {
+        campaigns[campaigns.findIndex(item => item.id === data.id)] = saved;
+        picker.querySelector('option[value="' + data.id + '"]').textContent = data.title;
+      } else {
+        campaigns.unshift(saved);
+        picker.prepend(new Option(data.title, data.id));
+      }
       picker.value = data.id;
       rememberCampaign(user, data.id);
       editor.hidden = true;
       form.reset();
       render();
-      return 'Campaign created';
+      return editing ? 'Campaign updated' : 'Campaign created';
     });
   });
   form.addEventListener('submit', event => {
@@ -244,7 +281,7 @@ export function setupCampaigns(user) {
     });
     run('send-status', async () => {
       const { data } = await post('requests', {
-        campaignId: current().id, platforms, message: form.elements.message.value
+        campaignId: current().id, draft_version: current().draft_version, platforms, message: form.elements.message.value
       });
       ids.clear();
       saveSelection(user, ids);
@@ -253,5 +290,5 @@ export function setupCampaigns(user) {
       inbox.sent(data.length);
     });
   });
-  return hash => hash === '#requests' ? inbox.load() : load();
+  return hash => hash === '#campaigns' ? load() : inbox.open(hash);
 }

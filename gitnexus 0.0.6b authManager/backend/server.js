@@ -64,6 +64,7 @@ app.use("/api/users", userRoutes);
 app.use('/api/campaigns', campaignRoutes);
 app.use('/api/tags', tagRoutes);
 app.use('/api/platforms', platformRoutes);
+app.use('/api/notifications', require('./routes/notificationRoutes'));
 
 /** Обработчик для несуществующих маршрутов (404)
  * 

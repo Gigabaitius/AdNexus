@@ -83,3 +83,47 @@
 .badge.accepted { color: #146342; background: #d7f6e8; }
 .badge.pending { color: #865200; background: #fff3d4; }
 .badge.declined { color: #922a40; background: #ffe4e9; }
+
+#unread {
+  padding: 2px 7px;
+  min-width: 22px;
+  border-radius: 16px;
+  text-align: center;
+  font-size: 12px;
+  background: #5740c6;
+  color: white;
+}
+.notice-tools, .ownership, .campaign-tools { margin-top: 16px; }
+.notice time { font-size: .82rem; color: #626782; }
+.notice h3 { font-size: 1rem; }
+.notice.unread h3::before {
+  content: '';
+  display: inline-block;
+  background: #5740c6;
+  width: 9px;
+  height: 9px;
+  margin-right: 9px;
+  border-radius: 50%;
+}
+.notice .listing-actions { justify-content: flex-start; }
+#account .owner-verified, #catalog .owner-verified { color: #146342; font-weight: 600; }
+.ownership { border-radius: 12px; background: #f5f4fe; padding: 14px 16px; }
+.ownership summary { font-weight: 600; color: #5039b7; font-size: 14px; cursor: pointer; }
+.ownership code {
+  display: block;
+  background: white;
+  padding: 12px;
+  margin-top: 10px;
+  border: 1px solid #dedbf5;
+  border-radius: 8px;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.proof-title { margin: 32px 0 6px; border-top: 1px solid #e5e6f0; padding-top: 24px; }
+.proof-form label { display: block; margin-top: 14px; }
+.danger { color: #9c2543; border-color: #eab9c5; }
+@media (max-width: 800px) {
+  #sections { grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); }
+  #sections a { min-width: 0; gap: 5px; }
+  #sections svg { flex-shrink: 0; width: 16px; }
+}
