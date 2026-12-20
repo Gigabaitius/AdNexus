@@ -18,7 +18,7 @@ module.exports = {
   CampaignFinanceService: require('./campaign/campaignFinanceService'),
   CampaignModerationService: require('./campaign/campaignModerationService'),
   TargetingService: require('./campaign/targetingService'),
-  PerformanceService: require('./campaign/performanceService'),
+  PerformanceService: require('./campaign/PerformanceService'),
   CreativeService: require('./campaign/creativeService'),
   OptimizationService: require('./campaign/optimizationService'),
 

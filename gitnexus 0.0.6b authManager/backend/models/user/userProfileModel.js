@@ -3,7 +3,7 @@
  * Модель для работы с профилями пользователей
  */
 
-const BaseModel = require('../BaseModel');
+const BaseModel = require('../baseModel');
 const { ValidationError, NotFoundError } = require('../../utils/errors');
 const logger = require('../../utils/logger');
 const { MODEL_LIMITS, SYSTEM } = require('../../constants');

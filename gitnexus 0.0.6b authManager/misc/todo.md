@@ -1,15 +1,6 @@
-## В УПОРЕ
-    authManager нормализовать ответы авторизации от бэкенда:
-        res.json({
-            success: true,
-            message: 'Login successful',
-            user: result.user,
-            accessToken: result.accessToken,
-            refreshToken: result.refreshToken
-          });
-
-
-
+## Следующий этап
+    Расширить страницу аккаунта и добавить редактирование профиля.
+    Подготовить сценарий добавления площадки и передачи на модерацию.
 
 ## ФРОНТ-ЕНД
 

@@ -5,7 +5,7 @@
 
 const campaignService = require('../services/campaign/campaignService');
 const targetingService = require('../services/campaign/targetingService');
-const performanceService = require('../services/campaign/performanceService');
+const performanceService = require('../services/campaign/PerformanceService');
 const CampaignModerationService = require('../services/campaign/campaignModerationService');
 const { ValidationError, NotFoundError, BusinessError } = require('../utils/errors');
 const { HTTP_STATUS, PAGINATION, MODEL_LIMITS } = require('../constants');

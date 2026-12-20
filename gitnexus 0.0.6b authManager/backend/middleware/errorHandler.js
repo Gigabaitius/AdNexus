@@ -24,7 +24,7 @@ const errorHandler = (err, req, res, next) => {
         message: err.message,
         stack: err.stack,
         timestamp: new Date().toISOString(),
-        path: req.originalUrl,
+        path: req.path,
         method: req.method,
         ip: req.ip,
         user: req.user ? req.user.id : 'unauthorized',

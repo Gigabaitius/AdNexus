@@ -3,7 +3,7 @@
  * Модель для работы с таблицей campaign_optimization
  */
 
-const BaseModel = require('../BaseModel');
+const BaseModel = require('../baseModel');
 const { MODEL_LIMITS } = require('../../constants');
 
 class CampaignOptimizationModel extends BaseModel {

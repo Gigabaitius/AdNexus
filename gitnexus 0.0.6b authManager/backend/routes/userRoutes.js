@@ -44,7 +44,8 @@ router.get('/me', UserController.getCurrentUser);
 router.post('/revoke-all', AuthController.revokeAllSessions); 
 
 // User management routes
-router.get('/all', validate(paginationSchema, 'query'), UserController.getAll);
+router.post('/', requireAdmin, validate(createUserSchema), UserController.create);
+router.get('/all', requireAdmin, validate(paginationSchema, 'query'), UserController.getAll);
 router.get('/:id', UserController.getById);
 router.put('/:id', validate(updateUserSchema), UserController.update);
 router.delete('/:id', requireAdmin, UserController.delete);

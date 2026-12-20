@@ -5,7 +5,7 @@
 
 module.exports = {
   // Base model
-  BaseModel: require('./BaseModel'),
+  BaseModel: require('./baseModel'),
 
   // User models
   UserModel: require('./user/userModel'),

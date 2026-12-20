@@ -2,161 +2,45 @@
  * @file Контроллер аутентификации
  * @module controllers/authController
  */
-//TODO: сбор информации о клиенте
-//TODO: Revoke
-const AuthService = require('../services/user/authService.js');
+const AuthService = require('../services/user/authService');
 const logger = require('../utils/logger');
 const { HTTP_STATUS } = require('../constants');
+const { AuthenticationError } = require('../utils/errors');
+const { readRefreshToken, sendSession, clearSession, clientInfo } = require('./sessionResponse');
 
 class AuthController {
-  /**
-   * Login user
-   * @route POST /api/login
-   */
   static async login(req, res) {
+    const { usernameOrEmail, password } = req.body;
     try {
-      const { usernameOrEmail, password } = req.body;
-
-      // 🎓 Собираем информацию о клиенте
-      /*const clientInfo = {
-        ipAddress: req.ip || req.connection.remoteAddress,
-        userAgent: req.headers['user-agent'],
-        // Можно добавить больше информации:
-        origin: req.headers.origin,
-        referer: req.headers.referer
-      };*/
-
-      const result = await AuthService.login(usernameOrEmail, password); //TODO: сбор информации о клиенте
-      console.log(`Logging in as:`, result);
-      res.json({
-        success: true,
-        message: 'Login successful',
-        user: result.user,
-        accessToken: result.accessToken,
-        refreshToken: result.refreshToken
-      });
+      const session = await AuthService.login(usernameOrEmail, password, clientInfo(req));
+      sendSession(req, res, session, 'Login successful');
     } catch (error) {
-      logger.error('Login error:', error);
-      
-      if (error.message === 'Invalid credentials') {
-        return res.status(HTTP_STATUS.UNAUTHORIZED).json({
-          success: false,
-          error: 'Invalid email or password'
-        });
-      }
-      
-      res.status(HTTP_STATUS.BAD_REQUEST).json({
-        success: false,
-        error: error.message
-      });
+      if (!(error instanceof AuthenticationError)) throw error;
+      res.status(401).json({ success: false, error: 'Invalid email or password' });
     }
   }
 
-  /**
-   * Refresh token
-   * @route POST /api/refresh
-   */
   static async refreshToken(req, res) {
     try {
-      const { refreshToken } = req.body;
-      if (!refreshToken) {
-        return res.status(HTTP_STATUS.BAD_REQUEST).json({
-          success: false,
-          error: 'Refresh token required'
-        });
-      }
-      
-      /*const clientInfo = {
-        ipAddress: req.ip || req.connection.remoteAddress,
-        userAgent: req.headers['user-agent'],
-        // Можно добавить больше информации:
-        origin: req.headers.origin,
-        referer: req.headers.referer
-      };*/
-
-      const tokens = await AuthService.refreshAccessToken(refreshToken); //TODO: сбор информации о клиенте
-
-      res.json({
-        success: true,
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken
-      });
+      const session = await AuthService.refreshAccessToken(readRefreshToken(req));
+      sendSession(req, res, session, 'Session refreshed');
     } catch (error) {
-      logger.error('Token refresh error:', error);
-      
-      // 🎓 Разные статусы для разных ошибок
-      if (error instanceof AuthenticationError) {
-        return res.status(HTTP_STATUS.UNAUTHORIZED).json({
-          success: false,
-          error: error.message
-        });
-      }
-      
-      res.status(HTTP_STATUS.BAD_REQUEST).json({
-        success: false,
-        error: 'Failed to refresh token'
-      });
+      if (!(error instanceof AuthenticationError)) throw error;
+      res.status(401).json({ success: false, error: 'Invalid or expired session' });
     }
   }
 
-  /**
-   * Logout user
-   * @route POST /api/logout
-   */
   static async logout(req, res) {
-    try {
-      const { refreshToken } = req.body;
-      // ✅ Даже без токена logout успешен
-      if (refreshToken) {
-        await AuthService.logout(refreshToken);
-      }
-      
-      res.json({
-        success: true,
-        message: 'Logout successful'
-      });
-    } catch (error) {
-      logger.error('Logout error:', error);
-      // ✅ Logout всегда успешен
-      res.json({
-        success: true,
-        message: 'Logout successful'
-      });
-      res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
-        success: false,
-        error: 'Logout failed'
-      });
-    }
+    const token = readRefreshToken(req);
+    if (typeof token === 'string') await AuthService.logout(token);
+    clearSession(req, res);
+    res.json({ success: true, message: 'Logout successful' });
   }
 
-  /**
-   * Revoke all sessions except current
-   * @route POST /api/logout
-   */
-  static async revokeAllSessions(req, res) { //TODO: Revoke
-    try {
-      const { refreshToken } = req.body;
-      // ✅ Даже без токена logout успешен
-      if (refreshToken) {
-        await AuthService.logout(refreshToken);
-      }
-      
-      res.json({
-        success: true,
-        message: 'Logout successful'
-      });
-    } catch (error) {
-      logger.error('Logout error:', error);
-      // ✅ Logout всегда успешен
-      res.json({
-        success: true,
-        message: 'Logout successful'
-      });
-      res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
-        success: false,
-        error: 'Logout failed'
-      });
-    }
+  static async revokeAllSessions(req, res) {
+    await AuthService.logoutFromAllDevices(req.user.id);
+    clearSession(req, res);
+    res.json({ success: true, message: 'All sessions revoked' });
   }
 
   /**

@@ -1,48 +1,34 @@
-<!-- *project*\frontend\pages\register.html -->
-
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AdNexus</title>
-  <link rel="stylesheet" href="../css/base.css" />
-  <link rel="stylesheet" href="../css/layout.css" />
-  <link rel="stylesheet" href="../css/responsive.css" />
-  <link rel="stylesheet" href="../css/register.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create account · AdNexus</title>
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/layout.css">
+  <link rel="stylesheet" href="../css/responsive.css">
+  <link rel="stylesheet" href="../css/account.css">
+  <script type="module" src="../js/main.js"></script>
 </head>
-
-
-<!--  -->
-</body>
-<div>
+<body>
   <div class="wrapper">
     <div id="header"></div>
-
-    <main class="form-container">
-      <h2>Register</h2>
-      <div class="form-container">
-        <form id="register-form">
-          <input type="text" id="username" name="username" placeholder="Username" required />
-          <input type="email" id="email" name="email" placeholder="Email" required />
-          <input type="password" id="password" name="password" placeholder="Password" required />
-          <p id="registration-error-message" style="color: red;"></p>
-          <button type="submit">Create Account</button>
+    <main>
+      <section class="panel">
+        <h1>Create account</h1>
+        <form id="register-form" method="post" action="/api/users/register" data-auth="register">
+          <label>Username<input id="username" name="username" autocomplete="username" minlength="3" maxlength="30" pattern="[A-Za-z0-9]+" title="Use letters and digits only" required></label>
+          <label>Email<input type="email" id="email" name="email" autocomplete="email" required></label>
+          <label>Password<input type="password" id="password" name="password" autocomplete="new-password" required></label>
+          <small>Use at least 6 characters, including uppercase and lowercase letters, a number and a symbol (@$!%*?&amp;).</small>
+          <p role="alert" id="form-error"></p>
+          <button type="submit" class="primary" disabled>Create account</button>
+          <noscript>Enable JavaScript to continue.</noscript>
         </form>
-      </div>
-      <p>Already have an account? <a href="login.html">Login here</a></p>
+        <p>Already have an account? <a href="login.html">Log in</a></p>
+      </section>
     </main>
-
     <div id="footer"></div>
-
-    <script type="module" src="../js/main.js"></script>
-    <script type="module" src="../js/authManager.js"></script>
-    <script type="module" src="../js/.newRegistration.js"></script>
-    
-
-    <script src="https://kit.fontawesome.com/7afbd3200b.js" crossorigin="anonymous"></script>
   </div>
-  </body>
-
+</body>
 </html>

@@ -3,11 +3,11 @@
  * Модель для работы с основной таблицей users
  */
 
-const BaseModel = require('../BaseModel');
+const BaseModel = require('../baseModel');
 const { ValidationError, NotFoundError } = require('../../utils/errors');
 const bcrypt = require('bcrypt');
 const logger = require('../../utils/logger');
-const { MODEL_LIMITS, STATUS, SYSTEM } = require('../../constants');
+const { MODEL_LIMITS, STATUS, SYSTEM, PAGINATION } = require('../../constants');
 
 class UserModel extends BaseModel {
   static tableName = 'users';
@@ -18,6 +18,7 @@ class UserModel extends BaseModel {
    * @returns {Promise<Object>} Созданный пользователь
    */
   static async create(userData) {
+    // PostgreSQL accepts wire values 0/1 for both historical integer and boolean roles.
     const { username, email, password, is_admin = false, is_moderator = false } = userData;
 
     // Проверка уникальности
@@ -40,8 +41,8 @@ class UserModel extends BaseModel {
       email,
       password_hash,
       email_verified: false,
-      is_admin: is_admin,
-      is_moderator: is_moderator,
+      is_admin: Number(is_admin),
+      is_moderator: Number(is_moderator),
       status: 'active',
       login_count: 0
     });
@@ -134,6 +135,14 @@ class UserModel extends BaseModel {
     };
   }
   
+  static async update(id, updates) {
+    const values = { ...updates };
+    for (const role of ['is_admin', 'is_moderator']) {
+      if (typeof values[role] === 'boolean') values[role] = Number(values[role]);
+    }
+    return super.update(id, values);
+  }
+
   /**
    * Изменяет роль пользователя
    * @param {number} id - ID пользователя
@@ -152,7 +161,7 @@ class UserModel extends BaseModel {
       throw new NotFoundError('User not found');
     }
 
-    const updated = await super.update(id, { [role]: value});
+    const updated = await this.update(id, { [role]: value });
 
     logger.info('User role updated', {
       userId: id,
@@ -324,11 +333,11 @@ class UserModel extends BaseModel {
 
     // Фильтр по роли
     if (role === 'admin') {
-      whereConditions.push('is_admin = true');
+      whereConditions.push('is_admin::boolean = true');
     } else if (role === 'moderator') {
-      whereConditions.push('is_moderator = true');
+      whereConditions.push('is_moderator::boolean = true');
     } else if (role === 'user') {
-      whereConditions.push('is_admin = false AND is_moderator = false');
+      whereConditions.push('is_admin::boolean = false AND is_moderator::boolean = false');
     }
 
     // Фильтр по верификации email
@@ -382,8 +391,8 @@ class UserModel extends BaseModel {
         COUNT(CASE WHEN status = 'banned' THEN 1 END) as banned,
         COUNT(CASE WHEN status = 'suspended' THEN 1 END) as suspended,
         COUNT(CASE WHEN email_verified = TRUE THEN 1 END) as verified,
-        COUNT(CASE WHEN is_admin = true THEN 1 END) as admins,
-        COUNT(CASE WHEN is_moderator = true THEN 1 END) as moderators,
+        COUNT(CASE WHEN is_admin::boolean = true THEN 1 END) as admins,
+        COUNT(CASE WHEN is_moderator::boolean = true THEN 1 END) as moderators,
         COUNT(CASE WHEN two_factor_enabled = TRUE THEN 1 END) as with_2fa
       FROM ${this.tableName}
     `;

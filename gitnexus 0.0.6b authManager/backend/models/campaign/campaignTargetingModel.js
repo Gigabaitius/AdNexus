@@ -3,7 +3,7 @@
  * Модель для работы с таблицей campaign_targeting
  */
 
-const BaseModel = require('../BaseModel');
+const BaseModel = require('../baseModel');
 const { MODEL_LIMITS, PAGINATION } = require('../../constants');
 
 class CampaignTargetingModel extends BaseModel {

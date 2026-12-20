@@ -4,20 +4,15 @@
  * @module server
  */
 
-// Загрузка переменных окружения
-require('dotenv').config({ path: './backend/.env' });
-
-// Основные зависимости
-const { database, initializeDatabase } = require('./config/database');
+const { database } = require('./config/database');
+const { runMigrations } = require('./migrations/migrationRunner');
 const express = require("express");
 const cors = require("cors");
-const bcrypt = require("bcrypt");
 const path = require("path"); // Встроенный модуль Node.js для работы с путями
-const paths = require('./config/paths');
 const fs = require('fs'); // Встроенный модуль Node.js для работы с файловой системой
 const UserModel = require('./models/user/userModel');
-
-
+const AuthService = require('./services/user/authService');
+const { createUserSchema } = require('./validation/userSchemas');
 
 // Импорт middleware
 const errorHandler = require('./middleware/errorHandler');
@@ -51,15 +46,12 @@ app.use(cors());
 // Парсинг JSON в теле запросов
 app.use(express.json());
 
-// Логирование HTTP запросов
-app.use(morgan('combined', {
-    stream: fs.createWriteStream(path.join(logsDir, 'access.log'), { flags: 'a' })
-}));
+// Never log query strings or referrers containing form fields.
+app.use(morgan((tokens, req, res) =>
+    [tokens.method(req, res), req.path, tokens.status(req, res), tokens['response-time'](req, res)].join(' '),
+    { stream: fs.createWriteStream(path.join(logsDir, 'access.log'), { flags: 'a' }) }));
 
-// В режиме разработки также выводим в консоль
-if (process.env.NODE_ENV === 'development') {
-    app.use(morgan('dev'));
-}
+app.get('/', (req, res) => res.redirect('/pages/index.html'));
 
 // Статические файлы (frontend)
 app.use(express.static(path.join(__dirname, '../frontend')));
@@ -73,23 +65,12 @@ app.use('/api/campaigns', campaignRoutes);
 app.use('/api/tags', tagRoutes);
 app.use('/api/platforms', platformRoutes);
 
-/** Тестовый маршрут для проверки работы логгера ошибок
- * 
- * @route GET /api/test-error
- */
-app.get('/api/test-error', (req, res, next) => {
-    const error = new Error('Тестовая ошибка для проверки логгера');
-    error.statusCode = 500;
-    error.isOperational = false; // Помечаем как системную ошибку
-    next(error); // Передаем ошибку в errorHandler
-});
-
 /** Обработчик для несуществующих маршрутов (404)
  * 
  * Должен быть ПОСЛЕ всех маршрутов, но ПЕРЕД errorHandler
  */
 app.use((req, res, next) => {
-    const error = new Error(`Маршрут ${req.originalUrl} не найден`);
+    const error = new Error(`Маршрут ${req.path} не найден`);
     error.statusCode = 404;
     error.isOperational = true; // Помечаем как операционную ошибку
     next(error); // Передаем в errorHandler для логирования
@@ -101,81 +82,38 @@ app.use((req, res, next) => {
  */
 app.use(errorHandler);
 
-/** Запуск сервера
- * 
- */
-const server = app.listen(PORT, () => {
-    console.log(`========================================`);
-    console.log(`Сервер AdNexus запущен`);
-    console.log(`Режим: ${process.env.NODE_ENV || 'development'}`);
-    console.log(`Порт: ${PORT}`);
-    console.log(`URL: http://localhost:${PORT}`);
-    console.log(`Рабочая директория: ${process.cwd()}`);
-    console.log(`Логи: ${logsDir}`);
-    console.log(`========================================`);
-});
-
 async function createInitialAdmin() {
-    if (!process.env.ADMIN_USERNAME) return;
-
-    const existingAdmin = await UserModel.findByUsername(process.env.ADMIN_USERNAME);
-    if (existingAdmin) return;
-
-    console.log('Creating initial admin user...');
-
-    const hashedPassword = await bcrypt.hash(process.env.ADMIN_PASSWORD, 10);
-    await UserModel.create({
-        username: process.env.ADMIN_USERNAME,
-        email: process.env.ADMIN_EMAIL,
-        password: process.env.ADMIN_PASSWORD
+    const { ADMIN_USERNAME: username, ADMIN_EMAIL: email, ADMIN_PASSWORD: password } = process.env;
+    if (!username || await UserModel.findByUsername(username)) return;
+    if (!email || !password) throw new Error('ADMIN_EMAIL and ADMIN_PASSWORD are required');
+    const fields = await createUserSchema.validateAsync({
+        username, email, password, is_admin: true, is_moderator: true
     });
-
-    // Обновляем роли через модель
-    const admin = await UserModel.findByUsername(process.env.ADMIN_USERNAME);
-    await UserModel.updateRole(admin.id, 'is_admin', true);
-    await UserModel.updateRole(admin.id, 'is_moderator', true);
-
-
-    console.log('✅ Initial admin created');
+    await AuthService.register(fields, {}, false);
 }
 
-async function startServer() {
-    try {
-        // Инициализируем базы данных
-        await initializeDatabase();
-        await createInitialAdmin();
-
-        // Запускаем миграции для новой БД
-        const MigrationRunner = require('./migrations/migrationRunner');
-        const dbPath = path.join(__dirname, 'adNexus.db'); // общая БД
-        const runner = new MigrationRunner(paths.MAIN_DB); // Используем единый путь
-        await runner.runMigrations();
-        await runner.close();
-
-    } catch (error) {
-        console.error('Failed to start server:', error);
-        process.exit(1);
+async function startServer(port = PORT) {
+    const { SECRET_KEY, JWT_REFRESH_SECRET } = process.env;
+    if (!SECRET_KEY || !JWT_REFRESH_SECRET || SECRET_KEY === JWT_REFRESH_SECRET) {
+        throw new Error('Set distinct SECRET_KEY and JWT_REFRESH_SECRET in backend/.env');
     }
+    await runMigrations();
+    await createInitialAdmin();
+    return new Promise((resolve, reject) => {
+        const server = app.listen(port, () => {
+            console.log('AdNexus listening on port', server.address().port);
+            resolve(server);
+        });
+        server.once('error', reject);
+    });
 }
 
-/**
- * Обработка непойманных исключений
- */
-process.on('unhandledRejection', (reason, promise) => {
-    console.error('Unhandled Rejection at:', promise, 'reason:', reason);
-    // Логируем через наш логгер
-    const logger = require('./utils/logger');
-    logger.error('Unhandled Rejection', { reason: reason.toString(), stack: reason.stack });
-});
+if (require.main === module) {
+    startServer().catch(async error => {
+        console.error('Failed to start server:', error.message);
+        process.exitCode = 1;
+        await database.close();
+    });
+}
 
-process.on('uncaughtException', (error) => {
-    console.error('Uncaught Exception:', error);
-    const logger = require('./utils/logger');
-    logger.error('Uncaught Exception', { message: error.message, stack: error.stack });
-    // Завершаем процесс после логирования
-    process.exit(1);
-});
-
-startServer();
-
-module.exports = app; // Экспорт для тестирования
+module.exports = { app, startServer };

@@ -19,14 +19,14 @@
         <!-- <nav class="admin-nav">...</nav> -->
 
         <!-- Основной контент админ-панели -->
-        <main class="admin-main">
+        <main class="admin-main" hidden>
 
             <!-- Секция пользователей -->
             <section id="users-section" class="content-section">
                 <h2>Users Management</h2>
                 <div class="create-user-container">
                     <h2>Создать нового пользователя</h2>
-                    <form id="create-user-form">
+                    <form id="create-user-form" method="post" action="/api/users">
                         <input type="text" id="new-username" name="username" placeholder="Имя пользователя" required />
                         <input type="email" id="new-email" name="email" placeholder="Email" required />
                         <input type="password" id="new-password" name="password" placeholder="Пароль" required />

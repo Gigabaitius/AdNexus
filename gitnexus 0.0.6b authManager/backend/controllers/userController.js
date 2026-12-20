@@ -1,3 +1,5 @@
+const { ValidationError } = require('../utils/errors');
+const { clientInfo, sendSession } = require('./sessionResponse');
 // *project*\backend/controllers/userController.js
 const UserService = require('../services/user/userService');
 const AuthService = require('../services/user/authService');
@@ -43,7 +45,9 @@ class UserController {
       const userId = parseInt(req.params.id);
       const includeFinance = req.query.includeFinance === 'true';
       const includeLoyalty = req.query.includeLoyalty === 'true';
-      console.log(`userController getById got req.body:`, req);
+      if (req.user.id !== userId && !req.user.is_admin) {
+        return res.status(403).json({ success: false, error: 'Insufficient permissions' });
+      }
       const user = await UserService.getUserById(userId, {
         includeFinance,
         includeLoyalty
@@ -68,7 +72,6 @@ class UserController {
     try {
       // Используем ID из токена
       const userId = req.user.id;
-      console.log(`/me:`, req.user);
       if (!userId) {
         return res.status(HTTP_STATUS.UNAUTHORIZED).json({
           success: false,
@@ -107,44 +110,13 @@ class UserController {
    */
   static async create(req, res) {
     try {
-      const userData = req.body;
-      const result = await AuthService.register(userData);
-
-      res.status(HTTP_STATUS.CREATED).json({
-        success: true,
-        message: 'User created successfully',
-        user: result.user,
-        accessToken: result.accessToken,
-        refreshToken: result.refreshToken
-      });
+      const result = await AuthService.register(req.body, clientInfo(req), !req.user);
+      sendSession(req, res, result, 'User created successfully', HTTP_STATUS.CREATED);
     } catch (error) {
-      logger.error('Error creating user:', error);
-
-      // Обработка ошибок валидации
-      if (error.name === 'ValidationError' || error.constructor.name === 'ValidationError') {
-        return res.status(HTTP_STATUS.BAD_REQUEST).json({
-          success: false,
-          message: 'Validation error',
-          error: error.message,
-          errors: error.errors || [{ message: error.message }]
-        });
+      if (error.code === '23505' || error instanceof ValidationError) {
+        return res.status(409).json({ success: false, error: 'Username or email already registered' });
       }
-
-      // Обработка ошибок уникальности
-      if (error.message.includes('already')) {
-        return res.status(HTTP_STATUS.CONFLICT).json({
-          success: false,
-          message: error.message,
-          error: error.message
-        });
-      }
-
-      // Обработка других бизнес-ошибок
-      res.status(HTTP_STATUS.BAD_REQUEST).json({
-        success: false,
-        message: error.message || 'Failed to create user',
-        error: error.message
-      });
+      throw error;
     }
   }
 
@@ -156,6 +128,11 @@ class UserController {
     try {
       const userId = parseInt(req.params.id);
       const updates = req.body;
+      if (!req.user.is_admin) {
+        delete updates.is_admin;
+        delete updates.is_moderator;
+        delete updates.status;
+      }
 
       // Check permissions
       if (req.user.id !== userId && !req.user.is_admin) {

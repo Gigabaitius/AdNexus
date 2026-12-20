@@ -21,15 +21,14 @@
  */
 const validate = (schema, property = 'body') => {
   return (req, res, next) => {
-    console.log(`validate.js got request:`, req.body);
     // Валидируем данные из указанного свойства request
-    const { error, value } = schema.validate(req[property], {
+    const { error, value } = schema.validate(req[property] ?? {}, {
       abortEarly: false, // Показать все ошибки, а не только первую
       stripUnknown: true, // Удалить неизвестные поля
       convert: true, 
       errors: {
         language: 'en', // Язык сообщений
-        render: false    // Не рендерить шаблоны
+        render: true
       }
     });
 
@@ -62,7 +61,12 @@ const validate = (schema, property = 'body') => {
     }
 
     // Заменяем данные на валидированные (с приведением типов и значениями по умолчанию)
-    req[property] = value;
+    if (property === 'query') {
+      // Express 5 exposes query as a read-only getter.
+      Object.defineProperty(req, 'query', { value, configurable: true, writable: true });
+    } else {
+      req[property] = value;
+    }
     next();
   };
 };

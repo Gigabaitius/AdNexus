@@ -7,7 +7,7 @@
  * @requires models/BaseModel
  */
 
-const BaseModel = require('../BaseModel');
+const BaseModel = require('../baseModel');
 const { MODEL_LIMITS, STATUS, PAGINATION } = require('../../constants');
 
 class CampaignModel extends BaseModel {

@@ -3,7 +3,7 @@
  * Модель для работы с API доступом пользователей
  */
 
-const BaseModel = require('../BaseModel');
+const BaseModel = require('../baseModel');
 const { ValidationError, NotFoundError } = require('../../utils/errors');
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');

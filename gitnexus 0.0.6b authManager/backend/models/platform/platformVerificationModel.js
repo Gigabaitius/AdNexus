@@ -4,7 +4,7 @@
  * @requires models/BaseModel
  */
 
-const BaseModel = require('../BaseModel');
+const BaseModel = require('../baseModel');
 const { ValidationError, NotFoundError } = require('../../utils/errors');
 const crypto = require('crypto');
 const logger = require('../../utils/logger');

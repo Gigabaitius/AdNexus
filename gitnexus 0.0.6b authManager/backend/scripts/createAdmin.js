@@ -2,11 +2,11 @@
  * Скрипт для создания первого администратора
  * Запуск: node backend/scripts/createAdmin.js
  */
-require('dotenv').config({ path: './backend/.env' });
-const bcrypt = require('bcrypt');
-const { databases } = require('../config/database');
+const { database } = require('../config/database');
+const { runMigrations } = require('../migrations/migrationRunner');
+const AuthService = require('../services/user/authService');
 const readline = require('readline');
-const { SYSTEM } = require('../constants');
+const { createUserSchema } = require('../validation/userSchemas');
 
 const rl = readline.createInterface({
   input: process.stdin,
@@ -14,13 +14,13 @@ const rl = readline.createInterface({
 });
 
 async function createAdmin() {
-  const db = databases.main;
+  await runMigrations();
   
   console.log('=== Создание администратора ===');
   
   // Проверяем, есть ли уже администраторы
-  const existingAdmin = await db.get(
-    `SELECT * FROM users WHERE is_admin = 1 LIMIT 1`
+  const existingAdmin = await database.get(
+    `SELECT id FROM users WHERE is_admin::boolean LIMIT 1`
   );
   
   if (existingAdmin) {
@@ -29,8 +29,7 @@ async function createAdmin() {
       rl.question('Создать еще одного? (y/n): ', resolve);
     });
     if (answer.toLowerCase() !== 'y') {
-      rl.close();
-      process.exit(0);
+      return;
     }
   }
   
@@ -47,28 +46,17 @@ async function createAdmin() {
     rl.question('Password: ', resolve);
   });
   
-  try {
-    // Хешируем пароль
-    const hashedPassword = await bcrypt.hash(password, SYSTEM.BCRYPT_ROUNDS);
-    
-    // Создаем админа
-    const result = await db.run(
-      `INSERT INTO users (username, email, password_hash, is_admin, is_moderator) 
-       VALUES (?, ?, ?, true, true)`,
-      [username, email, hashedPassword]
-    );
-    
-    console.log('✅ Администратор создан успешно!');
-    console.log(`ID: ${result.lastID}`);
-    console.log(`Username: ${username}`);
-    console.log(`Email: ${email}`);
-    
-  } catch (error) {
-    console.error('❌ Ошибка:', error.message);
-  }
-  
-  rl.close();
-  process.exit(0);
+  const fields = await createUserSchema.validateAsync({
+    username, email, password, is_admin: true, is_moderator: true
+  });
+  const result = await AuthService.register(fields, {}, false);
+  console.log('Создан администратор с ID', result.user.id);
 }
 
-createAdmin();
+createAdmin().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+}).finally(async () => {
+  rl.close();
+  await database.close();
+});

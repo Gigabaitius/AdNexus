@@ -2,63 +2,24 @@
 // Middleware - промежуточные обработчики запросов (аутентификация, логирование, и т.д.)
 
 const jwt = require("jsonwebtoken");
-const SECRET_KEY = process.env.SECRET_KEY; // тот же ключ, что и при генерации токена
+const RefreshTokenModel = require('../models/user/userRefreshTokenModel');
 
-/**
- * Middleware для проверки JWT токена
- * Добавляет объект user в req при успешной аутентификации
- * @param {import('express').Request} req - Express request объект
- * @param {import('express').Response} res - Express response объект
- * @param {import('express').NextFunction} next - Express next функция
- */
-function authMiddleware(req, res, next) { 
+async function authMiddleware(req, res, next) {
+  const match = /^Bearer (\S+)$/i.exec(req.get('Authorization') || '');
+  let payload;
   try {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) {
-      return res.status(401).json({
-        success: false,
-        message: 'No token provided'
-      });
-    }
-    const decoded = jwt.verify(token, SECRET_KEY);
-    console.log(`authMiddleware.js decoded from local storage: /n`, decoded);
-    // Валидация токена
-    if (!decoded.id || isNaN(decoded.id)) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid token: malformed user ID'
-      });
-    }
-
-    // Нормализуем структуру user объекта
-    req.user = {
-      id: decoded.id,  // Используем user_id из токена как id
-      user_id: decoded.id,  // Дублируем для обратной совместимости
-      username: decoded.username,
-      email: decoded.email,
-      is_admin: decoded.is_admin,
-      is_moderator: decoded.is_moderator
-    };
-    
-    next();
-
-  } catch (error) {
-    if (error.name === 'TokenExpiredError') {
-      return res.status(401).json({
-        success: false,
-        message: 'Token expired'
-      });
-    }
-    
-    return res.status(401).json({
-      success: false,
-      message: 'Invalid token'
-    });
+    payload = jwt.verify(match?.[1], process.env.SECRET_KEY, { algorithms: ['HS256'] });
+  } catch {
+    return res.status(401).json({ success: false, error: 'Invalid or expired access token' });
   }
+  if (payload.sid && Number.isInteger(payload.id)) {
+    req.user = await RefreshTokenModel.sessionUser(payload.id, payload.sid);
+  }
+  if (!req.user) return res.status(401).json({ success: false, error: 'Session expired' });
+  next();
 }
 
 function requireAdmin(req, res, next) {
-  console.log(req.user);
   if (!req.user || !req.user.is_admin) {
     return res.status(403).json({ message: "Access denied: Admins only." });
   }

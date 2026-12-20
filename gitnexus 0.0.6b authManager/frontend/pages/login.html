@@ -1,43 +1,32 @@
-<!-- *project*\frontend\pages\login.html -->
- 
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AdNexus</title>
-  <link rel="stylesheet" href="../css/base.css" />
-  <link rel="stylesheet" href="../css/layout.css" />
-  <link rel="stylesheet" href="../css/responsive.css" />
-  <link rel="stylesheet" href="../css/login.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in · AdNexus</title>
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/layout.css">
+  <link rel="stylesheet" href="../css/responsive.css">
+  <link rel="stylesheet" href="../css/account.css">
+  <script type="module" src="../js/main.js"></script>
 </head>
-
-
-<!--  -->
-
 <body>
   <div class="wrapper">
     <div id="header"></div>
-
-    <main class="form-container">
-      <h2>Login</h2>
-      <form id="login-form">
-        <input type="text" id="usernameOrEmail" name="usernameOrEmail" placeholder="Username or E-mail" required />
-        <input type="password" id="password" name="password" placeholder="Password" required />
-        <p id="login-error-message" style="color: red;"></p>
-        <button type="submit">Login</button>
-      </form>
-      <p>Don't have an account? <a href="register.html">Register</a></p>
+    <main>
+      <section class="panel">
+        <h1>Log in</h1>
+        <form id="login-form" method="post" action="/api/users/login" data-auth="login">
+          <label>Username or email<input id="usernameOrEmail" name="usernameOrEmail" autocomplete="username" required></label>
+          <label>Password<input type="password" id="password" name="password" autocomplete="current-password" required></label>
+          <p role="alert" id="form-error"></p>
+          <button type="submit" class="primary" disabled>Log in</button>
+          <noscript>Enable JavaScript to continue.</noscript>
+        </form>
+        <p>New to AdNexus? <a href="register.html">Register</a></p>
+      </section>
     </main>
-
     <div id="footer"></div>
-
-    <script src="../js/main.js" type="module"></script>
-    <script type="module" src="../js/authManager.js"></script>
-    <script type="module" src="../js/.newLogin.js"></script>
-    <script src="https://kit.fontawesome.com/7afbd3200b.js" crossorigin="anonymous"></script>
   </div>
 </body>
-
 </html>

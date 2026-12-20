@@ -1,163 +1,66 @@
-// *project*/backend/migrations/migrationRunner.js]
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { database } = require('../config/database');
 
-const sqlite3 = require('sqlite3').verbose();
-const fs = require('fs').promises;
-const path = require('path');
-const paths = require('../config/paths');
-const BaseModel = require('../models/BaseModel');
+// Use only the schema section of the original pg_dump. The database, locale,
+// connection, public schema and object owners belong to the local installation.
+async function installBaseline(client) {
+  const dump = await fs.readFile(path.join(__dirname, '../db/PG_adnexus_dump.sql'), 'utf8');
+  const start = dump.indexOf('CREATE SCHEMA public;');
+  const end = dump.lastIndexOf('\\unrestrict');
+  if (start < 0 || end <= start) throw new Error('Unrecognized AdNexus baseline');
+  const schema = dump.slice(start, end)
+    .replace('CREATE SCHEMA public;', '')
+    .replace(/^ALTER .* OWNER TO .*;\r?$/gm, '');
+  await client.query('SET LOCAL check_function_bodies = off');
+  await client.query(schema);
+}
 
-/**
- * Класс для управления миграциями базы данных
- */
-class MigrationRunner {
-  constructor(dbPath) {
-    this.db = new sqlite3.Database(dbPath);
-  }
-
-  /**
-   * Промисифицированная версия db.run
-   */
-  run(sql, params = []) {
-    return new Promise((resolve, reject) => {
-      this.db.run(sql, params, function(err) {
-        if (err) reject(err);
-        else resolve({ lastID: this.lastID, changes: this.changes });
-      });
-    });
-  }
-
-  /**
-   * Промисифицированная версия db.all
-   */
-  all(sql, params = []) {
-    return new Promise((resolve, reject) => {
-      this.db.all(sql, params, (err, rows) => {
-        if (err) reject(err);
-        else resolve(rows);
-      });
-    });
-  }
-
-  /**
-   * Создает таблицу для отслеживания миграций
-   */
-  async createMigrationsTable() {
-    await this.run(`
-      CREATE TABLE IF NOT EXISTS migrations (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        filename TEXT UNIQUE NOT NULL,
-        executed_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-  }
-
-  /**
-   * Выполняет все невыполненные миграции
-   */
-  async runMigrations() {
-    console.log('🔄 Starting migrations...');
-    
-    await this.createMigrationsTable();
-    
-    // Получаем выполненные миграции
-    const executed = await this.all('SELECT filename FROM migrations');
-    const executedSet = new Set(executed.map(m => m.filename));
-    
-    // Читаем файлы миграций
-    const migrationsDir = __dirname;
-    const files = await fs.readdir(migrationsDir);
-    const migrationFiles = files
-      .filter(f => f.match(/^\d{3}_.*\.js$/) && f !== 'migrationRunner.js')
-      .sort();
-    
-    let migrationsRun = 0;
-    
-    for (const file of migrationFiles) {
-      if (!executedSet.has(file)) {
-        console.log(`📝 Running migration: ${file}`);
-        
-        try {
-          const migration = require(path.join(migrationsDir, file));
-          await migration.up(this);
-          await this.run('INSERT INTO migrations (filename) VALUES (?)', [file]);
-          console.log(`✅ Migration ${file} completed`);
-          migrationsRun++;
-        } catch (error) {
-          console.error(`❌ Migration ${file} failed:`, error);
-          throw error;
-        }
-      }
-    }
-    
-    if (migrationsRun === 0) {
-      console.log('✅ All migrations are up to date');
-    } else {
-      console.log(`✅ Completed ${migrationsRun} migrations`);
-    }
-  }
-
-  /**
-   * Откатывает последнюю миграцию
-   */
-  async rollbackLast() {
-    const lastMigration = await this.all(
-      'SELECT filename FROM migrations ORDER BY id DESC LIMIT 1'
+async function runMigrations() {
+  const client = await database.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('adnexus.schema'))");
+    await client.query('SET LOCAL search_path = public');
+    const { rows } = await client.query(
+      "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
     );
-    
-    if (lastMigration.length === 0) {
-      console.log('No migrations to rollback');
-      return;
+    if (!rows.length) await installBaseline(client);
+    else if (!rows.some(row => row.tablename === 'users')) {
+      throw new Error('Expected an empty database or an existing AdNexus schema');
     }
-    
-    const filename = lastMigration[0].filename;
-    console.log(`🔙 Rolling back: ${filename}`);
-    
-    try {
-      const migration = require(path.join(__dirname, filename));
-      if (migration.down) {
-        await migration.down(this);
-        await this.run('DELETE FROM migrations WHERE filename = ?', [filename]);
-        console.log(`✅ Rolled back: ${filename}`);
-      } else {
-        console.log(`⚠️  No rollback function for: ${filename}`);
-      }
-    } catch (error) {
-      console.error(`❌ Rollback failed:`, error);
-      throw error;
-    }
-  }
 
-  close() {
-    return new Promise((resolve, reject) => {
-      this.db.close(err => {
-        if (err) reject(err);
-        else resolve();
-      });
-    });
+    await client.query(`CREATE TABLE IF NOT EXISTS public.migrations (
+      id serial PRIMARY KEY, filename text NOT NULL UNIQUE, executed_at timestamptz DEFAULT now()
+    )`);
+    const files = (await fs.readdir(__dirname)).filter(f => /^\d{3}_.*\.sql$/.test(f)).sort();
+    for (const file of files) {
+      const applied = await client.query('SELECT 1 FROM migrations WHERE filename = $1', [file]);
+      if (applied.rowCount) continue;
+      await client.query(await fs.readFile(path.join(__dirname, file), 'utf8'));
+      await client.query('INSERT INTO migrations(filename) VALUES ($1)', [file]);
+    }
+    // Fail before accepting HTTP traffic when an older installation is incomplete.
+    await client.query('SELECT id, username, email, password_hash, is_admin, is_moderator, status FROM users LIMIT 0');
+    await client.query(`SELECT id, user_id, token, token_unique_id, expires_at, created_at,
+      last_used_at, is_revoked, device_info, ip_address FROM user_refresh_tokens LIMIT 0`);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
   }
 }
 
-// Скрипт для запуска миграций
 if (require.main === module) {
-  const dbPath = process.argv[2] || paths.MAIN_DB; // Используем единый путь
-  const action = process.argv[3] || 'up';
-  
-  const runner = new MigrationRunner(dbPath);
-  
-  (async () => {
-    try {
-      if (action === 'up') {
-        await runner.runMigrations();
-      } else if (action === 'down') {
-        await runner.rollbackLast();
-      }
-    } catch (error) {
-      console.error('Migration error:', error);
-      process.exit(1);
-    } finally {
-      await runner.close();
-    }
-  })();
+  runMigrations()
+    .then(() => console.log('PostgreSQL schema is up to date'))
+    .catch(error => {
+      console.error('Migration failed:', error.message);
+      process.exitCode = 1;
+    })
+    .finally(() => database.close());
 }
 
-module.exports = MigrationRunner;
+module.exports = { runMigrations };

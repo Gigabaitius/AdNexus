@@ -192,3 +192,16 @@ footer h6 {
 .campaign-details::-webkit-scrollbar-thumb:hover {
     background: #555;
 }
+[hidden] { display: none !important; }
+.logo a { color: white; text-decoration: none; }
+.logo .highlight { color: #b7f4ff; }
+.nav-links { z-index: 20; margin: 0; padding: 12px; }
+.nav-links li a:hover { padding: 10px; }
+.burger, .nav-links button {
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: white;
+}
+.site-footer { text-align: center; padding: 20px; font-size: .9rem; }
+#site-error:not(:empty) { color: #ae2137; padding: 16px; text-align: center; }

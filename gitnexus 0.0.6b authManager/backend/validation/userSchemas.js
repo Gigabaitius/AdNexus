@@ -152,14 +152,12 @@ const updateUserSchema = Joi.object({
   
   is_admin: Joi.boolean()
     .optional()
-    .default(false)
     .messages({
       'boolean.base': 'is_admin must be a boolean value'
     }),
 
   is_moderator: Joi.boolean()
     .optional()
-    .default(false)
     .messages({
       'boolean.base': 'is_moderator must be a boolean value'
     })
