@@ -1,5 +1,5 @@
-.publication .ad-state.confirmed { color: #146342; background: #d7f6e8; }
-.publication form { margin-top: 16px; }
+.ad-state.confirmed { color: #146342; background: #d7f6e8; }
+:is(.publication, .report) form { margin-top: 16px; }
 .publication-entry {
   border: 1px solid #dfe0ef;
   padding: 16px;
@@ -16,6 +16,6 @@
 .publication-history { margin-top: 18px; border-top: 1px solid #e3e5ef; padding-top: 14px; }
 .publication-history > button { margin-top: 14px; }
 @media (max-width: 570px) {
-  .publication .listing-actions button { width: 100%; }
+  :is(.publication, .report) .listing-actions button { width: 100%; }
   .publication-entry { padding: 12px; }
 }

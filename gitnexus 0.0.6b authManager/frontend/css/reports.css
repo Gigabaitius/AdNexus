@@ -1,0 +1,32 @@
+.report-inputs, .report-figures dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.report-inputs input { min-width: 0; }
+.report-figures {
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 10px;
+  background: #f5f4fe;
+  font-variant-numeric: tabular-nums;
+}
+.report-figures dl { margin: 0; }
+.report-figures dt, #account .report-figures p, .report-goal > span {
+  color: #565c79;
+  font-size: .83rem;
+}
+.report-figures dd { color: #191934; font-size: 1.15rem; overflow-wrap: anywhere; }
+#account .report-figures p { margin: 10px 0 0; }
+.report-goal { margin-top: 14px; }
+.report-goal progress { display: block; width: 100%; height: 12px; margin: 6px 0; accent-color: #5740c6; }
+.report-goal .met { color: #166346; }
+.report-goal .below { color: #8a5200; }
+.campaign-results { margin-top: 16px; border-top: 1px solid #dcddeb; padding-top: 14px; }
+.campaign-results .report-figures { background: white; }
+@media (max-width: 570px) {
+  .report-inputs { grid-template-columns: 1fr; gap: 0; }
+  .report-figures dl { grid-template-columns: 1fr; gap: 6px; }
+  .report-figures dl > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+  .report-figures dd { font-size: 1rem; margin: 0; }
+}

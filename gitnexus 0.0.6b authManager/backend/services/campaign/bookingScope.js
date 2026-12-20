@@ -1,6 +1,7 @@
-const { AppError } = require('../../utils/errors');
+const { AppError, NotFoundError, AuthorizationError } = require('../../utils/errors');
+const { database } = require('../../config/database');
 
-// Both booking management and creative review must enforce the same participants.
+// All booking actions must enforce the same participants.
 const today = "(now() AT TIME ZONE 'UTC')::date";
 const conflict = message => new AppError(message, 409);
 const canChange = `b.status = 'approved' AND b.start_date > ${today}
@@ -17,4 +18,14 @@ const visible = `c.planning_only AND p.user_id = r.recipient_id
 const creativeOpen = `b.status = 'approved' AND b.start_date > ${today}
   AND b.actual_start_date IS NULL AND p.deleted_at IS NULL AND c.deleted_at IS NULL`;
 
-module.exports = { today, tables, visible, canChange, creativeOpen, conflict };
+async function lockParticipant(userId, bookingId, role) {
+  const values = [userId, bookingId];
+  const row = await database.get(`SELECT c.user_id AS advertiser, r.recipient_id AS publisher,
+      b.id, c.title, p.name ${tables} WHERE ${visible} AND b.id = $2
+      FOR UPDATE OF c, p, b FOR SHARE OF pm`, values);
+  if (!row) throw new NotFoundError('Booking not found');
+  if (row[role] !== userId) throw new AuthorizationError('This action belongs to the other party');
+  return row;
+}
+
+module.exports = { lockParticipant, today, tables, visible, canChange, creativeOpen, conflict };

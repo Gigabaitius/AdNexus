@@ -2,6 +2,7 @@ import auth from './authManager.js';
 import { button, element, paginate } from './listing.js';
 import { calendar } from './calendar.js';
 import { creativePanel } from './creatives.js';
+import { reportPanel } from './reports.js';
 import { publicationPanel } from './publications.js';
 import { historyPanel } from './placementHistory.js';
 
@@ -129,10 +130,17 @@ function card(item, refresh, params) {
 
   if (item.pending) article.append(pendingPanel(item, send));
   else if (item.editable) article.append(changeForm(item, send));
-  const publication = publicationPanel(item, params.has('id'), (state, notice) => {
-    if (params.has('publication') && params.get('publication') !== state) refresh(notice);
+  const direct = params.has('id');
+  const reviewingReport = ['submitted', 'changes_requested', 'confirmed'].includes(item.report_status);
+  const report = reportPanel(item, direct, (state, notice) => {
+    if (params.has('report') && params.get('report') !== state) refresh(notice);
   });
-  article.append(message, creativePanel(item, publication.reload), publication.panel, historyPanel(item.request_id));
+  const publication = publicationPanel(item, direct && !reviewingReport, (state, notice) => {
+    if (params.has('publication') && params.get('publication') !== state) return refresh(notice);
+    if (state === 'confirmed') report.reload();
+  });
+  article.append(message, creativePanel(item, publication.reload), publication.panel, report.panel,
+    historyPanel(item.request_id));
   return article;
 }
 

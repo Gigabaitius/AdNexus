@@ -1,4 +1,5 @@
 const { database } = require('../../config/database');
+const { rates } = require('./reportMetrics');
 const notifications = require('../notification/notificationService');
 const offer = require('../../models/platform/publicOffer');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
@@ -19,10 +20,19 @@ async function createDraft(userId, draft) {
 }
 
 async function listDrafts(userId) {
-  return database.all(`SELECT ${draftFields}, booked_total, budget_remaining, end_date < ${today} AS expired,
+  const drafts = await database.all(`SELECT ${draftFields}, booked_total, budget_remaining, end_date < ${today} AS expired,
+    (SELECT json_build_object('count', count(*), 'impressions', sum(rep.impressions),
+        'clicks', sum(rep.clicks), 'conversions', sum(rep.conversions))
+      FROM campaign_platforms b JOIN booking_reports rep ON rep.booking_id = b.id
+      WHERE b.campaign_id = campaigns.id AND rep.status = 'confirmed'
+      HAVING count(*) > 0) AS results,
     ARRAY(SELECT platform_id FROM placement_requests WHERE campaign_id = campaigns.id) AS requested
     FROM campaigns JOIN campaign_budget_summary totals ON totals.campaign_id = campaigns.id
     WHERE ${ownDraft} ORDER BY id DESC`, [userId]);
+  for (const draft of drafts) {
+    if (draft.results) Object.assign(draft.results, rates(draft.results));
+  }
+  return drafts;
 }
 
 function conflict(message) {

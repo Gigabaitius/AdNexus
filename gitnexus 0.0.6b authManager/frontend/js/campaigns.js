@@ -1,4 +1,5 @@
 import auth from './authManager.js';
+import { campaignResults } from './reports.js';
 import { historyPanel } from './placementHistory.js';
 import { bookingPanel } from './bookings.js';
 import { button, element, paginate, rate } from './listing.js';
@@ -146,6 +147,7 @@ export function setupCampaigns(user) {
       const booked = draft.booked_total ?? '0.00';
       const remaining = draft.budget_remaining ?? draft.budget_total;
       brief.append(element('p', 'Booked ' + booked + ' ' + draft.currency + ' · Remaining ' + remaining + ' ' + draft.currency, 'budget'));
+      if (draft.results) brief.append(campaignResults(draft.results));
       if (draft.description) brief.append(element('p', draft.description));
       if (draft.expired) brief.append(element('p', 'Campaign dates have passed. Create a new campaign.'));
     }
