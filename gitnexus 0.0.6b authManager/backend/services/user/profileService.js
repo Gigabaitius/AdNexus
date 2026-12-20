@@ -37,7 +37,7 @@ class ProfileService {
    * Update profile
    * @param {number} userId - User ID
    * @param {Object} profileData - Profile data to update
-   * @returns {Promise<boolean>} Success status
+   * @returns {Promise<Object>} Updated profile
    */
   static async updateProfile(userId, profileData) {
     // Check if user exists
@@ -46,10 +46,15 @@ class ProfileService {
       throw new Error('User not found');
     }
 
-    // Update profile
-    await UserProfileModel.update(userId, profileData);
-
-    return true;
+    const changes = { ...profileData };
+    for (const key of ['phone', 'company_name', 'bio', 'avatar_url']) {
+      if (typeof changes[key] === 'string') changes[key] = changes[key].trim() || null;
+    }
+    const current = await UserProfileModel.findByUserId(userId);
+    if (!current) return UserProfileModel.create({ ...changes, user_id: userId });
+    if ('phone' in changes && changes.phone !== current.phone) changes.phone_verified = false;
+    if ('company_name' in changes && changes.company_name !== current.company_name) changes.company_verified = false;
+    return UserProfileModel.updateByUserId(userId, changes);
   }
 
   /**
@@ -60,7 +65,7 @@ class ProfileService {
    */
   static async requestPhoneVerification(userId, phone) {
     // Update phone number
-    await UserProfileModel.update(userId, { phone, phone_verified: false });
+    await UserProfileModel.updateByUserId(userId, { phone, phone_verified: false });
 
     // Generate verification code (6 digits)
     const code = Math.floor(100000 + Math.random() * 900000).toString();
@@ -102,7 +107,7 @@ class ProfileService {
     }
 
     // Update profile
-    await UserProfileModel.update(userId, { phone_verified: true });
+    await UserProfileModel.updateByUserId(userId, { phone_verified: true });
 
     // Mark token as used
     await UserVerificationModel.markAsUsed(token);
@@ -118,7 +123,7 @@ class ProfileService {
    */
   static async updateNotificationSettings(userId, settings) {
     const settingsJson = JSON.stringify(settings);
-    await UserProfileModel.update(userId, { notification_settings: settingsJson });
+    await UserProfileModel.updateByUserId(userId, { notification_settings: settingsJson });
     return true;
   }
 
@@ -131,7 +136,7 @@ class ProfileService {
    */
   static async requestCompanyVerification(userId, companyName, verificationData) {
     // Update company name
-    await UserProfileModel.update(userId, {
+    await UserProfileModel.updateByUserId(userId, {
       company_name: companyName,
       company_verified: false
     });
@@ -152,7 +157,7 @@ class ProfileService {
    * @returns {Promise<boolean>} Success status
    */
   static async updateAvatar(userId, avatarUrl) {
-    await UserProfileModel.update(userId, { avatar_url: avatarUrl });
+    await UserProfileModel.updateByUserId(userId, { avatar_url: avatarUrl });
     return true;
   }
 

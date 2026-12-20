@@ -190,7 +190,7 @@ const updateProfileSchema = Joi.object({
     }),
 
   avatar_url: Joi.string()
-    .uri()
+    .uri({ scheme: ['https', 'http'] })
     .optional()
     .allow('', null)
     .messages({
@@ -220,7 +220,7 @@ const updateProfileSchema = Joi.object({
     marketing_emails: Joi.boolean(),
     security_alerts: Joi.boolean()
   }).optional()
-});
+}).min(1);
 
 // Схема управления финансами
 const addFundsSchema = Joi.object({

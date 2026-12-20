@@ -13,6 +13,7 @@ async function authMiddleware(req, res, next) {
     return res.status(401).json({ success: false, error: 'Invalid or expired access token' });
   }
   if (payload.sid && Number.isInteger(payload.id)) {
+    req.sessionId = payload.sid;
     req.user = await RefreshTokenModel.sessionUser(payload.id, payload.sid);
   }
   if (!req.user) return res.status(401).json({ success: false, error: 'Session expired' });

@@ -64,9 +64,8 @@ async function start() {
   const account = document.getElementById('account');
   if (account) {
     if (!user) return location.replace('login.html');
-    document.getElementById('username').textContent = user.username;
-    document.getElementById('email').textContent = user.email;
-    document.getElementById('role').textContent = user.is_admin ? 'Administrator' : user.is_moderator ? 'Moderator' : 'Member';
+    const { mountDashboard } = await import('./dashboard.js');
+    mountDashboard(user);
     account.hidden = false;
   }
 }

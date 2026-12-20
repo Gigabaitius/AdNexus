@@ -2,6 +2,8 @@
  * @file Контроллер аутентификации
  * @module controllers/authController
  */
+const RefreshTokenModel = require('../models/user/userRefreshTokenModel');
+const { UAParser } = require('ua-parser-js');
 const AuthService = require('../services/user/authService');
 const logger = require('../utils/logger');
 const { HTTP_STATUS } = require('../constants');
@@ -35,6 +37,31 @@ class AuthController {
     if (typeof token === 'string') await AuthService.logout(token);
     clearSession(req, res);
     res.json({ success: true, message: 'Logout successful' });
+  }
+
+  static async sessions(req, res) {
+    const rows = await RefreshTokenModel.getUserSessions(req.user.id);
+    const sessions = rows.map(row => {
+      const ua = new UAParser(row.deviceInfo?.userAgent || '').getResult();
+      return {
+        id: row.id,
+        current: row.id === req.sessionId,
+        browser: ua.browser.name || 'Unknown browser',
+        os: ua.os.name || 'Unknown device',
+        createdAt: row.createdAt,
+        lastUsedAt: row.lastUsedAt
+      };
+    });
+    res.set('Cache-Control', 'no-store').json({ success: true, sessions });
+  }
+
+  static async endSession(req, res) {
+    const id = req.params.sessionId;
+    if (id === req.sessionId) {
+      return res.status(400).json({ success: false, error: 'Use Log out on this device.' });
+    }
+    await RefreshTokenModel.revokeSession(req.user.id, id);
+    res.json({ success: true });
   }
 
   static async revokeAllSessions(req, res) {

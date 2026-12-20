@@ -168,3 +168,42 @@ test('registration rolls back all inserts if session creation fails', async t =>
   await assert.rejects(AuthService.register(fields), /test interruption/);
   assert.equal(await database.get('SELECT id FROM users WHERE username = $1', [fields.username]), undefined);
 });
+
+test('profile edits persist, validation and ownership apply, changed contact loses verification', async () => {
+  const { data } = await api('register', { body: { ...credentials, username: 'Publisher', email: 'pub@example.com' } });
+  const token = data.accessToken;
+  const id = data.user.id;
+  const path = id + '/profile';
+  const save = body => api(path, { method: 'PUT', body, token });
+  assert.equal((await save({ phone: 'not a number' })).status, 400);
+  assert.equal((await save({ bio: 'Z'.repeat(501) })).status, 400);
+  await database.run('UPDATE user_profiles SET company_verified = true WHERE user_id = $1', [id]);
+  const result = await save({ company_name: 'Ad Studio', bio: 'News', preferred_language: 'ru', timezone: 'Europe/Moscow' });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.profile.company_verified, false);
+  assert.equal(result.data.profile.company_name, 'Ad Studio');
+  await save({ bio: '' });
+  const me = await api('me', { token });
+  assert.equal(me.data.profile.bio, null);
+  assert.equal(me.data.profile.timezone, 'Europe/Moscow');
+  const other = await api('login', { body: login });
+  assert.equal((await api(path, { method: 'PUT', token: other.data.accessToken, body: { bio: 'Other' } })).status, 403);
+});
+
+test('session management is limited to the owner and keeps the current session active', async () => {
+  const body = { ...login, usernameOrEmail: 'Publisher' };
+  const first = await api('login', { body });
+  const second = await api('login', { body });
+  const token = first.data.accessToken;
+  const sessions = (await api('sessions', { token })).data.sessions;
+  assert.equal(sessions.filter(s => s.current).length, 1);
+  assert.ok(sessions.every(s => !s.token && !s.refreshToken && !s.ipAddress));
+  const target = (await api('sessions', { token: second.data.accessToken })).data.sessions.find(s => s.current);
+  const end = access => api('sessions/' + target.id, { method: 'DELETE', token: access });
+  const other = await api('login', { body: login });
+  assert.equal((await end(other.data.accessToken)).status, 404);
+  assert.equal((await end(second.data.accessToken)).status, 400);
+  assert.equal((await end(token)).status, 200);
+  assert.equal((await api('me', { token: second.data.accessToken })).status, 401);
+  assert.equal((await api('me', { token })).status, 200);
+});

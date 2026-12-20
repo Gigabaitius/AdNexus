@@ -102,17 +102,18 @@ class UserProfileModel extends BaseModel {
 
     const query = `
       UPDATE ${this.tableName} 
-      SET ${setClause}
+      SET ${setClause}, updated_at = CURRENT_TIMESTAMP
       WHERE user_id = ?
+      RETURNING *
     `;
 
-    const result = await this.safeQuery('run', query, values);
+    const result = await this.safeQuery('get', query, values);
 
-    if (result.changes === 0) {
+    if (!result) {
       throw new NotFoundError('User profile not found');
     }
 
-    return await this.findByUserId(userId);
+    return result;
   }
 
   /**

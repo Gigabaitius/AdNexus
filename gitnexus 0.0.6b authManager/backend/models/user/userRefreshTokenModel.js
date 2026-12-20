@@ -223,24 +223,11 @@ class RefreshTokenModel extends BaseModel {
      * @returns {Promise<boolean>} Успешность операции
      */
     static async revokeSession(userId, sessionId) {
-        // Находим токен по unique_id
-        const query = `
-        SELECT * FROM user_refresh_tokens 
-        WHERE token_unique_id = $1 AND user_id = $2
-    `;
-
-        const tokenRecord = await RefreshTokenModel.safeQuery('get', query, [sessionId, userId]);
-
-        if (!tokenRecord) {
-            throw new NotFoundError('Session not found');
-        }
-
-        // Инвалидируем по хешу
-        await this.safeQuery('run',
-            'UPDATE user_refresh_tokens SET is_revoked = true WHERE id = $1 AND user_id = $2',
-            [tokenRecord.id, userId]);
-
-        logger.info('Session revoked', { userId, sessionId });
+        const result = await this.safeQuery('run', `
+            UPDATE user_refresh_tokens SET is_revoked = true
+            WHERE token_unique_id = $1 AND user_id = $2 AND NOT is_revoked
+        `, [sessionId, userId]);
+        if (!result.changes) throw new NotFoundError('Session not found');
         return true;
     }
 
