@@ -5,13 +5,14 @@ const offer = require('../../models/platform/publicOffer');
 const { NotFoundError, ValidationError } = require('../../utils/errors');
 
 const { today, tables, visible, canChange, conflict } = require('./bookingScope');
+const publication = require('./publicationScope');
 const state = `CASE WHEN b.status = 'cancelled' THEN 'cancelled'
   WHEN b.end_date < ${today} THEN 'past'
   WHEN b.start_date <= ${today} THEN 'ongoing'
   WHEN ch.status = 'pending' AND (${canChange}) THEN 'pending'
   ELSE 'confirmed' END`;
 
-async function list(userId, { page, id, role, status, creative, from, to }) {
+async function list(userId, { page, id, role, status, creative, publication: publicationStatus, from, to }) {
   const values = [userId];
   const bind = value => '$' + values.push(value);
   const conditions = [visible];
@@ -19,22 +20,17 @@ async function list(userId, { page, id, role, status, creative, from, to }) {
   if (role) conditions.push(role === 'advertiser' ? 'c.user_id = $1' : 'r.recipient_id = $1');
   if (status) conditions.push(state + ' = ' + bind(status));
   if (creative) conditions.push("coalesce(ad.status, 'empty') = " + bind(creative));
+  if (publicationStatus) conditions.push(publication.state + ' = ' + bind(publicationStatus));
   if (from) conditions.push('b.end_date >= ' + bind(from));
   if (to) conditions.push('b.start_date <= ' + bind(to));
   const source = `${tables}
-    LEFT JOIN LATERAL (
-      SELECT status FROM booking_creatives WHERE booking_id = b.id AND (c.user_id = $1 OR status <> 'draft')
-      ORDER BY version DESC LIMIT 1
-    ) ad ON true
-    LEFT JOIN LATERAL (
-      SELECT * FROM booking_changes WHERE booking_id = b.id ORDER BY id DESC LIMIT 1
-    ) ch ON true
+    ${publication.joins}
     WHERE ${conditions.join(' AND ')}`;
   const limit = 10;
   const { total } = await database.get(`SELECT count(*)::int AS total ${source}`, values);
   const data = await database.all(`SELECT b.id, r.id AS request_id, c.title, p.name AS platform_name,
       CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END AS role,
-      coalesce(ad.status, 'empty') AS creative_status,
+      coalesce(ad.status, 'empty') AS creative_status, ${publication.state} AS publication_status,
       b.ad_format, b.agreed_price, b.currency, r.pricing_model, r.metric,
       (SELECT volume FROM placement_proposals WHERE id = b.proposal_id) AS volume, ${state} AS status, (${canChange}) AS editable,
       (${offer.published} AND c.deleted_at IS NULL) AS published,

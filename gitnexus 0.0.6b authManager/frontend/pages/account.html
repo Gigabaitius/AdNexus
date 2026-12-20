@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="../css/dashboard.css">
   <link rel="stylesheet" href="../css/listing.css">
   <link rel="stylesheet" href="../css/creatives.css">
+  <link rel="stylesheet" href="../css/publications.css">
   <script type="module" src="../js/main.js"></script>
 </head>
 <body>
@@ -181,6 +182,13 @@
                 <option value="empty">Not submitted</option><option value="draft">Private draft</option>
                 <option value="submitted">In review</option><option value="changes_requested">Changes requested</option>
                 <option value="approved">Approved</option>
+              </select></label>
+              <label>Publication<select name="publication"><option value="">All publications</option>
+                <option value="awaiting_ad">Awaiting ad approval</option><option value="scheduled">Awaiting start</option>
+                <option value="ready">Ready for link</option><option value="submitted">Awaiting review</option>
+                <option value="changes_requested">Corrections requested</option><option value="confirmed">Confirmed</option>
+                <option value="paused">Change pending</option><option value="closed">Window closed</option>
+                <option value="unavailable">Unavailable</option>
               </select></label>
               <label>From<input type="date" name="from"></label>
               <label>Through<input type="date" name="to"></label>

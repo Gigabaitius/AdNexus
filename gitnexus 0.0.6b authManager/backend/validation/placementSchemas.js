@@ -52,6 +52,8 @@ exports.history = Joi.object({ page });
 exports.bookingList = Joi.object({
   page, id: id.optional(),
   role: Joi.string().valid('advertiser', 'publisher'),
+  publication: Joi.string().valid('unavailable', 'paused', 'closed', 'awaiting_ad', 'scheduled',
+    'ready', 'submitted', 'changes_requested', 'confirmed'),
   creative: Joi.string().valid('empty', 'draft', 'submitted', 'changes_requested', 'approved'),
   status: Joi.string().valid('confirmed', 'pending', 'cancelled', 'ongoing', 'past'),
   from: date.optional(),

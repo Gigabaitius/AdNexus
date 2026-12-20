@@ -63,7 +63,7 @@ export function adPreview(format, url, version) {
     destination.textContent = ad.landing_url || 'Destination URL';
     try {
       const target = new URL(ad.landing_url);
-      if (/^https?:\/\//i.test(ad.landing_url) && !/[\s\\]/.test(ad.landing_url) &&
+      if (/^https?:\/\/[^/?#]/i.test(ad.landing_url) && !/[\s\\\x00-\x1f\x7f]/.test(ad.landing_url) &&
           !target.username && !target.password && target.href.length <= 2048) {
         link.href = target.href;
         destination.textContent = target.href;
