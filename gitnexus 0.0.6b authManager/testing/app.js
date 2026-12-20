@@ -1,5 +1,6 @@
 // One PostgreSQL database per Node test process or Playwright worker.
 // Override application credentials before loading any backend module.
+const mailbox = require('./mailbox');
 const crypto = require('node:crypto');
 const { Client } = require('pg');
 const name = 'adnexus_test_' + crypto.randomBytes(10).toString('hex');
@@ -31,12 +32,15 @@ async function start() {
   await maintenance.connect();
   await maintenance.query('CREATE DATABASE ' + name);
   created = true;
+  await mailbox.start();
   server = await startServer(0, '127.0.0.1');
-  return 'http://127.0.0.1:' + server.address().port;
+  process.env.APP_URL = 'http://127.0.0.1:' + server.address().port;
+  return process.env.APP_URL;
 }
 
 async function stop() {
   if (server) await new Promise(resolve => server.close(resolve));
+  if (server) await mailbox.stop();
   await database.close();
   try {
     if (created) await maintenance.query('DROP DATABASE ' + name);

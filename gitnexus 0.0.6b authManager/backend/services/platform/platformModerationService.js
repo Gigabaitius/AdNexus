@@ -1,3 +1,4 @@
+const { requireVerified } = require('../user/accountAccess');
 const { database } = require('../../config/database');
 const PlatformAudienceModel = require('../../models/platform/platformAudienceModel');
 const PlatformPricingModel = require('../../models/platform/platformPricingModel');
@@ -38,6 +39,7 @@ class PlatformModerationService {
       );
       if (!row) throw new NotFoundError('Platform not found');
       if (row.status !== 'draft') throw new BusinessError('Only drafts can be submitted');
+      await requireVerified(userId);
       const checks = await this.performAutomaticChecks(platformId);
       if (checks.status === 'rejected') {
         await PlatformModerationModel.updateStatus(platformId, 'requires_changes', null, checks.reasons.join('; '));
@@ -125,6 +127,7 @@ class PlatformModerationService {
       if (!row) throw new NotFoundError('Platform not found');
       if (row.user_id === moderatorId) throw new BusinessError('A different moderator must review your platform');
       if (row.status !== 'pending_review') throw new BusinessError('Platform is not pending moderation');
+      if (decision === 'approved') await requireVerified(row.user_id);
       const status = { approved: 'active', rejected: 'rejected', requires_changes: 'draft' }[decision];
       await PlatformModerationModel.updateStatus(platformId, decision, moderatorId, notes);
       await PlatformModel.updateStatus(platformId, status);

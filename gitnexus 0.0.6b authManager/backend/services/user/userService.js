@@ -3,6 +3,8 @@
  * Обновления для работы с новыми моделями
  */
 
+const { database } = require('../../config/database');
+const Sessions = require('../../models/user/userRefreshTokenModel');
 const UserFinanceModel = require('../../models/user/userFinanceModel');
 const UserProfileModel = require(`../../models/user/userProfileModel`)
 const UserModel = require('../../models/user/userModel');
@@ -210,14 +212,23 @@ class UserService {
 
   // Обновить updateUser для работы с профилем:
   static async updateUser(userId, updates) {
-    const { profile, ...userUpdates } = updates;
+    const { profile, currentPassword, ...userUpdates } = updates;
 
-    return await UserModel.transaction(async () => {
-      let updatedUser = null;
+    return database.withTransaction(async () => {
+      if (userUpdates.email) {
+        const user = await database.get('SELECT email, password_hash FROM users WHERE id=$1 FOR UPDATE', [userId]);
+        if (!user || !await UserModel.verifyPassword(user, currentPassword)) throw new Error('Incorrect current password');
+        if (userUpdates.email !== user.email) {
+          userUpdates.email_verified = false;
+          await database.run(`UPDATE user_verification_tokens SET used_at=now() AT TIME ZONE 'UTC'
+            WHERE user_id=$1 AND type IN ('email','password_reset') AND used_at IS NULL`, [userId]);
+          await Sessions.revokeAllUserTokens(userId);
+        }
+      }
 
       // Обновляем основную информацию
       if (Object.keys(userUpdates).length > 0) {
-        updatedUser = await UserModel.update(userId, userUpdates);
+        await UserModel.update(userId, userUpdates);
       }
 
       // Обновляем профиль

@@ -1,4 +1,4 @@
-const { test, expect, register, login, menu, password, unique, fits } = require('./fixtures');
+const { confirmEmail, test, expect, register, login, menu, password, unique, fits } = require('./fixtures');
 
 test('home, registration, reload, logout, incorrect password and email login', async ({ page }) => {
   await page.goto('/');
@@ -74,7 +74,7 @@ test('end another session while keeping this browser signed in', async ({ page, 
 });
 
 test('owner edits draft, moderator requests changes and approves, guest searches', async ({ page, browser, baseURL }) => {
-  await register(page);
+  await confirmEmail(page, await register(page));
   const name = unique('Design');
   await page.getByRole('link', { name: 'Platforms', exact: true }).click();
   await page.getByText('+ Add platform').click();

@@ -19,6 +19,10 @@ function marketplace(origin) {
     const username = unique(prefix);
     const result = await api('users/register', null, { username, email: username + '@example.com', password });
     assert.equal(result.status, 201, result.message);
+    const link = require('./mailbox').link(username + '@example.com');
+    assert.ok(link, 'Expected a verification email');
+    const verified = await api('users/verify-email', null, { token: link.split('=')[1] });
+    assert.equal(verified.status, 200);
     return { username, token: result.accessToken, id: result.user.id };
   }
 

@@ -124,6 +124,7 @@ export function mountDashboard(user) {
   byId('role').textContent = user.is_admin ? 'Administrator' : user.is_moderator ? 'Moderator' : 'Member';
   document.querySelector('.avatar').textContent = user.username.slice(0, 2).toUpperCase();
   profileEditor(user);
+  accountAccess(user);
   byId('reload-sessions').addEventListener('click', sessions);
 
   const showCalendar = setupPlacementCalendar();
@@ -165,4 +166,57 @@ export function mountDashboard(user) {
   }
   window.addEventListener('hashchange', selectSection);
   selectSection();
+}
+
+function accountAccess(user) {
+  const resend = byId('resend-email');
+  const message = byId('email-result');
+  function verified() {
+    user.email_verified = true;
+    byId('email-check').classList.add('verified');
+    byId('email-state').textContent = 'Email verified';
+    resend.hidden = byId('email-help').hidden = true;
+    message.textContent = '';
+  }
+  if (user.email_verified) verified();
+  const delivery = sessionStorage.getItem('adnexus.verification');
+  sessionStorage.removeItem('adnexus.verification');
+  if (delivery === 'unavailable' && !user.email_verified) {
+    report(message, 'Email delivery failed. Please try again later.', true);
+  }
+  window.addEventListener('storage', async event => {
+    if (event.key !== 'adnexus.verified' || user.email_verified) return;
+    try {
+      if ((await auth.fetch('/api/users/me')).email_verified) verified();
+    } catch (error) { fail(message, error); }
+  });
+  resend.addEventListener('click', async () => {
+    resend.disabled = true;
+    report(message, 'Sending…');
+    try {
+      const result = await auth.fetch('/api/users/' + user.id + '/verify-email/send', { method: 'POST' });
+      if (result.status === 'verified') verified();
+      else report(message, 'Email sent. Use the newest link within 24 hours.');
+    } catch (error) { fail(message, error); }
+    finally { resend.disabled = false; }
+  });
+  const form = byId('change-password');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = form.querySelector('button');
+    if (button.disabled) return;
+    button.disabled = true;
+    const status = byId('password-result');
+    report(status, 'Updating…');
+    try {
+      await auth.fetch('/api/users/change-password', {
+        method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(form)))
+      });
+      form.reset();
+      auth.endSession();
+      sessionStorage.setItem('adnexus.passwordChanged', '1');
+      location.replace('login.html');
+    } catch (error) { fail(status, error); }
+    finally { button.disabled = false; }
+  });
 }

@@ -68,6 +68,14 @@
         <section id="profile" class="view">
           <h2>Profile</h2>
           <p>Manage your contact details and company information.</p>
+          <div id="email-check">
+            <div>
+              <strong id="email-state">Email verification required</strong>
+              <button type="button" class="secondary" id="resend-email">Resend email</button>
+            </div>
+            <p id="email-help">Check your inbox. Verify your email before submitting a platform or sending a placement request.</p>
+            <p id="email-result" role="status"></p>
+          </div>
           <form id="profile-form" method="post">
             <div class="fields">
               <label>Company name<input name="company_name" maxlength="100" autocomplete="organization" placeholder="Company or brand"></label>
@@ -92,6 +100,21 @@
               <button class="primary" type="submit">Save changes</button>
             </div>
           </form>
+          <details id="password-settings">
+            <summary>Change password</summary>
+            <p>Use at least 8 characters with uppercase and lowercase letters, a number and a symbol (@$!%*?&amp;). You will be signed out on all devices.</p>
+            <form method="post" id="change-password">
+              <div class="fields">
+                <label class="wide">Current password<input type="password" name="currentPassword" autocomplete="current-password" required></label>
+                <label>New password<input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+                <label>Confirm password<input type="password" name="confirmPassword" autocomplete="new-password" required></label>
+              </div>
+              <div class="actions">
+                <p id="password-result" role="status"></p>
+                <button class="primary" type="submit">Update password</button>
+              </div>
+            </form>
+          </details>
         </section>
         <section id="platforms" class="view" hidden>
           <div class="row"><h2>My platforms</h2><button class="primary" id="add-platform">+ Add platform</button></div>

@@ -1,0 +1,180 @@
+const { before, after, test } = require('node:test');
+const assert = require('node:assert/strict');
+const { setTimeout: delay } = require('node:timers/promises');
+const { start, stop, database } = require('../testing/app');
+const mailbox = require('../testing/mailbox');
+const { marketplace, unique, password, day } = require('../testing/marketplace');
+let market;
+before(async () => { market = marketplace(await start()); });
+after(stop);
+
+const post = (path, body, session) => market.api('users/' + path, session, body);
+const changed = 'Replacement9!';
+const login = (name, value = password) => post('login', { usernameOrEmail: name, password: value });
+const verify = token => post('verify-email', { token });
+const reset = token => post('reset-password', { token, password: changed, confirmPassword: changed });
+const resend = user => post(user.id + '/verify-email/send', {}, user.accessToken);
+
+async function signup() {
+  const username = unique('Account');
+  const email = username + '@example.com';
+  const result = await post('register', { username, email, password });
+  assert.equal(result.status, 201);
+  assert.equal(result.user.email_verified, false);
+  return { ...result, username, email, id: result.user.id };
+}
+
+async function recovery(email) {
+  const prior = mailbox.link(email, 'reset');
+  const result = await post('forgot-password', { email });
+  assert.equal(result.status, 202);
+  for (let i = 0; i < 100; i++) {
+    const link = mailbox.link(email, 'reset');
+    if (link && link !== prior) return link.split('=')[1];
+    await delay(30);
+  }
+  assert.fail('Reset email not delivered');
+}
+
+test('verification is bound to the address and purpose, stored as a digest and consumed once', async () => {
+  const user = await signup();
+  const link = mailbox.link(user.email);
+  assert.ok(link.startsWith(process.env.APP_URL + '/pages/access.html#verify='));
+  const token = link.split('=')[1];
+  assert.ok(!JSON.stringify(user).includes(token));
+  assert.equal((await database.get('SELECT token FROM user_verification_tokens WHERE user_id=$1', [user.id])).token.length, 64);
+  assert.equal((await reset(token)).status, 400);
+  const responses = await Promise.all([verify(token), verify(token)]);
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 400]);
+  assert.equal((await market.api('users/me', user.accessToken)).email_verified, true);
+  assert.equal((await resend(user)).status, 'verified');
+});
+
+test('retry after SMTP rejection keeps one account, replaces links and enforces owner and sending limits', async () => {
+  mailbox.reject = true;
+  let user;
+  try {
+    user = await signup();
+    assert.equal(user.verification, 'unavailable');
+    assert.equal(mailbox.link(user.email), undefined);
+  } finally { mailbox.reject = false; }
+  const other = await signup();
+  assert.equal((await resend({ ...user, accessToken: other.accessToken })).status, 403);
+  assert.equal((await resend(user)).status, 'sent');
+  const old = mailbox.link(user.email).split('=')[1];
+  await resend(user);
+  assert.equal((await verify(old)).status, 400);
+  await resend(user);
+  await resend(user);
+  assert.equal((await resend(user)).status, 429);
+  assert.equal((await verify(mailbox.link(user.email).split('=')[1])).status, 200);
+});
+
+test('guest recovery has a uniform response, validates passwords and revokes sessions on every device', async () => {
+  const user = await signup();
+  const second = await login(user.email);
+  const unknown = await post('forgot-password', { email: 'unknown@example.com' });
+  assert.deepEqual(await post('forgot-password', { email: user.email }), unknown);
+  for (let i = 0; i < 100 && !mailbox.link(user.email, 'reset'); i++) await delay(30);
+  const old = mailbox.link(user.email, 'reset').split('=')[1];
+  const token = await recovery(user.email);
+  assert.equal((await reset(old)).status, 400);
+  assert.equal((await verify(token)).status, 400);
+  for (const [value, confirmation] of [['weak','weak'],[changed,password]]) {
+    assert.equal((await post('reset-password', { token, password: value, confirmPassword: confirmation })).status, 400);
+  }
+  const results = await Promise.all([reset(token), reset(token)]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 400]);
+  for (const session of [user, second]) {
+    assert.equal((await market.api('users/me', session.accessToken)).status, 401);
+    assert.equal((await post('refresh', { refreshToken: session.refreshToken })).status, 401);
+  }
+  assert.equal((await login(user.email)).status, 401);
+  assert.equal((await login(user.username, changed)).status, 200);
+});
+
+test('expired, suspended and changed-address accounts cannot use old mail links', async () => {
+  const u = await signup();
+  const original = mailbox.link(u.email).split('=')[1];
+  const expired = await recovery(u.email);
+  await database.run("UPDATE user_verification_tokens SET expires_at=now() AT TIME ZONE 'UTC' - interval '1 day' WHERE user_id=$1", [u.id]);
+  assert.equal((await verify(original)).status, 400);
+  assert.equal((await reset(expired)).status, 400);
+  const token = await recovery(u.email);
+  await database.run("UPDATE users SET status='suspended' WHERE id=$1", [u.id]);
+  assert.equal((await reset(token)).status, 400);
+  assert.equal((await login(u.username)).status, 401);
+  assert.equal((await market.api('users/me', u.accessToken)).status, 401);
+  const member = await market.member('Verified');
+  const address = member.username + '@example.com';
+  const previous = await recovery(address);
+  const save = body => market.api('users/' + member.id, member.token, body, 'PUT');
+  const email = unique('New') + '@example.com';
+  assert.equal((await save({ email })).status, 400);
+  assert.equal((await save({ email, currentPassword: password })).message, 'User updated successfully');
+  assert.equal((await login(email)).user.email_verified, false);
+  assert.equal((await reset(previous)).status, 400);
+});
+
+test('change from profile requires the current password and invalidates outstanding reset links', async () => {
+  const user = await signup();
+  const link = await recovery(user.email);
+  const change = currentPassword => post('change-password',
+    { currentPassword, password: changed, confirmPassword: changed }, user.accessToken);
+  assert.equal((await change('wrong')).status, 400);
+  assert.equal((await change(password)).status, 200);
+  assert.equal((await reset(link)).status, 400);
+  assert.equal((await change(password)).status, 401);
+  assert.equal((await login(user.email, changed)).status, 200);
+});
+
+test('unverified members can prepare drafts, then submit their listing and send a request after verification', async () => {
+  const target = await market.publish(await market.member('Host'));
+  const u = await signup();
+  const create = (path, body) => market.api(path, u.accessToken, body);
+  const platform = await create('platforms', { name: 'Account news', type: 'website', url: 'https://example.com/account',
+    pricing_model: 'cpm', pricing: { cpm: 10 }, currency: 'EUR', audience_size: 2000, ad_formats: { supports_native: true } });
+  const draft = await create('campaigns/drafts', { title: 'Promotion', description: 'Spring issue', budget_total: 250,
+    currency: 'EUR', objective: 'traffic', start_date: day(0), end_date: day(8) });
+  const submit = () => create('platforms/' + platform.data.id + '/submit-moderation', {});
+  const send = () => create('campaigns/requests', { campaignId: draft.data.id, platforms: [
+    { id: target.id, format: 'native', model: 'cpm', rate: 10, currency: 'EUR' }] });
+  for (const result of [await submit(), await send()]) {
+    assert.equal(result.status, 400);
+    assert.match(result.message, /Verify your email/);
+  }
+  assert.equal((await verify(mailbox.link(u.email).split('=')[1])).status, 200);
+  assert.equal((await submit()).status, 200);
+  assert.equal((await send()).status, 201);
+});
+
+test('reset rolls back password and token consumption if closing sessions fails', async t => {
+  const account = require('../backend/services/user/accountAccess');
+  const sessions = require('../backend/models/user/userRefreshTokenModel');
+  const user = await signup();
+  const token = await recovery(user.email);
+  const failure = t.mock.method(sessions, 'revokeAllUserTokens', async () => { throw new Error('test interruption'); });
+  await assert.rejects(account.redeem(token, 'password_reset', changed), /test interruption/);
+  failure.mock.restore();
+  assert.equal((await login(user.email)).status, 200);
+  assert.equal((await reset(token)).status, 200);
+  assert.equal((await login(user.email, changed)).status, 200);
+});
+
+test('an expired refresh session ends access without affecting a new login', async () => {
+  const user = await signup();
+  await database.run("UPDATE user_refresh_tokens SET expires_at=now()-interval '1 minute' WHERE user_id=$1", [user.id]);
+  assert.equal((await market.api('users/me', user.accessToken)).status, 401);
+  assert.equal((await post('refresh', { refreshToken: user.refreshToken })).status, 401);
+  assert.equal((await login(user.username)).status, 200);
+});
+
+test('throttling repeated failed confirmations leaves the login endpoint available', async () => {
+  const user = await signup();
+  const token = user.id + '.' + 'a'.repeat(64);
+  for (let i = 0; i < 15; i++) {
+    if ((await verify(token)).status === 429) break;
+  }
+  assert.equal((await verify(token)).status, 429);
+  assert.equal((await login(user.username)).status, 200);
+});

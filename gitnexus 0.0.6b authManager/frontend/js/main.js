@@ -16,7 +16,13 @@ const form = document.querySelector('form[data-auth]');
 if (form) {
   const id = Number(new URLSearchParams(location.search).get('platform'));
   const fromCatalog = Number.isInteger(id) && id > 0 && id <= 2147483647;
-  if (fromCatalog) document.querySelector('.panel a').search = '?platform=' + id;
+  if (sessionStorage.getItem('adnexus.passwordChanged') && form.dataset.auth === 'login') {
+    sessionStorage.removeItem('adnexus.passwordChanged');
+    const info = document.createElement('p');
+    info.textContent = 'Password changed. Log in with your new password.';
+    form.before(info);
+  }
+  if (fromCatalog) document.querySelector('.panel a[href="register.html"], .panel a[href="login.html"]').search = '?platform=' + id;
   const submit = form.querySelector('button');
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -25,11 +31,14 @@ if (form) {
     document.getElementById('form-error').textContent = '';
     try {
       const user = await auth.authenticate(form.dataset.auth, Object.fromEntries(new FormData(form)));
+      const resume = sessionStorage.getItem('adnexus.resume');
+      sessionStorage.removeItem('adnexus.resume');
       if (fromCatalog) {
         const ids = selected(user);
         if (ids.size < limit) saveSelection(user, ids.add(id));
         location.replace('account.html#campaigns');
       } else {
+        if (resume?.startsWith('#')) return location.replace('account.html' + resume);
         location.replace(user.is_admin ? 'admin.html' : 'account.html');
       }
     } catch (error) {
@@ -79,7 +88,10 @@ async function start() {
   }
   const account = document.getElementById('account');
   if (account) {
-    if (!user) return location.replace('login.html');
+    if (!user) {
+      if (location.hash) sessionStorage.setItem('adnexus.resume', location.hash);
+      return location.replace('login.html');
+    }
     const { mountDashboard } = await import('./dashboard.js');
     mountDashboard(user);
     account.hidden = false;

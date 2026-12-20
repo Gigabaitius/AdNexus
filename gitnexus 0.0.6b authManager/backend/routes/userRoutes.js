@@ -21,16 +21,23 @@ const {
   paginationSchema,
   loginSchema,
   forgotPasswordSchema,
-  resetPasswordSchema,
+  resetPasswordSchema, verifyEmailSchema, changePasswordSchema,
   twoFactorSchema,
   createApiKeySchema
 } = require('../validation/userSchemas');
 const validate = require('../middleware/validate');
 const { HTTP_STATUS } = require('../constants');
 
+const limit = require('../middleware/accessLimit');
+const attempts = () => limit(15, { failuresOnly: true });
+
+router.post('/verify-email', attempts(), validate(verifyEmailSchema), AuthController.verifyEmail);
+router.post('/forgot-password', limit(20), validate(forgotPasswordSchema), AuthController.forgotPassword);
+router.post('/reset-password', attempts(), validate(resetPasswordSchema), AuthController.resetPassword);
+
 // Public routes
-router.post('/register', validate(createUserSchema), preventRoleEscalation, UserController.create);
-router.post('/login', validate(loginSchema), AuthController.login);
+router.post('/register', limit(100), validate(createUserSchema), preventRoleEscalation, UserController.create);
+router.post('/login', attempts(), validate(loginSchema), AuthController.login);
 router.post('/refresh', AuthController.refreshToken);
 router.post('/logout', AuthController.logout);
 
@@ -49,7 +56,7 @@ router.post('/revoke-all', AuthController.revokeAllSessions);
 router.post('/', requireAdmin, validate(createUserSchema), UserController.create);
 router.get('/all', requireAdmin, validate(paginationSchema, 'query'), UserController.getAll);
 router.get('/:id', UserController.getById);
-router.put('/:id', validate(updateUserSchema), UserController.update);
+router.put('/:id', attempts(), validate(updateUserSchema), UserController.update);
 router.delete('/:id', requireAdmin, UserController.delete);
 
 // Profile routes
@@ -81,13 +88,8 @@ router.post('/:id/revoke', requireAdmin, validate(revokeRoleSchema), UserControl
 // Statistics
 router.get('/:id/stats', UserController.getUserStats);
 
-// Email verification routes
-router.post('/:id/verify-email/send', AuthController.sendVerificationEmail);
-router.post('/verify-email/:token', AuthController.verifyEmail);
-
-// Password reset routes
-router.post('/forgot-password', validate(forgotPasswordSchema), AuthController.forgotPassword);
-router.post('/reset-password/:token', validate(resetPasswordSchema), AuthController.resetPassword);
+router.post('/:id/verify-email/send', limit(20), AuthController.sendVerificationEmail);
+router.post('/change-password', attempts(), validate(changePasswordSchema), AuthController.changePassword);
 
 // Two-factor authentication routes (not realised yet)
 router.post('/:id/2fa/enable', async (req, res) => {

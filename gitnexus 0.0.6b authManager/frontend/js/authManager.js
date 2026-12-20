@@ -53,6 +53,7 @@ class AuthManager {
       });
       this.#access = session.accessToken;
       this.user = session.user;
+      if (session.verification) sessionStorage.setItem('adnexus.verification', session.verification);
       localStorage.setItem(sessionKey, String(Date.now()));
       return this.user;
     });
@@ -63,7 +64,12 @@ class AuthManager {
       const session = await request('/api/users/refresh', { method: 'POST' });
       this.#access = session.accessToken;
     }).catch(error => {
-      if (error.status === 401) this.#clear();
+      if (error.status === 401) {
+        if (location.pathname.endsWith('/account.html') && location.hash) {
+          sessionStorage.setItem('adnexus.resume', location.hash);
+        }
+        this.#clear();
+      }
       throw error;
     }).finally(() => { this.#refreshing = null; });
     return this.#refreshing;
@@ -84,6 +90,10 @@ class AuthManager {
     this.#access = null;
     this.user = null;
     localStorage.removeItem(sessionKey);
+  }
+
+  endSession() {
+    this.#clear();
   }
 
   async logout() {

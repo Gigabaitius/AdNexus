@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Account access · AdNexus</title>
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/layout.css">
+  <link rel="stylesheet" href="../css/responsive.css">
+  <link rel="stylesheet" href="../css/account.css">
+  <script type="module" src="../js/access.js"></script>
+</head>
+<body>
+  <div class="wrapper">
+    <main>
+      <section class="panel access">
+        <a href="index.html">AdNexus</a>
+        <h1>Forgot password?</h1>
+        <form id="access-form" method="post">
+          <p id="instructions">Enter the email address you used to register. The reset link expires in 30 minutes.</p>
+          <label id="address">Email<input type="email" name="email" autocomplete="email" required></label>
+          <label hidden>New password<input type="password" name="password" autocomplete="new-password" minlength="8" disabled required></label>
+          <small hidden>Use at least 8 characters with uppercase and lowercase letters, a number and a symbol (@$!%*?&amp;).</small>
+          <label hidden>Confirm password<input type="password" name="confirmPassword" autocomplete="new-password" disabled required></label>
+          <button type="submit" class="primary" disabled>Send reset link</button>
+        </form>
+        <p id="form-error" role="alert"></p>
+        <p id="result" role="status"></p>
+        <p><a id="next" href="login.html">Back to login</a></p>
+        <p id="retry" hidden><a href="access.html">Request another link</a></p>
+        <noscript>Enable JavaScript to continue.</noscript>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
