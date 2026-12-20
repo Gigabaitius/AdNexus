@@ -1,6 +1,7 @@
 import auth from './authManager.js';
 import { setupNotifications } from './notifications.js';
 import { setupPlatforms } from './platforms.js';
+import { setupTasks } from './tasks.js';
 import { setupBookings } from './bookingManagement.js';
 import { setupCampaigns } from './campaigns.js';
 
@@ -124,6 +125,7 @@ export function mountDashboard(user) {
   profileEditor(user);
   byId('reload-sessions').addEventListener('click', sessions);
 
+  const showTasks = setupTasks();
   const showPlatforms = setupPlatforms();
   const showCampaigns = setupCampaigns(user);
   const showBookings = setupBookings();
@@ -131,8 +133,9 @@ export function mountDashboard(user) {
   document.querySelector('#sections a[href="#review"]').hidden = !(user.is_admin || user.is_moderator);
   const links = [...document.querySelectorAll('#sections a:not([hidden])')];
   function selectSection() {
-    const booking = location.hash.match(/^#bookings\/([1-9]\d{0,9})$/);
-    const hash = booking ? '#bookings' : location.hash === '#requests-sent' ? '#requests' : location.hash;
+    const booking = location.hash.match(/^#bookings\/([1-9]\d{0,9})(?:\/(change|creative|publication|report))?$/);
+    const request = location.hash.match(/^(#requests(?:-sent)?)(?:\/([1-9]\d{0,9}))?$/);
+    const hash = booking ? '#bookings' : request ? '#requests' : location.hash;
     const active = links.find(link => link.hash === hash) || links[0];
     for (const link of links) {
       byId(link.hash.slice(1)).hidden = active !== link;
@@ -140,8 +143,11 @@ export function mountDashboard(user) {
       else link.removeAttribute('aria-current');
     }
     if (active.hash === '#sessions') sessions();
-    if (active.hash === '#campaigns' || active.hash === '#requests') showCampaigns(location.hash);
-    if (active.hash === '#bookings') showBookings(booking?.[1]);
+    if (active.hash === '#tasks') showTasks();
+    if (active.hash === '#campaigns' || active.hash === '#requests') {
+      showCampaigns(request?.[1] || location.hash, request?.[2]);
+    }
+    if (active.hash === '#bookings') showBookings(booking?.[1], booking?.[2]);
     if (active.hash === '#notifications') notifications.load();
     else notifications.count();
     if (active.hash === '#platforms' || active.hash === '#review') showPlatforms(active.hash);

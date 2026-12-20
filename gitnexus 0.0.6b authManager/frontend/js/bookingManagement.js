@@ -93,7 +93,7 @@ function pendingPanel(item, send) {
   return panel;
 }
 
-function card(item, refresh, params) {
+function card(item, refresh, params, target) {
   const article = element('article', null, 'listing reservation');
   const top = element('div', null, 'row');
   top.append(element('h3', item.title), element('span', labels[item.status], 'badge ' + item.status));
@@ -130,7 +130,7 @@ function card(item, refresh, params) {
 
   if (item.pending) article.append(pendingPanel(item, send));
   else if (item.editable) article.append(changeForm(item, send));
-  const direct = params.has('id');
+  const direct = params.has('id') && !target;
   const reviewingReport = ['submitted', 'changes_requested', 'confirmed'].includes(item.report_status);
   const report = reportPanel(item, direct, (state, notice) => {
     if (params.has('report') && params.get('report') !== state) refresh(notice);
@@ -139,7 +139,10 @@ function card(item, refresh, params) {
     if (params.has('publication') && params.get('publication') !== state) return refresh(notice);
     if (state === 'confirmed') report.reload();
   });
-  article.append(message, creativePanel(item, publication.reload), publication.panel, report.panel,
+  const creative = creativePanel(item, publication.reload);
+  const panels = { creative, publication: publication.panel, report: report.panel };
+  if (panels[target]) panels[target].open = true;
+  article.append(message, creative, publication.panel, report.panel,
     historyPanel(item.request_id));
   return article;
 }
@@ -153,6 +156,7 @@ export function setupBookings() {
   const status = byId('booking-status');
   let params = new URLSearchParams();
   let generation = 0;
+  let target;
   let page = 1;
 
   async function load(number = 1, notice = '') {
@@ -168,7 +172,15 @@ export function setupBookings() {
       if (!result.data.length && number > 1) return load(number - 1, notice);
       page = number;
       const refresh = text => load(page, text);
-      list.append(...result.data.map(row => card(row, refresh, params)));
+      list.append(...result.data.map(row => card(row, refresh, params, target)));
+      if (target && !byId('bookings').hidden) {
+        const panel = list.querySelector(target === 'change' ? '.pending-change' : '.' + target);
+        if (panel) {
+          panel.tabIndex = -1;
+          panel.focus({ preventScroll: true });
+          panel.scrollIntoView({ block: 'start' });
+        }
+      }
       if (!result.data.length) list.append(element('p', 'No bookings found.', 'empty'));
       paginate(list, result.pagination, load);
       status.textContent = notice;
@@ -194,7 +206,8 @@ export function setupBookings() {
     if (compact.matches) search.open = false;
     load();
   });
-  return id => {
+  return (id, section) => {
+    target = section;
     search.hidden = Boolean(id);
     search.open = !id && !compact.matches;
     byId('all-bookings').hidden = !id;

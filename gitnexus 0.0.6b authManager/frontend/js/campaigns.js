@@ -60,11 +60,11 @@ function setupInbox() {
   const tabs = [...document.querySelectorAll('#mailboxes button')];
   let box = 'incoming';
   let notice = '';
-  let busy = false;
+  let requestId;
+  let generation = 0;
 
   async function load(page = 1, decision) {
-    if (busy) return;
-    busy = true;
+    const version = ++generation;
     const controls = document.querySelectorAll('#requests button');
     for (const control of controls) control.disabled = true;
     for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.box === box));
@@ -74,21 +74,42 @@ function setupInbox() {
         const path = 'requests/' + decision.id;
         if (decision.value === 'withdrawn') await post(path + '/withdraw', {});
         else await post(path, { status: decision.value });
+        if (version !== generation) return;
         notice = 'Request ' + decision.value;
       }
-      const result = await auth.fetch(base + 'requests?box=' + box + '&page=' + page);
+      const query = new URLSearchParams({ box, page });
+      if (requestId) query.set('id', requestId);
+      const result = await auth.fetch(base + 'requests?' + query);
+      if (version !== generation) return;
       const decide = (id, value) => load(page, { id, value });
-      list.replaceChildren(...result.data.map(item => requestCard(item, box === 'incoming', decide, () => load(page))));
-      if (!result.data.length) list.append(element('p', 'No ' + box + ' requests yet.', 'empty'));
+      list.replaceChildren(...result.data.map(item => requestCard(item, box === 'incoming', decide, () => {
+        if (version === generation) return load(page);
+      })));
+      if (!result.data.length) {
+        list.append(element('p', requestId ? 'Request not found.' : 'No ' + box + ' requests yet.', 'empty'));
+      }
+      if (requestId && result.data[0]?.status === 'accepted' && !result.data[0].proposal) {
+        list.querySelector('.booking details').open = true;
+      }
+      if (requestId && !decision && !byId('requests').hidden) {
+        const heading = list.querySelector('h3');
+        if (heading) {
+          heading.tabIndex = -1;
+          heading.focus({ preventScroll: true });
+          byId('requests').scrollIntoView({ block: 'start' });
+        }
+      }
       paginate(list, result.pagination, load);
       status('request-status', notice);
       notice = '';
     } catch (error) {
+      if (version !== generation) return;
       list.replaceChildren();
       fail('request-status', error);
     } finally {
-      for (const control of controls) control.disabled = false;
-      busy = false;
+      if (version === generation) {
+        for (const control of controls) control.disabled = false;
+      }
     }
   }
 
@@ -97,8 +118,13 @@ function setupInbox() {
   });
   byId('refresh-requests').addEventListener('click', () => load());
   return {
-    open(hash) {
+    open(hash, id) {
       box = hash === '#requests-sent' ? 'sent' : 'incoming';
+      requestId = id;
+      byId('all-requests').hidden = !id;
+      byId('all-requests').href = hash;
+      byId('mailboxes').hidden = Boolean(id);
+      list.replaceChildren();
       load();
     },
     sent(count) {
@@ -302,5 +328,5 @@ export function setupCampaigns(user) {
       inbox.sent(data.length);
     });
   });
-  return hash => hash === '#campaigns' ? load() : inbox.open(hash);
+  return (hash, id) => hash === '#campaigns' ? load() : inbox.open(hash, id);
 }

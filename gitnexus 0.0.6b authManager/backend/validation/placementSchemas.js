@@ -58,6 +58,12 @@ exports.results = Joi.object({
 }).custom((query, helpers) => query.from && query.to && query.from > query.to
   ? helpers.message({ custom: 'End date cannot precede start date' }) : query);
 
+exports.tasks = Joi.object({
+  page,
+  role: Joi.string().valid('advertiser', 'publisher'),
+  stage: Joi.string().valid('request', 'terms', 'change', 'creative', 'publication', 'report')
+});
+
 exports.bookingList = Joi.object({
   page, id: id.optional(),
   role: Joi.string().valid('advertiser', 'publisher'),
@@ -96,6 +102,7 @@ exports.month = Joi.object({ month: Joi.string().pattern(/^[1-9]\d{3}-(0[1-9]|1[
 exports.block = Joi.object({ day: date, blocked: Joi.boolean().strict().required() });
 exports.decision = Joi.object({ status: Joi.string().valid('accepted', 'declined').required() });
 exports.inbox = Joi.object({
+  id: id.optional(),
   box: Joi.string().valid('incoming', 'sent').required(),
   page
 });
