@@ -52,6 +52,7 @@ test('filter, inspect, select, create a campaign, request placement and track a 
   await page.reload();
   await expect(page.getByLabel('Choose campaign')).toContainText(campaign);
   await expect(page.locator('#chosen article')).toHaveCount(2);
+  await expect(page.locator('#chosen article .reputation').first()).toContainText('Platform · Not enough data');
   await page.locator('#chosen article').filter({ hasText: name }).getByLabel('Ad format').selectOption('native');
   await page.getByLabel('Message to publishers').fill('Are these dates available?');
   await fits(page);
@@ -74,6 +75,9 @@ test('filter, inspect, select, create a campaign, request placement and track a 
   await expect(guide).toContainText('Moderator checked the page, offer and authority');
   await expect(guide.getByRole('link', { name: 'https://example.com/guide' })).toBeVisible();
   await expect(guide).toContainText('Are these dates available?');
+  await expect(guide.locator('.reputation summary')).toHaveText('Advertiser · Not enough data');
+  await guide.locator('.reputation summary').click();
+  await expect(guide.locator('.reputation')).toContainText('Materials on time · Not enough data');
   await expect(guide).not.toContainText('300 EUR');
   await fits(page);
   await guide.getByText('Accept', { exact: true }).click();

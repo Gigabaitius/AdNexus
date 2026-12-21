@@ -65,3 +65,31 @@ export function paginate(holder, pagination, load) {
   if (page < totalPages) nav.append(button('Next', () => load(page + 1)));
   holder.append(nav);
 }
+
+export function reviewText(entry) {
+  const box = element('div',null,'review-text');
+  const scores = entry.owner_score ? 'Platform ' + entry.score + '/5 · Owner ' + entry.owner_score + '/5'
+    : 'Advertiser ' + entry.score + '/5';
+  box.append(element('strong',scores),element('p',entry.body));
+  return box;
+}
+
+export function reputationSummary(data, advertiser = false) {
+  if (!data) return document.createDocumentFragment();
+  const panel = element('details',null,'reputation');
+  const subject = advertiser ? 'Advertiser' : 'Platform';
+  const rating = data.count ? data.rating + '/5' + (advertiser ? '' : ' · Owner ' + data.owner_rating + '/5')
+    + ' · ' + data.count + (data.count === 1 ? ' verified review' : ' verified reviews') : 'Not enough data';
+  panel.append(element('summary',subject + ' · ' + rating),
+    element('p','Reliability · ' + data.since + ' – ' + data.until + ' UTC','metrics'));
+  const stats = advertiser ? [['material','Materials on time'],['decision','Decisions on time']]
+    : [['proof','Publication evidence on time'],['completed','Fulfilled in full']];
+  for (const [key,label] of stats) {
+    const total = data.facts[key + '_total'];
+    const fraction = total ? data.facts[key] + ' of ' + total : 'Not enough data';
+    panel.append(element('p',label + ' · ' + fraction));
+  }
+  if (data.facts.failures) panel.append(element('p','Failed placements with assigned responsibility · ' + data.facts.failures));
+  if (data.count) panel.append(element('h4','Latest reviews · all time'),...data.latest.map(reviewText));
+  return panel;
+}

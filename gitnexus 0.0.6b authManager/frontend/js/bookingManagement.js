@@ -1,3 +1,4 @@
+import { feedbackPanel } from './reputation.js';
 import { settlementPanel } from './settlement.js';
 import { executionPanel } from './execution.js';
 import { objectSummary } from './adObjects.js';
@@ -158,6 +159,7 @@ function card(item, refresh, params, target) {
   if (panels[target]) panels[target].open = true;
   article.append(message, creative, publication.panel, report.panel, settlement.panel,
     historyPanel(item.request_id));
+  if (item.feedback_enabled) article.append(feedbackPanel(item.id));
   return article;
 }
 
