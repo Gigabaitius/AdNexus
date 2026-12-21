@@ -1,6 +1,6 @@
 const { database } = require('../../config/database');
 const notifications = require('../notification/notificationService');
-const { NotFoundError } = require('../../utils/errors');
+const { NotFoundError, ValidationError } = require('../../utils/errors');
 const { tables, visible, conflict, lockParticipant } = require('./bookingScope');
 const { joins, state } = require('./publicationScope');
 
@@ -12,11 +12,11 @@ async function list(userId, bookingId, page) {
   // Read eligibility and the journal in one snapshot, including on an empty page.
   const row = await database.get(`SELECT ${state} AS publication_status, ${approvedVersion} AS creative_version,
       CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END AS role,
-      p.url AS platform_url, to_char(b.start_date, 'YYYY-MM-DD') AS start_date,
+      coalesce((SELECT platform_url FROM placement_proposals WHERE id=b.proposal_id), p.url) AS platform_url, (SELECT allow_reference FROM placement_proposals WHERE id=b.proposal_id) AS allow_reference, to_char(b.start_date, 'YYYY-MM-DD') AS start_date,
       to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
       (SELECT count(*)::int FROM booking_publications WHERE booking_id = b.id) AS total,
       COALESCE((SELECT json_agg(entry ORDER BY id DESC) FROM (
-        SELECT id, creative_version, publication_url, note, submitted_at, status, comment, reviewed_at
+        SELECT id, creative_version, publication_url, platform_url, evidence_reference, note, submitted_at, status, comment, reviewed_at
         FROM booking_publications WHERE booking_id = b.id ORDER BY id DESC LIMIT $3 OFFSET $4
       ) entry), '[]') AS data
     ${scope}`, [userId, bookingId, limit, (page - 1) * limit]);
@@ -30,7 +30,8 @@ async function lock(userId, bookingId, role) {
   const values = [userId, bookingId];
   // A concurrent submission or review may have committed while we waited.
   const latest = await database.get(`SELECT ${state} AS status, ${approvedVersion} AS creative_version,
-      proof.id AS latest_id ${scope}`, values);
+      proof.id AS latest_id, coalesce((SELECT platform_url FROM placement_proposals WHERE id=b.proposal_id), p.url) AS platform_url,
+      (SELECT allow_reference FROM placement_proposals WHERE id=b.proposal_id) AS allow_reference ${scope}`, values);
   if (!latest) throw new NotFoundError('Booking not found');
   return { ...row, ...latest };
 }
@@ -41,7 +42,23 @@ async function notify(row, recipient, status, title) {
     'bookings/' + row.id);
 }
 
-async function submit(userId, bookingId, { previous_id, creative_version, publication_url, note }) {
+// Compare channel identifiers only on platforms where the URL identifies the
+// channel unambiguously. Never fetch a user-supplied link from the server.
+function checkChannel(platform, link) {
+  let site;
+  try { site = new URL(platform); } catch { return; }
+  const telegram = url => ['t.me','telegram.me'].includes(url.hostname.toLowerCase());
+  const channel = url => url.pathname.replace(/^\/(s\/)?/, '').split('/')[0].toLowerCase();
+  const expected = channel(site);
+  if (!telegram(site) || !/^[a-z][a-z0-9_]{3,}$/.test(expected) || ['joinchat','share','proxy'].includes(expected)) return;
+  const post = new URL(link);
+  if (!telegram(post) || post.port || channel(post) !== expected ||
+      !/^\/(?:s\/)?[a-z0-9_]+\/[1-9]\d*\/?$/i.test(post.pathname)) {
+    throw new ValidationError('Use a post from the booked Telegram channel');
+  }
+}
+
+async function submit(userId, bookingId, { previous_id, creative_version, publication_url, evidence_reference, note }) {
   return database.withTransaction(async () => {
     const row = await lock(userId, bookingId, 'publisher');
     if (!['ready', 'changes_requested'].includes(row.status)) {
@@ -50,10 +67,12 @@ async function submit(userId, bookingId, { previous_id, creative_version, public
     if (previous_id !== row.latest_id || creative_version !== row.creative_version) {
       throw conflict('The submission or ad changed. Refresh bookings before sending.');
     }
+    if (evidence_reference && !row.allow_reference) throw conflict('A public link was agreed for this booking');
+    if (publication_url) checkChannel(row.platform_url, publication_url);
     const result = await database.get(`INSERT INTO booking_publications
-        (booking_id, creative_version, submitted_by, publication_url, note)
-      VALUES ($1,$2,$3,$4,$5) RETURNING id, status`,
-    [bookingId, row.creative_version, userId, publication_url, note]);
+        (booking_id, creative_version, submitted_by, publication_url, note, evidence_reference, platform_url)
+      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, status`,
+    [bookingId, row.creative_version, userId, publication_url, note, evidence_reference, row.platform_url]);
     await notify(row, row.advertiser, result.status, 'Publication ready for review');
     return result;
   });

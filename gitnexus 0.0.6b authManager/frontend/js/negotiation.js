@@ -7,9 +7,10 @@ export function obligations(terms) {
   const late = terms.status === 'confirmed' && ['empty', 'draft', 'changes_requested'].includes(terms.creative_status)
     && terms.material_due < new Date().toISOString().slice(0, 10);
   if (late) box.append(element('p', 'Material deadline missed. Send the ad before placement starts or agree on a date change.', 'notes'));
+  if (terms.platform_url) box.append(element('p', 'Platform · ' + terms.platform_url));
   box.append(element('strong', terms.position_name),
     element('p', 'Advertiser sends materials by ' + terms.material_due + ' UTC · ' + terms.material_days + (terms.material_days === 1 ? ' day' : ' days') + ' before placement'),
-    element('p', 'Publication proof · ' + terms.proof_method),
+    element('p', 'Publication proof · ' + terms.proof_method + (terms.allow_reference ? ' · Post ID or private proof also accepted' : ' · Public link required')),
     element('p', 'Acceptance · ' + terms.acceptance));
   return box;
 }

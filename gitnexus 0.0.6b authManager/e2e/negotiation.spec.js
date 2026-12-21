@@ -58,6 +58,7 @@ test('both parties see the exact position, deadline and success criteria on conf
   await card.getByLabel('Placement position').fill('First article on home page');
   await card.getByLabel('Materials due').fill('3');
   await card.getByLabel('Publication proof').fill('Public link and dated report');
+  await card.getByLabel('Allow a post ID').check();
   await card.getByLabel('Acceptance criteria').fill('Two full days above the fold');
   await card.getByLabel('Offer valid through').fill(day(2));
   await card.getByText('Send offer').click();
@@ -70,6 +71,7 @@ test('both parties see the exact position, deadline and success criteria on conf
   await card.getByText('Confirm booking').click();
   await card.getByText('View booking').click();
   const booked = page.locator('#booking-list article').first();
+  await expect(booked).toContainText('Post ID or private proof also accepted');
   await expect(booked).toContainText('First article on home page');
   await expect(booked).toContainText('Public link and dated report');
   await expect(booked).toContainText('Two full days above the fold');

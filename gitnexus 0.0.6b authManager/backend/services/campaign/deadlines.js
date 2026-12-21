@@ -15,6 +15,7 @@ const subjects = {
   creative_finish: 'Finish the ad for review',
   creative_revise: 'Submit the revised ad',
   creative_review: 'Review the ad before the booking starts',
+  publication_check: 'Recheck the placement against the approved ad',
   publication_submit: 'Submit the publication link before the booking ends'
 };
 
@@ -37,6 +38,7 @@ async function claim() {
 
 async function run() {
   await expire();
+  await require('./execution').sweep();
   if (!['smtp', 'file'].includes(process.env.MAIL_MODE)) return;
   for (let count = 0; count < 50; count++) {
     const row = await claim();

@@ -29,7 +29,7 @@ function calculate(request, days, volume) {
 async function current(userId, requestId, revision) {
   // Lock the campaign before the platform, as in request submission. Re-read totals
   // and inventory in subsequent statements after any concurrent writer commits.
-  const row = await database.get(`SELECT r.*, c.user_id AS advertiser, c.title, p.name,
+  const row = await database.get(`SELECT r.*, c.user_id AS advertiser, c.title, p.name, p.url AS platform_url,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
       (${offer.tradable} AND r.closed_at IS NULL AND r.object_version IS NOT NULL AND c.deleted_at IS NULL AND c.planning_only) AS available
     FROM placement_requests r JOIN campaigns c ON c.id = r.campaign_id
@@ -47,7 +47,7 @@ async function current(userId, requestId, revision) {
   if (await database.get('SELECT id FROM campaign_platforms WHERE placement_request_id = $1', [requestId])) {
     throw conflict('This request has already been booked');
   }
-  const latest = await database.get(`SELECT id, author_id, volume, calculated_total, agreed_price,
+  const latest = await database.get(`SELECT id, author_id, volume, calculated_total, agreed_price, platform_url,
       (SELECT least(offer_until, last_day) < (clock_timestamp() AT TIME ZONE 'UTC')::date FROM negotiation_windows WHERE request_id = $1) AS expired,
       to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date
     FROM placement_proposals WHERE request_id = $1 ORDER BY id DESC LIMIT 1`, [requestId]);
@@ -86,11 +86,11 @@ async function propose(userId, requestId, terms) {
     }
     const result = await database.get(`INSERT INTO placement_proposals
         (request_id, author_id, start_date, end_date, volume, calculated_total, agreed_price,
-         position_name, material_days, proof_method, acceptance, valid_until)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         position_name, material_days, proof_method, acceptance, valid_until, allow_reference, platform_url)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
       RETURNING id, calculated_total, agreed_price, to_char(valid_until, 'YYYY-MM-DD') AS valid_until`,
     [requestId, userId, terms.start_date, terms.end_date, terms.volume, calculated, price,
-      terms.position_name, terms.material_days, terms.proof_method, terms.acceptance, until]);
+      terms.position_name, terms.material_days, terms.proof_method, terms.acceptance, until, terms.allow_reference, row.platform_url]);
     await notifications.send(buyer ? row.recipient_id : row.advertiser, 'placement_proposed',
       'New placement terms', row.title + ' · ' + row.name, (buyer ? 'requests/' : 'requests-sent/') + requestId);
     return result;
@@ -101,6 +101,9 @@ async function book(userId, requestId, proposalId) {
   try {
     return await database.withTransaction(async () => {
       const { row, latest } = await current(userId, requestId, proposalId);
+      if (latest.platform_url && latest.platform_url !== row.platform_url) {
+        throw conflict('Platform URL changed. Review a new offer before confirming.');
+      }
       if (latest.expired) throw conflict('Offer expired. Propose new dates or terms.');
       if (latest.author_id === userId) throw conflict('The other party must confirm your offer');
       await validateTerms(row, latest, true);

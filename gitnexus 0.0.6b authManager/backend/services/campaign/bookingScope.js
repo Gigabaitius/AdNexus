@@ -4,12 +4,14 @@ const { database } = require('../../config/database');
 // All booking actions must enforce the same participants.
 const today = "(now() AT TIME ZONE 'UTC')::date";
 const conflict = message => new AppError(message, 409);
-const canChange = `b.status = 'approved' AND b.start_date > ${today}
+const canChange = `b.status = 'approved' AND (b.start_date > ${today} OR (
+    NOT EXISTS (SELECT FROM booking_creatives bc WHERE bc.booking_id = b.id AND bc.status = 'approved')
+    AND NOT EXISTS (SELECT FROM booking_publications bp WHERE bp.booking_id = b.id)))
   AND b.payment_status = 'pending' AND b.paid_amount = 0 AND b.actual_start_date IS NULL`;
 const bookingState = `CASE WHEN b.status = 'cancelled' THEN 'cancelled'
+  WHEN ch.status = 'pending' AND (${canChange}) THEN 'pending'
   WHEN b.end_date < ${today} THEN 'past'
   WHEN b.start_date <= ${today} THEN 'ongoing'
-  WHEN ch.status = 'pending' AND (${canChange}) THEN 'pending'
   ELSE 'confirmed' END`;
 
 const tables = `FROM campaign_platforms b

@@ -13,6 +13,7 @@ const placements = require('../services/campaign/placementService');
 const results = require('../services/campaign/campaignResults');
 const resultsCsv = require('../services/campaign/resultsCsv');
 
+router.use('/execution', require('./executionRoutes'));
 router.use('/objects', require('./adObjectRoutes'));
 
 const bookingId = validate(schema.bookingId, 'params');

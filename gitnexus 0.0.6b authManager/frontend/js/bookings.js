@@ -31,6 +31,8 @@ function offerForm(item, send) {
     { maxLength: 180, value: 'Standard placement for the selected format' });
   const lead = input('Materials due (days before start)', 'material_days', { type: 'number', min: 1, max: 90, value: 1 });
   const proof = input('Publication proof', 'proof_method', { maxLength: 300, value: 'Direct public link to the placement' });
+  const reference = input('Allow a post ID or private proof instead of a public link', 'allow_reference',
+    { type: 'checkbox', required: false, checked: offer?.allow_reference === true });
   const acceptance = input('Acceptance criteria', 'acceptance',
     { maxLength: 500, value: 'Approved ad at the agreed position for the entire booked period' });
   const expires = input('Offer valid through (UTC, optional)', 'valid_until',
@@ -89,7 +91,7 @@ function offerForm(item, send) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     send('proposals', { previous_id: offer?.id ?? null, start_date: start.value, end_date: end.value,
-      position_name: position.value.trim(), material_days: lead.valueAsNumber, proof_method: proof.value.trim(),
+      position_name: position.value.trim(), material_days: lead.valueAsNumber, proof_method: proof.value.trim(), allow_reference: reference.checked,
       acceptance: acceptance.value.trim(), valid_until: expires.value || undefined,
       volume: volume?.valueAsNumber, agreed_price: price.value ? price.valueAsNumber : undefined });
   });

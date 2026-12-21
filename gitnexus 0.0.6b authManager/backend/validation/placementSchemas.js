@@ -97,6 +97,7 @@ exports.closeNegotiation = Joi.object({ proposal_id: id.allow(null), reason: pla
 exports.propose = Joi.object({
   position_name: plain(180).default('Standard placement for the selected format'),
   material_days: Joi.number().integer().min(1).max(90).default(1),
+  allow_reference: Joi.boolean().strict().default(false),
   proof_method: plain(300).default('Direct public link to the placement'),
   acceptance: plain(500).default('Approved ad at the agreed position for the entire booked period'),
   valid_until: date.optional(),

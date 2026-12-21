@@ -1,4 +1,5 @@
 const { database } = require('../../config/database');
+const execution = require('./execution');
 const calendar = require('../platform/calendarService');
 const notifications = require('../notification/notificationService');
 const objects = require('./adObject');
@@ -22,7 +23,7 @@ async function list(userId, { page, id, role, status, creative, publication: pub
   if (from) conditions.push('b.end_date >= ' + bind(from));
   if (to) conditions.push('b.start_date <= ' + bind(to));
   const source = `${tables} JOIN placement_proposals t ON t.id = b.proposal_id
-    ${publication.joins} ${reports.join}
+    JOIN booking_execution x ON x.booking_id = b.id ${publication.joins} ${reports.join}
     WHERE ${conditions.join(' AND ')}`;
   const limit = 10;
   const { total } = await database.get(`SELECT count(*)::int AS total ${source}`, values);
@@ -31,7 +32,8 @@ async function list(userId, { page, id, role, status, creative, publication: pub
       coalesce(ad.status, 'empty') AS creative_status, ${publication.state} AS publication_status,
       ${reports.state} AS report_status,
       b.ad_format, b.agreed_price, b.currency, r.pricing_model, r.metric,
-      t.volume, t.position_name, t.proof_method, t.acceptance, t.material_days,
+      t.volume, t.platform_url, t.allow_reference, t.position_name,
+      x.delay, x.kind AS execution_status, to_char(x.check_due, 'YYYY-MM-DD') AS check_due, t.proof_method, t.acceptance, t.material_days,
       to_char(b.start_date - coalesce(t.material_days, 1), 'YYYY-MM-DD') AS material_due, ${bookingState} AS status, (${canChange}) AS editable,
       (${offer.tradable} AND c.deleted_at IS NULL) AS published, p.access_lost,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
@@ -58,7 +60,7 @@ async function booking(userId, id, lock = false) {
     ${tables} JOIN placement_proposals t ON t.id = b.proposal_id WHERE ${visible} AND b.id = $2
     ${lock ? 'FOR UPDATE OF c, p, b FOR SHARE OF pm' : ''}`, [userId, id]);
   if (!row) throw new NotFoundError('Booking not found');
-  if (!row.editable) throw conflict('Only upcoming, unpaid bookings can be changed');
+  if (!row.editable) throw conflict('This placement has started, has a payment or is no longer active');
   return row;
 }
 
@@ -100,6 +102,7 @@ async function requestChange(userId, id, { kind, previous_id, start_date, note }
       throw conflict('Booking changed. Refresh before submitting another request.');
     }
     const end = kind === 'reschedule' ? await checkMove(row, start_date) : null;
+    await execution.record(id);
     const change = await database.get(`INSERT INTO booking_changes
         (booking_id, author_id, kind, original_start, original_end, start_date, end_date, note)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, status`,
@@ -121,6 +124,7 @@ async function decide(userId, id, { change_id, decision }) {
       if ((change.author_id === userId) !== (decision === 'withdrawn')) {
         throw conflict('Only the other party can approve or decline a change');
       }
+      await execution.record(id);
       if (decision === 'approved') {
         if (change.kind === 'cancel') {
           await database.run("UPDATE campaign_platforms SET status = 'cancelled' WHERE id = $1", [id]);

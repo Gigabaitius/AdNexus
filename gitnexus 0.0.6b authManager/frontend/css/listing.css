@@ -202,3 +202,12 @@
 .discussion textarea { display: block; margin-top: 6px; width: 100%; }
 .negotiation-close { margin-top: 16px; }
 .negotiation-close summary { cursor: pointer; color: #962344; }
+
+.execution { margin-top: 16px; overflow-wrap: anywhere; }
+.execution summary { cursor: pointer; font-weight: 600; }
+.execution summary .badge { display: block; width: fit-content; margin-top: 6px; white-space: normal; }
+.execution form { display: grid; gap: 12px; margin-block: 14px; }
+.execution form > * { min-width: 0; }
+.execution form button { justify-self: start; }
+.execution-entry { border-top: 1px solid #d5dee8; padding-top: 12px; margin-top: 12px; }
+.execution-entry time { display: block; font-size: .88rem; color: #53647b; }
