@@ -26,7 +26,7 @@ async function makeDraft(owner) {
 test('manual verification requires a submitted code checked by a different moderator', async () => {
   const owner = await member('Editor');
   const other = await member('Other');
-  const item = await publish(owner);
+  const item = await publish(owner, {}, false);
   const path = 'platforms/' + item.id + '/verify';
   const review = 'platforms/verification/' + item.id;
   const queue = 'platforms/verification/pending';
@@ -131,7 +131,7 @@ test('a late DNS response cannot verify a replaced or deleted platform', async t
 test('notification read state is private, persisted, paginated and limited to in-app messages', async () => {
   const owner = await member('Owner');
   const other = await member('Reader');
-  await publish(owner);
+  await publish(owner, {}, false);
   assert.equal((await api('notifications')).status, 401);
   const inbox = await api('notifications', owner.token);
   assert.equal(inbox.unread, 1);
@@ -152,7 +152,7 @@ test('notification read state is private, persisted, paginated and limited to in
 
 test('legacy flags and expired ownership do not grant the catalog badge', async () => {
   const owner = await member('Site');
-  const item = await publish(owner);
+  const item = await publish(owner, {}, false);
   const search = () => api('platforms/search?ids=' + item.id + '&verificationStatus=verified');
   await database.run(`UPDATE platform_verification SET verification_status = 'verified',
     ownership_verified = true, verification_level = 1 WHERE platform_id = $1`, [item.id]);

@@ -42,6 +42,7 @@ const platformValidation = {
    * @type {import('joi').ObjectSchema}
    */
   createPlatform: Joi.object({
+    claim: Joi.boolean(),
     // Основные поля
     name: Joi.string()
       .min(MODEL_LIMITS.PLATFORM.NAME_MIN)
@@ -228,11 +229,11 @@ const platformValidation = {
    */
   updateStatus: Joi.object({
     action: Joi.string()
-      .valid('publish', 'pause', 'resume')
+      .valid('publish', 'pause', 'resume', 'report_loss')
       .required()
       .messages({
         'any.required': 'Action is required',
-        'any.only': 'Invalid action. Valid actions are: publish, pause, resume'
+        'any.only': 'Invalid action. Valid actions are: publish, pause, resume, report_loss'
       })
   }),
 

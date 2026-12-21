@@ -9,7 +9,7 @@ const form = byId('platform-form');
 const owner = byId('owner-list');
 const review = byId('review-list');
 const add = byId('add-platform');
-const formats = [...form.querySelectorAll('input[type=checkbox]')];
+const formats = [...form.querySelectorAll('input[type=checkbox][name^="supports_"]')];
 const fields = ['name', 'url', 'type', 'description', 'primary_category', 'currency', 'pricing_model'];
 let draftId;
 
@@ -43,6 +43,7 @@ form.elements.pricing_model.addEventListener('change', tariffFields);
 function edit(item) {
   form.reset();
   draftId = item?.id;
+  form.elements.claim.parentElement.hidden = !!draftId;
   if (item) {
     const price = item.pricing;
     for (const key of fields) form.elements[key].value = item[key] ?? price[key] ?? '';
@@ -77,6 +78,7 @@ function closeEditor() {
 async function save() {
   if (!formats.some(box => box.checked)) throw new Error('Choose at least one ad format.');
   const data = Object.fromEntries(fields.map(key => [key, form.elements[key].value.trim()]));
+  if (!draftId && form.elements.claim.checked) data.claim = true;
   data.audience_size = Number(form.elements.audience_size.value);
   const input = form.elements;
   const key = input.billing_period.disabled ? data.pricing_model : 'flat_' + input.billing_period.value;
@@ -113,6 +115,61 @@ function draftActions(item) {
   return row;
 }
 
+function intakeControls(item, page) {
+  const panel = element('div');
+  const row = element('div', null, 'listing-actions');
+  const action = (label, value) => button(label, event => {
+    if (value === 'report_loss' && !confirm('Stop orders, revoke ownership proof and send open bookings for review?')) return;
+    run('platform-status', async () => {
+      await auth.fetch(base + '/' + item.id + '/status', { method: 'POST', body: JSON.stringify({ action: value }) });
+      await loadMine(page);
+    }, event.currentTarget);
+  });
+  if (item.access_lost) panel.append(element('p', 'Access lost. Open bookings need review. Submit proof when access returns.', 'notes'));
+  else if (!item.is_verified) panel.append(element('p', 'Orders closed. Verify ownership to accept orders.', 'notes'));
+  else if (item.orders_paused) panel.append(element('p', 'New orders paused. Existing bookings remain active.'));
+  else if (!item.accepting_orders) panel.append(element('p', 'Orders closed. Check email verification in Profile and listing approval.', 'notes'));
+  else panel.append(element('p', 'Accepting orders'));
+  if (item.is_verified) row.append(item.orders_paused ? action('Resume orders', 'resume') : action('Pause orders', 'pause'));
+  if (!item.access_lost) row.append(action('Report lost access', 'report_loss'));
+  panel.append(row);
+  return panel;
+}
+
+function editRates(item, page) {
+  const panel = element('details', null, 'ownership');
+  const editor = element('form', null, 'proof-form');
+  const price = item.pricing;
+  const keys = [];
+  if (['flat_rate', 'hybrid'].includes(price.pricing_model)) {
+    keys.push(Object.keys(periodDays).map(k => 'flat_' + k).find(k => price['price_' + k] > 0));
+  }
+  if (price.pricing_model !== 'flat_rate') {
+    keys.push(price.pricing_model === 'hybrid' ? ['cpm', 'cpc', 'cpa'].find(k => price['price_' + k] > 0) : price.pricing_model);
+  }
+  for (const key of keys.filter(Boolean)) {
+    const label = element('label', key.replace('_', ' ').toUpperCase() + ' · ' + price.currency);
+    const field = element('input');
+    Object.assign(field, { type: 'number', name: 'price_' + key, required: true, min: '0.01', step: '0.01',
+      value: price['price_' + key] });
+    label.append(field);
+    editor.append(label);
+  }
+  const save = element('button', 'Save rates', 'primary');
+  editor.append(save);
+  editor.addEventListener('submit', event => {
+    event.preventDefault();
+    run('platform-status', async () => {
+      const rates = Object.fromEntries([...new FormData(editor)].map(([key, value]) => [key, Number(value)]));
+      await auth.fetch(base + '/' + item.id + '/pricing', { method: 'PUT', body: JSON.stringify(rates) });
+      await loadMine(page);
+      return 'Rates updated for new requests';
+    }, save);
+  });
+  panel.append(element('summary', 'Edit rates'), element('p', 'Existing requests keep their original rates.'), editor);
+  return panel;
+}
+
 function loadMine(page = 1, message = '') {
   return run('platform-status', async () => {
     const result = await auth.fetch(base + '?page=' + page);
@@ -120,8 +177,14 @@ function loadMine(page = 1, message = '') {
     for (const item of result.data) {
       const card = listing(item);
       if (['draft', 'rejected'].includes(item.status)) card.append(draftActions(item));
-      if (item.status === 'active') card.append(calendar(item.id, { owner: true }));
-      card.append(ownershipPanel(item));
+      if (item.status === 'active') {
+        card.append(intakeControls(item, page));
+        if (item.pricing) card.append(editRates(item, page));
+        if (item.accepting_orders) card.append(calendar(item.id, { owner: true }));
+      }
+      if (item.contested && !item.is_verified) card.append(element('p', 'Another listing uses this address. Submit a public code for independent review.', 'notes'));
+      if (item.is_verified) card.append(element('p', 'Ownership valid until ' + new Date(item.valid_until).toLocaleDateString()));
+      card.append(ownershipPanel(item, () => loadMine(page)));
       owner.append(card);
     }
     if (!result.data.length) owner.append(element('p', 'Add a website or channel, then submit it for review.', 'empty'));

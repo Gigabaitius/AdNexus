@@ -21,7 +21,7 @@ const state = `CASE
     WHEN proof.status IN ('confirmed', 'submitted') THEN proof.status
     WHEN proof.id IS NULL AND (b.end_date < ${today}
       OR (b.start_date <= ${today} AND ad.status IS DISTINCT FROM 'approved')) THEN 'closed'
-    WHEN (${offer.published}) IS NOT TRUE THEN 'unavailable'
+    WHEN p.access_lost OR (${offer.published}) IS NOT TRUE THEN 'unavailable'
     WHEN ad.status IS DISTINCT FROM 'approved' THEN 'awaiting_ad'
     WHEN b.start_date > ${today} THEN 'scheduled'
     WHEN proof.status = 'changes_requested' THEN 'changes_requested'

@@ -13,7 +13,7 @@ async function logout(page) {
 test('publisher obtains a public code and a moderator checks it, publisher reads the outcome', async ({ page, baseURL }) => {
   const { member, publish } = marketplace(baseURL);
   const publisher = await member('City');
-  const item = await publish(publisher);
+  const item = await publish(publisher, {}, false);
   await login(page, publisher.username);
   await section(page, 'Platforms');
   const card = page.locator('#owner-list article').filter({ hasText: item.name });
@@ -60,11 +60,13 @@ test('publisher obtains a public code and a moderator checks it, publisher reads
   await expect(page.locator('#unread')).toBeHidden();
   await menu(page, 'Home');
   await page.getByText('More filters', { exact: true }).click();
-  await page.getByLabel('Ownership').selectOption('verified');
+  await expect(page.getByText('All listed platforms have verified ownership.')).toBeVisible();
   await page.getByRole('searchbox').fill(item.name);
   await page.getByText('Apply filters').click();
   await expect(page.locator('#results h3')).toHaveText([item.name]);
   await expect(page.locator('#results')).toContainText('Ownership verified');
+  await page.locator('#results').getByText('Platform details').click();
+  await expect(page.locator('#results')).toContainText('Reported by the owner');
 });
 
 test('edit before sending, cancel a withdrawal, confirm it and open the recipient notification', async ({ page, baseURL }) => {

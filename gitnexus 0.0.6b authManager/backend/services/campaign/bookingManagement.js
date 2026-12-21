@@ -31,7 +31,7 @@ async function list(userId, { page, id, role, status, creative, publication: pub
       ${reports.state} AS report_status,
       b.ad_format, b.agreed_price, b.currency, r.pricing_model, r.metric,
       (SELECT volume FROM placement_proposals WHERE id = b.proposal_id) AS volume, ${bookingState} AS status, (${canChange}) AS editable,
-      (${offer.published} AND c.deleted_at IS NULL) AS published,
+      (${offer.tradable} AND c.deleted_at IS NULL) AS published, p.access_lost,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
       to_char(b.start_date, 'YYYY-MM-DD') AS start_date, to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
       b.end_date - b.start_date + 1 AS duration, ch.id AS latest_id,
@@ -49,7 +49,7 @@ async function list(userId, { page, id, role, status, creative, publication: pub
 async function booking(userId, id, lock = false) {
   // Lock the campaign and then the platform as in initial confirmation.
   const row = await database.get(`SELECT b.id, b.platform_id, r.recipient_id, c.user_id AS advertiser,
-      c.title, p.name, (${canChange}) AS editable, (${offer.published} AND c.deleted_at IS NULL) AS published,
+      c.title, p.name, (${canChange}) AS editable, (${offer.tradable} AND c.deleted_at IS NULL) AS published, p.access_lost,
       to_char(b.start_date, 'YYYY-MM-DD') AS start_date, to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
       b.end_date - b.start_date + 1 AS duration
@@ -68,6 +68,7 @@ async function month(userId, id, month) {
 
 async function checkMove(row, start) {
   if (!row.published) throw conflict('Platform unavailable for rescheduling');
+  await offer.lockEligible([row.platform_id]);
   if (start === row.start_date) throw new ValidationError('Choose a different start date');
   const end = new Date(Date.parse(start) + (row.duration - 1) * 86400000).toISOString().slice(0, 10);
   if (start < row.first || start > row.last || end < start || end > row.last) {

@@ -6,6 +6,7 @@
 
 const BaseModel = require('../baseModel');
 const offer = require('./publicOffer');
+const { competing } = require('./resource');
 const { ValidationError, NotFoundError } = require('../../utils/errors');
 const logger = require('../../utils/logger');
 const { MODEL_LIMITS, STATUS, RANGES, PAGINATION } = require('../../constants');
@@ -35,12 +36,6 @@ class PlatformModel extends BaseModel {
     // Валидация обязательных полей
     if (!user_id || !name || !type || !url) {
       throw new ValidationError('Required fields missing');
-    }
-
-    // Валидация URL уникальности
-    const existing = await this.findByUrl(url);
-    if (existing) {
-      throw new ValidationError('URL already exists');
     }
 
     return await super.create({
@@ -326,9 +321,13 @@ class PlatformModel extends BaseModel {
     const { total } = await this.safeQuery('get',
       `SELECT count(*)::int AS total FROM platforms p WHERE ${where}`, values);
     const data = await this.safeQuery('all', `
-      SELECT p.*, m.moderation_status, m.moderation_notes,
+      SELECT p.*, pm.moderation_status, pm.moderation_notes, ${offer.tradable} AS accepting_orders,
         v.verification_status = 'verified' AS is_verified,
         v.verification_status, v.ownership_method,
+        proof.expires_at AT TIME ZONE 'UTC' AS valid_until,
+        proof.expires_at <= (now() AT TIME ZONE 'UTC') + interval '30 days' AS can_renew,
+        EXISTS (SELECT 1 FROM platforms other WHERE ${competing}
+          AND other.id < p.id) AS contested,
         to_jsonb(pr) AS pricing,
         json_build_object('audience_size', coalesce(a.audience_size, 0),
           'engagement_rate', coalesce(a.engagement_rate, 0),
@@ -338,8 +337,9 @@ class PlatformModel extends BaseModel {
       FROM platforms p
       LEFT JOIN platform_audience a ON p.id = a.platform_id
       LEFT JOIN platform_pricing pr ON p.id = pr.platform_id
-      LEFT JOIN platform_moderation m ON p.id = m.platform_id
+      LEFT JOIN platform_moderation pm ON p.id = pm.platform_id
       LEFT JOIN current_platform_verification v ON p.id = v.platform_id
+      LEFT JOIN platform_verification proof ON proof.platform_id = p.id
       LEFT JOIN platform_performance perf ON p.id = perf.platform_id
       WHERE ${where}
       ORDER BY p.created_at DESC, p.id DESC
@@ -382,7 +382,7 @@ class PlatformModel extends BaseModel {
     const { page = 1, limit = 20, orderBy, orderDir } = options;
     const params = [];
     const bind = value => '$' + params.push(value);
-    const conditions = [offer.published];
+    const conditions = [offer.tradable];
     if (filters.query) {
       const term = bind(filters.query);
       const like = bind(`%${filters.query}%`);

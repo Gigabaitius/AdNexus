@@ -1,3 +1,5 @@
+const resource = require('../../models/platform/resource');
+const notifications = require('../notification/notificationService');
 const { requireVerified } = require('../user/accountAccess');
 const { database } = require('../../config/database');
 /**
@@ -56,7 +58,7 @@ class PlatformService {
       name: platformData.name,
       type: platformData.type,
       subtype: platformData.subtype,
-      url: platformData.url,
+      url: await resource.checkAddress(platformData.url, userId, null, platformData.claim),
       description: platformData.description,
       primary_category: platformData.primary_category,
       language: platformData.language || 'en',
@@ -283,8 +285,8 @@ class PlatformService {
     }
 
     if (!['draft', 'rejected'].includes(platform.status)) throw new BusinessError('Only drafts and rejected listings can be edited');
-    if (updates.url && updates.url !== platform.url && await PlatformModel.findByUrl(updates.url)) {
-      throw new ValidationError('URL already exists');
+    if (updates.url && updates.url !== platform.url) {
+      updates.url = await resource.checkAddress(updates.url, userId, platformId);
     }
     if (updates.ad_formats && !Object.values(updates.ad_formats).some(Boolean)) {
       throw new ValidationError('Choose an ad format');
@@ -383,61 +385,56 @@ class PlatformService {
     return true;
   }
 
-  /** Приостанавливает площадку
+  /** Управляет приёмом новых заказов без снятия действующих броней
    * @param {number} platformId - ID площадки
    * @param {number} userId - ID пользователя
    * @returns {Promise<boolean>} Успешность операции
    */
-  static async pausePlatform(platformId, userId) {
-    const platform = await this.getPlatformById(platformId, userId);
-
-    if (platform.status !== 'active') {
-      throw new BusinessError('Only active platforms can be paused');
-    }
-
-    await PlatformModel.updateStatus(platformId, 'paused');
-
-    return true;
-  }
-
-  /** Возобновляет площадку
-   * @param {number} platformId - ID площадки
-   * @param {number} userId - ID пользователя
-   * @returns {Promise<boolean>} Успешность операции
-   */
-  static async resumePlatform(platformId, userId) {
-    const platform = await this.getPlatformById(platformId, userId);
-
-    if (platform.status !== 'paused') {
-      throw new BusinessError('Only paused platforms can be resumed');
-    }
-
-    await database.withTransaction(async () => {
-      await requireVerified(userId);
-      await PlatformModel.updateStatus(platformId, 'active');
+  static async changeIntake(platformId, userId, action) {
+    return database.withTransaction(async () => {
+      const row = await database.get(`SELECT id, name, access_lost FROM platforms
+        WHERE id = $1 AND user_id = $2 AND status = 'active' AND deleted_at IS NULL FOR UPDATE`,
+      [platformId, userId]);
+      if (!row) throw new BusinessError('An active platform of your own is required');
+      if (action === 'resume') {
+        await requireVerified(userId);
+        const proof = await database.get(`SELECT v.ownership_verified FROM current_platform_verification v
+          JOIN platform_moderation m USING (platform_id) WHERE platform_id = $1
+          AND m.moderation_status = 'approved'`, [platformId]);
+        if (row.access_lost || !proof?.ownership_verified) throw new BusinessError('Verify ownership before resuming orders');
+      }
+      if (action === 'report_loss') {
+        if (row.access_lost) throw new BusinessError('Loss already reported');
+        await database.run(`UPDATE platform_verification SET verification_status = 'failed',
+          ownership_verified = false, verification_code = NULL, challenge_id = NULL, expires_at = NULL,
+          proof_submitted_at = NULL, proof_expires_at = NULL, verification_level = 0, renewal_method = NULL,
+          proof_note = 'Request independent review once access is restored.' WHERE platform_id = $1`, [platformId]);
+        const affected = await database.all(`SELECT b.id, c.user_id FROM campaign_platforms b
+          JOIN campaigns c ON c.id = b.campaign_id WHERE b.platform_id = $1 AND ${resource.openBooking}`, [platformId]);
+        for (const booking of affected) {
+          await notifications.send(booking.user_id, 'platform_access_lost', 'Publisher reported loss of access',
+            row.name + ' · Booking #' + booking.id + ' requires review.', 'bookings/' + booking.id);
+        }
+      }
+      await database.run(`UPDATE platforms SET orders_paused = $2, access_lost = access_lost OR $3
+        WHERE id = $1`, [platformId, action !== 'resume', action === 'report_loss']);
+      return true;
     });
-
-    return true;
   }
 
-  /** Удаляет площадку (мягкое удаление)
-   * @param {number} platformId - ID площадки
-   * @param {number} userId - ID пользователя
-   * @returns {Promise<boolean>} Успешность операции
-   */
   static async deletePlatform(platformId, userId) {
-    const platform = await this.getPlatformById(platformId, userId);
-
-    // Активные площадки с активными кампаниями нельзя удалять
-    if (platform.status === 'active' && platform.performance?.active_campaigns_count > 0) {
-      throw new BusinessError('Cannot delete platform with active campaigns');
-    }
-
-    await PlatformModel.softDelete(platformId);
-    return true;
+    return database.withTransaction(async () => {
+      const row = await database.get(`SELECT id FROM platforms WHERE id = $1 AND user_id = $2
+        AND deleted_at IS NULL FOR UPDATE`, [platformId, userId]);
+      if (!row) throw new NotFoundError('Platform not found');
+      if (await database.get(`SELECT 1 FROM campaign_platforms b WHERE b.platform_id = $1
+        AND ${resource.openBooking} LIMIT 1`, [platformId])) {
+        throw new BusinessError('Complete or cancel outstanding bookings before deleting this platform');
+      }
+      await PlatformModel.softDelete(platformId);
+      return true;
+    });
   }
-
-
 
   /** Получает список площадок пользователя
    * @param {number} userId - ID пользователя

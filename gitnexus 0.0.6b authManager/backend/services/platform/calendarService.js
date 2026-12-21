@@ -26,7 +26,7 @@ async function availability(id, start, end, excludeBooking = null) {
         AND status NOT IN ('cancelled','rejected')
         AND start_date <= $3 AND end_date >= $2) AS reserved
     ${offer.joins} JOIN platform_availability av ON av.platform_id = p.id
-    WHERE p.id = $1 AND ${offer.published}`, [id, start, end, excludeBooking]);
+    WHERE p.id = $1 AND ${offer.tradable}`, [id, start, end, excludeBooking]);
   if (!row) throw new NotFoundError('Platform unavailable');
 
   const first = iso(Date.parse(today()) + (row.advance_booking_days ?? 1) * dayMs);

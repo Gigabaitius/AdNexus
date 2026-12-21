@@ -19,6 +19,7 @@ function details(item) {
     ['Category', item.primary_category || 'Unspecified'],
     ['Language', item.language?.toUpperCase()],
     ['Ad formats', item.formats.join(', ') || 'Unspecified'],
+    ['Audience source', 'Reported by the owner'],
     ['Verification', item.verification_status?.replaceAll('_', ' ')],
     ['Availability', item.availability_type],
     ['Advance notice', duration(item.advance_booking_days, 'day')],

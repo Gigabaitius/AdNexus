@@ -11,10 +11,11 @@ function report(target, error) {
   target.textContent = error.status ? error.message : 'Connection failed. Please try again.';
 }
 
-export function ownershipPanel(item) {
+export function ownershipPanel(item, refresh) {
   const panel = element('details', null, 'ownership');
-  if (item.is_verified) return document.createDocumentFragment();
+  if (item.is_verified && !item.can_renew) return document.createDocumentFragment();
   const summary = element('summary', item.verification_status === 'pending' ? 'Continue verification' : 'Verify ownership');
+  if (item.can_renew && item.is_verified) summary.textContent = 'Renew ownership';
   const body = element('div', null, 'proof-body');
   const status = element('p');
   status.setAttribute('role', 'status');
@@ -43,13 +44,16 @@ export function ownershipPanel(item) {
 
   function render(proof) {
     body.replaceChildren();
-    if (proof.status === 'verified') {
-      panel.replaceWith(element('p', '✓ Ownership verified', 'owner-verified'));
+    if (proof.status === 'verified' && !proof.can_renew) {
+      refresh();
       window.dispatchEvent(new Event('notifications-changed'));
       return;
     }
     const actions = element('div', null, 'listing-actions');
-    const website = item.type === 'website';
+    const independent = item.contested || item.access_lost;
+    const website = item.type === 'website' && !independent;
+    if (independent) body.append(element('p', 'An independent moderator must review your proof.'));
+    if (proof.can_renew) body.append(element('p', 'Your current verification remains valid during renewal until ' + new Date(proof.valid_until).toLocaleDateString() + '.'));
     if (proof.status === 'pending') {
       summary.textContent = proof.submitted ? 'Ownership review pending' : 'Continue verification';
       const dns = proof.method === 'dns_record';
@@ -73,7 +77,7 @@ export function ownershipPanel(item) {
           run(() => post(path + '/check', { challenge_id: proof.challenge_id })), 'primary'));
       }
     } else {
-      summary.textContent = 'Verify ownership';
+      summary.textContent = proof.can_renew ? 'Renew ownership' : 'Verify ownership';
       if (proof.status === 'expired') body.append(element('p', 'This code has expired. Get a new code.'));
       if (proof.note) body.append(element('p', proof.note, 'notes'));
       body.append(element('p', 'Show that you control this platform. Changing the address or platform type resets verification.'));
@@ -100,6 +104,14 @@ function proofCard(item, page) {
     link.rel = 'noopener noreferrer';
     link.target = '_blank';
     card.append(link);
+  }
+  if (item.contested) card.append(element('p', 'Conflicting ownership claims. Check who controls the resource before approval.', 'notes'));
+  if (item.access_lost) {
+    card.append(element('p', 'Access lost. Review open bookings ' + (item.affected.map(id => '#' + id).join(', ') || '· none'), 'notes'));
+    if (!item.challenge_id) {
+      card.append(element('p', 'Waiting for fresh proof of control.'));
+      return card;
+    }
   }
   card.append(element('p', expires(item.expires_at)),
     element('p', 'Check the exact platform address. Copy the code from its public profile or site description. Ignore codes in comments or posts by visitors.'));

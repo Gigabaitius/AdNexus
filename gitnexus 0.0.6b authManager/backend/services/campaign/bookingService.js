@@ -30,13 +30,14 @@ async function current(userId, requestId, revision) {
   // and inventory in subsequent statements after any concurrent writer commits.
   const row = await database.get(`SELECT r.*, c.user_id AS advertiser, c.title, p.name,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
-      (${offer.published} AND c.deleted_at IS NULL AND c.planning_only) AS available
+      (${offer.tradable} AND c.deleted_at IS NULL AND c.planning_only) AS available
     FROM placement_requests r JOIN campaigns c ON c.id = r.campaign_id
     JOIN platforms p ON p.id = r.platform_id JOIN platform_moderation pm ON pm.platform_id = p.id
     WHERE r.id = $1 AND r.recipient_id = p.user_id AND $2 IN (r.recipient_id, c.user_id)
     FOR UPDATE OF c, p, r FOR SHARE OF pm`, [requestId, userId]);
   if (!row) throw new NotFoundError('Request not found');
   if (row.status !== 'accepted' || !row.available) throw conflict('Request is unavailable for booking');
+  await offer.lockEligible([row.platform_id]);
   if (await database.get('SELECT id FROM campaign_platforms WHERE placement_request_id = $1', [requestId])) {
     throw conflict('This request has already been booked');
   }

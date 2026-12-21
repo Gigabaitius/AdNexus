@@ -33,7 +33,8 @@ function requestCard(item, incoming, decide, refresh) {
   if (incoming) card.append(element('p', 'From ' + item.advertiser));
   if (item.description) card.append(element('p', item.description));
   if (item.message) card.append(element('p', item.message, 'notes'));
-  if (!incoming && item.status === 'pending') {
+  if (item.unavailable_reason) card.append(element('p', item.unavailable_reason, 'notes'));
+  if (!incoming && item.can_withdraw) {
     const row = element('div', null, 'listing-actions');
     const withdraw = button('Withdraw request', () => {
       const cancel = button('Keep request', () => row.replaceChildren(withdraw));
