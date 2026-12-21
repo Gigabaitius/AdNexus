@@ -1,5 +1,5 @@
 import { calendar } from './calendar.js';
-import { listing, element, button, paginate } from './listing.js';
+import { listing, reputationSummary, element, button, paginate } from './listing.js';
 import { selected, limit, saveSelection } from './selection.js';
 
 const byId = id => document.getElementById(id);
@@ -54,7 +54,7 @@ export function mountCatalog(user) {
 
   function card(item) {
     const result = listing(item);
-    result.append(details(item), calendar(item.id));
+    result.append(reputationSummary(item.reputation), details(item), calendar(item.id));
     const actions = element('div', null, 'listing-actions');
     if (item.user_id === user?.id) {
       actions.append(element('span', 'Your platform', 'badge'));

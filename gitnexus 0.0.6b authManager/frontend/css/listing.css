@@ -221,3 +221,13 @@
 .settlement form > * { min-width: 0; }
 .settlement form button { justify-self: start; }
 .settlement-evidence { margin: 12px 0; padding: 12px; background: #f3f6fa; border-radius: 8px; }
+
+.reputation, .feedback { margin: 14px 0; font-size: 14px; overflow-wrap: anywhere; }
+.reputation summary, .feedback summary { color: #5039b7; font-weight: 600; cursor: pointer; }
+.reputation p { margin: 6px 0; }
+.review-text { border-left: 3px solid #337c75; padding: 6px 12px; margin: 12px 0; }
+.review-text p { white-space: pre-wrap; margin: 4px 0; }
+.feedback form { display: grid; gap: 12px; margin-top: 12px; }
+.feedback form > * { min-width: 0; }
+.feedback form button { justify-self: start; }
+.feedback textarea, .feedback select { display: block; width: 100%; margin-top: 5px; }

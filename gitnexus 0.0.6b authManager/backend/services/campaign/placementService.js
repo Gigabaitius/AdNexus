@@ -127,6 +127,7 @@ async function list(userId, { box, page, id }) {
   const { total } = await database.get(`SELECT count(*)::int AS total ${requestTables} WHERE ${filter}`, values);
   const data = await database.all(`SELECT r.id, r.platform_id, p.name AS platform_name, ${objects.snapshot} AS ad_object,
     c.id AS campaign_id, c.title, c.description, c.objective, u.username AS advertiser,
+    ${box === 'incoming' ? 'c.user_id AS reputation_user_id,' : ''}
     to_char(c.start_date, 'YYYY-MM-DD') AS start_date, to_char(c.end_date, 'YYYY-MM-DD') AS end_date,
     r.ad_format, r.pricing_model, r.unit_price, r.currency, r.message, r.created_at, r.decided_at,
     r.price_period, r.metric, r.metric_rate, b.id AS booking_id,
@@ -165,6 +166,7 @@ async function list(userId, { box, page, id }) {
     LEFT JOIN campaign_platforms b ON b.placement_request_id = r.id
     WHERE ${filter} ORDER BY r.id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
   [...values, limit, (page - 1) * limit]);
+  if (box === 'incoming') await require('./reputation').attachAdvertisers(data);
   return { data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 }
 

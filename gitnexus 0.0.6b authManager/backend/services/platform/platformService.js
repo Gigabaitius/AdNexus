@@ -454,6 +454,7 @@ class PlatformService {
    */
   static async searchPlatforms(filters, options = {}) {
     const { data, pagination } = await PlatformModel.search(filters, options);
+    await require('../campaign/reputation').attachPlatforms(data);
     return { platforms: data, pagination };
   }
 

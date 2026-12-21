@@ -6,7 +6,7 @@ import { campaignOutcomes } from './settlement.js';
 import { campaignResults } from './reports.js';
 import { historyPanel } from './placementHistory.js';
 import { bookingPanel } from './bookings.js';
-import { button, element, paginate, rate } from './listing.js';
+import { button, element, paginate, rate, reputationSummary } from './listing.js';
 import { selected, saveSelection, chosenCampaign, rememberCampaign } from './selection.js';
 
 const byId = id => document.getElementById(id);
@@ -34,7 +34,7 @@ function requestCard(item, incoming, decide, refresh) {
   card.append(top, element('p', item.platform_name + ' · ' + dates(item), 'metrics'),
     element('p', terms(item)));
   if (item.ad_object) card.append(objectSummary(item.ad_object));
-  if (incoming) card.append(element('p', 'From ' + item.advertiser));
+  if (incoming) card.append(element('p', 'From ' + item.advertiser), reputationSummary(item.advertiser_reputation,true));
   if (item.description) card.append(element('p', item.description));
   if (item.message) card.append(element('p', item.message, 'notes'));
   card.append(nextStep(item));
@@ -205,7 +205,7 @@ export function setupCampaigns(user) {
       });
       top.append(element('h4', item?.name || 'Platform #' + id), remove);
       card.append(top);
-      if (item) card.append(element('p', terms(item), 'metrics'));
+      if (item) card.append(element('p', terms(item), 'metrics'), reputationSummary(item.reputation));
       const reason = problem(item, draft, user);
       if (reason) {
         blocked = true;
