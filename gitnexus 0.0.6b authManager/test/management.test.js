@@ -173,7 +173,7 @@ test('a later blackout, payment or start of the placement prevents approval', as
   await database.run("UPDATE campaign_platforms SET payment_status='paid',paid_amount=agreed_price WHERE id=$1", [item.id]);
   assert.equal((await decide(buyer, item, proposed.data.id, 'declined')).status, 409);
   const started = await create(73, 1);
-  await database.run('UPDATE campaign_platforms SET start_date=$2, end_date=$2 WHERE id=$1', [started.id, day(0)]);
+  await database.run('UPDATE campaign_platforms SET start_date=$2, end_date=$2, actual_start_date=$2 WHERE id=$1', [started.id, day(0)]);
   assert.equal((await change(owner, started)).status, 409);
   assert.equal((await list(owner, 'status=ongoing')).data[0].editable, false);
 });

@@ -7,6 +7,10 @@ const labels = {
   terms_propose: 'Propose dates and price',
   terms_review: 'Review proposed terms',
   terms_revise: 'Suggest new dates',
+  change_recover: 'Agree on new dates or cancellation',
+  publication_check: 'Recheck live placement',
+  publication_respond: 'Respond to placement problem',
+  publication_missing: 'Review missing publication evidence',
   change_cancel: 'Review cancellation',
   change_reschedule: 'Review date change',
   creative_prepare: 'Prepare ad creative',
@@ -37,7 +41,8 @@ function task(item, today) {
   const link = element('a', null, 'task-link');
   const buyer = item.role === 'advertiser';
   const folder = buyer ? '#requests-sent/' : '#requests/';
-  link.href = item.booking_id ? '#bookings/' + item.booking_id + '/' + item.stage : folder + item.request_id;
+  const stage = ['publication_respond', 'publication_missing', 'publication_check'].includes(item.action) ? 'execution' : item.stage;
+  link.href = item.booking_id ? '#bookings/' + item.booking_id + '/' + stage : folder + item.request_id;
   const ref = item.booking_id ? 'Booking #' + item.booking_id : 'Request #' + item.request_id;
   const meta = element('span', null, 'task-meta');
   meta.append(element('span', buyer ? 'Advertiser' : 'Publisher', item.role), document.createTextNode(ref));

@@ -31,13 +31,19 @@ function submission(entry, { platform_url: platform }) {
   const sent = element('div', null, 'row');
   sent.append(element('strong', 'Publisher · Ad version ' + entry.creative_version), timestamp(entry.submitted_at));
   card.append(sent);
+  if (entry.platform_url) card.append(element('p', 'Booked platform · ' + entry.platform_url));
+  if (entry.evidence_reference) {
+    card.append(element('p', 'Publication evidence · ' + entry.evidence_reference));
+    appendDecision(card, entry);
+    return card;
+  }
   const link = element('a', entry.publication_url);
   link.target = '_blank';
   link.rel = 'noopener noreferrer nofollow';
   link.href = entry.publication_url;
   card.append(link);
   let host;
-  try { host = new URL(platform).hostname; } catch { /* Older platforms may have no valid URL. */ }
+  try { host = new URL(entry.platform_url || platform).hostname; } catch { /* Older platforms may have no valid URL. */ }
   if (host && host !== link.hostname) {
     card.append(element('p', 'This link opens ' + link.hostname + '. The booked platform uses ' + host + '.', 'host-warning'));
   }
@@ -50,14 +56,35 @@ function linkForm(result, send) {
   const previous = result.data[0];
   const url = field(form, 'Publication URL', 'input', { type: 'url', required: true, maxLength: 2048,
     placeholder: 'https://example.com/post', value: previous?.publication_url || '' });
+  const linkLabel = previous ? 'Resubmit link' : 'Send publication link';
+  const submit = element('button', linkLabel, 'primary');
+  let reference;
+  if (result.allow_reference) {
+    const method = field(form, 'Evidence type', 'select', {});
+    method.add(new Option('Public link', 'link'));
+    method.add(new Option('Post ID or private proof', 'reference'));
+    reference = field(form, 'Post ID and agreed evidence', 'textarea',
+      { rows: 3, maxLength: 500, value: previous?.evidence_reference || '' });
+    if (previous?.evidence_reference) method.value = 'reference';
+    function update() {
+      const byId = method.value === 'reference';
+      submit.textContent = byId ? 'Send evidence' : linkLabel;
+      url.disabled = url.parentElement.hidden = reference.required = byId;
+      reference.disabled = reference.parentElement.hidden = url.required = !byId;
+    }
+    method.addEventListener('change', update);
+    update();
+  }
   const note = field(form, 'Publisher note (optional)', 'textarea', { rows: 2, maxLength: 500 });
   const actions = element('div', null, 'listing-actions');
-  actions.append(element('button', previous ? 'Resubmit link' : 'Send publication link', 'primary'));
+  actions.append(submit);
   form.append(actions);
   form.addEventListener('submit', event => {
     event.preventDefault();
     send('', { previous_id: previous?.id ?? null, creative_version: result.creative_version,
-      publication_url: url.value, note: note.value }, 'Link sent to the advertiser');
+      publication_url: url.disabled ? undefined : url.value,
+      evidence_reference: url.disabled ? reference.value : undefined, note: note.value },
+    url.disabled ? 'Evidence sent to the advertiser' : 'Link sent to the advertiser');
   });
   return form;
 }
@@ -67,7 +94,9 @@ function render(content, result, send) {
   if (result.creative_version && !current) {
     content.append(element('h4', 'Approved ad · Version ' + result.creative_version, 'ad-version'));
   }
-  content.append(element('p', guidance(result)));
+  if (result.allow_reference && ['ready','changes_requested'].includes(result.publication_status)) {
+    content.append(element('p', 'The agreed evidence may include a post ID or private proof. Record it before the post disappears.'));
+  } else content.append(element('p', guidance(result)));
   if (current) content.append(submission(current, result));
   if (result.role === 'publisher' && ['ready', 'changes_requested'].includes(result.publication_status)) {
     content.append(linkForm(result, send));

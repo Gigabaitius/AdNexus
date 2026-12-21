@@ -135,7 +135,7 @@ test('first links have a cutoff, timely links and reports can be reviewed and co
   await only(host);
   await only(buyer);
   await setWindow(database, item, -2, -1);
-  await only(host);
+  await only(host, 'publication_missing');
   await setWindow(database, item);
   await only(host, 'publication_submit', day(0));
   const link = previous_id => write(host, path + '/publication',

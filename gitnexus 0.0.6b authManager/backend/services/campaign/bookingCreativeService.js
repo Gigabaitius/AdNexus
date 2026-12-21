@@ -69,6 +69,7 @@ async function save(userId, id, input, uploads, format) {
     const edit = previous?.status === 'draft';
     const version = edit ? previous.version : (previous?.version ?? 0) + 1;
     const submit = action === 'submit';
+    if (submit) await require('./execution').record(id);
     const saved = await database.get(`INSERT INTO booking_creatives
         (booking_id, version, revision, author_id, headline, body, cta, landing_url, status, submitted_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $9 = 'submitted' THEN now() END)

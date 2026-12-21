@@ -20,10 +20,16 @@ const requests = `SELECT r.id AS request_id, NULL::int AS booking_id, c.title, p
 // Use the same visibility, locks and effective states as the corresponding forms.
 // A pending change blocks ad work for both parties until a decision is made.
 const bookings = `SELECT r.id AS request_id, b.id AS booking_id, c.title, p.name AS platform_name,
-    ${participantRole} AS role, b.start_date, b.end_date, b.start_date - coalesce(terms.material_days, 1) AS material_due,
+    ${participantRole} AS role, b.start_date, b.end_date, x.check_due, b.start_date - coalesce(terms.material_days, 1) AS material_due,
     CASE
       WHEN ch.status = 'pending' AND (${canChange}) THEN
         CASE WHEN ch.author_id <> $1 THEN 'change_' || ch.kind END
+      WHEN x.kind IN ('issue','reply') AND x.actor_id <> $1 THEN 'publication_respond'
+      WHEN x.delay IN ('material_late','review_late','change_pending') AND b.start_date <= ${today}
+        AND x.kind IS DISTINCT FROM 'escalated' AND (${canChange}) THEN 'change_recover'
+      WHEN x.delay = 'proof_late' AND coalesce(x.kind,'') NOT IN ('escalated','assessment','issue','reply','resolved') THEN 'publication_missing'
+      WHEN c.user_id = $1 AND x.check_due <= ${today}
+        AND coalesce(x.kind,'') NOT IN ('issue','reply','escalated') THEN 'publication_check'
       WHEN (${creativeOpen}) AND ch.status IS DISTINCT FROM 'pending' THEN
         CASE
           WHEN c.user_id = $1 AND ad.status IS NULL THEN 'creative_prepare'
@@ -41,7 +47,7 @@ const bookings = `SELECT r.id AS request_id, b.id AS booking_id, c.title, p.name
       WHEN states.publication = 'submitted' THEN 'publication_review'
       WHEN states.report = 'submitted' THEN 'report_review'
     END AS action
-  ${tables} JOIN placement_proposals terms ON terms.id = b.proposal_id ${publication.joins} ${reports.join}
+  ${tables} JOIN booking_execution x ON x.booking_id = b.id JOIN placement_proposals terms ON terms.id = b.proposal_id ${publication.joins} ${reports.join}
   CROSS JOIN LATERAL (
     SELECT ${publication.state} AS publication, ${reports.state} AS report
   ) states
@@ -59,7 +65,9 @@ const actions = `WITH requests AS (${requests}), bookings AS (${bookings}),
       FROM requests WHERE status = 'pending' OR propose_until >= ${today}
       UNION ALL
       SELECT request_id, booking_id, title, platform_name, role, action,
-        CASE WHEN action IN ('creative_prepare','creative_finish','creative_revise') THEN material_due
+        CASE WHEN action = 'publication_check' THEN check_due
+          WHEN action = 'change_recover' OR (action LIKE 'change_%' AND start_date <= ${today}) THEN NULL
+          WHEN action IN ('creative_prepare','creative_finish','creative_revise') THEN material_due
           WHEN split_part(action, '_', 1) IN ('change','creative') THEN start_date - 1
           WHEN action = 'publication_submit' THEN end_date END
       FROM bookings WHERE action IS NOT NULL

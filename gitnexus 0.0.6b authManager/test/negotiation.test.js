@@ -2,7 +2,7 @@ const { test, before, after } = require('node:test');
 const { randomUUID } = require('node:crypto');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
-const { marketplace, day } = require('../testing/marketplace');
+const { marketplace, day, password } = require('../testing/marketplace');
 const { requestPlacement } = require('../testing/tasks');
 const mailbox = require('../testing/mailbox');
 const deadlines = require('../backend/services/campaign/deadlines');
@@ -190,4 +190,24 @@ test('deadline mail is private, deduplicated and retried only for a current task
   assert.equal(messages(host).length, 2);
   assert.equal(messages(buyer).length, 2);
   assert.ok(messages(buyer)[1].text.includes('#bookings/' + order.data.id));
+});
+
+test('changing the platform address requires a new offer and explicit evidence terms', async () => {
+  const { site, propose, book, read, host } = await setup();
+  const offer = await propose({ allow_reference: true });
+  assert.equal(offer.status, 201);
+  const old = (await read(host)).proposal;
+  assert.equal(old.allow_reference, true);
+  await database.run("UPDATE platforms SET url='https://example.com/new-placement' WHERE id=$1", [site.id]);
+  assert.equal((await book(offer.data.id)).status, 409);
+  assert.equal((await propose({ previous_id: offer.data.id })).status, 409);
+  const admin = await api('users/login', null, { usernameOrEmail: 'DemoAdmin', password });
+  await market.verify(host, site.id, admin.accessToken);
+  assert.equal((await book(offer.data.id)).status, 409);
+  const next = await propose({ previous_id: offer.data.id });
+  assert.equal(next.status, 201);
+  const updated = (await read(host)).proposal;
+  assert.notEqual(updated.platform_url, old.platform_url);
+  assert.equal(updated.allow_reference, false);
+  assert.equal((await book(next.data.id)).status, 201);
 });

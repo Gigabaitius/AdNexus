@@ -1,3 +1,4 @@
+import { executionPanel } from './execution.js';
 import { objectSummary } from './adObjects.js';
 import { obligations } from './negotiation.js';
 import auth from './authManager.js';
@@ -136,6 +137,9 @@ function card(item, refresh, params, target) {
 
   if (item.pending) article.append(pendingPanel(item, send));
   else if (item.editable) article.append(changeForm(item, send));
+  if (target === 'change' && item.editable && !item.pending) article.querySelector('.change-form').open = true;
+  const execution = executionPanel(item, target === 'execution', refresh);
+  article.append(execution);
   const direct = params.has('id') && !target;
   const reviewingReport = ['submitted', 'changes_requested', 'confirmed'].includes(item.report_status);
   const report = reportPanel(item, direct, (state, notice) => {
@@ -180,7 +184,7 @@ export function setupBookings() {
       const refresh = text => load(page, text);
       list.append(...result.data.map(row => card(row, refresh, params, target)));
       if (target && !byId('bookings').hidden) {
-        const panel = list.querySelector(target === 'change' ? '.pending-change' : '.' + target);
+        const panel = list.querySelector(target === 'change' ? '.pending-change, .change-form' : '.' + target);
         if (panel) {
           panel.tabIndex = -1;
           panel.focus({ preventScroll: true });

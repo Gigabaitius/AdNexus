@@ -250,6 +250,7 @@ export function creativePanel(item, onApproved) {
       else if (current) {
         content.append(adPreview(result.format, url, current).panel);
         if (!advertiser && !result.locked && current.status === 'submitted') {
+          content.append(element('p', 'Compare this version with the reviewed object and the placement terms before approval.', 'notes'));
           content.append(reviewForm(current, send));
         }
       } else if (!result.locked) content.append(element('p', 'Waiting for the advertiser to submit an ad.'));
