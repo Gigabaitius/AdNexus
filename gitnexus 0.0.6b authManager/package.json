@@ -22,6 +22,7 @@
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
     "multer": "2.5.0",
+    "nodemailer": "10.6.8",
     "pg": "^8.16.3",
     "sharp": "0.35.6",
     "ua-parser-js": "^2.0.6",

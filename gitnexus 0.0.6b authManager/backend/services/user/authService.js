@@ -6,13 +6,11 @@
 const { database } = require('../../config/database');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const bcrypt = require('bcrypt');
-const { ValidationError, AuthenticationError, BusinessError } = require('../../utils/errors');
+const { AuthenticationError } = require('../../utils/errors');
 const UserModel = require('../../models/user/userModel');
 const UserProfileModel = require('../../models/user/userProfileModel');
 const UserFinanceModel = require('../../models/user/userFinanceModel');
 const UserLoyaltyModel = require('../../models/user/userLoyaltyModel');
-const UserVerificationModel = require('../../models/user/userVerificationModel');
 const RefreshTokenModel = require('../../models/user/userRefreshTokenModel');
 const { SYSTEM } = require('../../constants');
 
@@ -27,7 +25,6 @@ class AuthService {
       if (!await UserLoyaltyModel.findByUserId(user.id)) {
         await UserLoyaltyModel.create({ user_id: user.id, referral_code: this.generateReferralCode(username) });
       }
-      await UserVerificationModel.createToken(user.id, 'email');
       return signIn ? this.startSession(user, info) : { user };
     });
   }
@@ -40,6 +37,12 @@ class AuthService {
       throw new AuthenticationError('Invalid credentials');
     }
     return database.withTransaction(async () => {
+      // A simultaneous reset must invalidate a login checked against the old password.
+      const current = await database.get(
+        "SELECT password_hash, email, username FROM users WHERE id=$1 AND status='active' FOR UPDATE", [user.id]);
+      if (current?.password_hash !== user.password_hash || current.email !== user.email || current.username !== user.username) {
+        throw new AuthenticationError('Invalid credentials');
+      }
       const updated = await UserModel.updateLastLogin(user.id);
       return this.startSession(updated, info);
     });
@@ -122,98 +125,6 @@ class AuthService {
     const randomPart = crypto.randomBytes(3).toString('hex');
     const userPart = username.substring(0, 3).toUpperCase();
     return `${userPart}${randomPart}`;
-  }
-
-  /** Create verification token
-   * @param {number} userId - User ID
-   * @param {string} type - Token type
-   * @returns {Promise<string>} Verification token
-   */
-  static async createVerificationToken(userId, type) {
-    const token = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
-
-    await UserVerificationModel.create({
-      user_id: userId,
-      token,
-      type,
-      expires_at: expiresAt.toISOString()
-    });
-
-    return token;
-  }
-
-  /** Verify email
-   * @param {string} token - Verification token
-   * @returns {Promise<boolean>} Success status
-   */
-  static async verifyEmail(token) {
-    const tokenData = await UserVerificationModel.verifyAndUseToken(token, 'email');
-    const user = await UserModel.verifyEmail(tokenData.user_id);
-
-    return this.sanitizeUser(user);
-  }
-
-  /** Request password reset
-   * @param {string} email - User email
-   * @returns {Promise<string>} Reset token
-   */
-  static async requestPasswordReset(email) {
-    const user = await UserModel.findByEmail(email);
-
-    if (!user) {
-      // Не раскрываем, существует ли email
-      return { message: 'If email exists, reset link will be sent' };
-    }
-
-    // Проверяем rate limit
-    const canRequest = await UserVerificationModel.canRequestToken(user.id, 'password_reset');
-    if (!canRequest.canRequest) {
-      throw new BusinessError(canRequest.reason, { retryAfter: canRequest.retryAfter });
-    }
-
-    const token = await UserVerificationModel.createToken(user.id, 'password_reset');
-
-    // Здесь должна быть отправка email
-
-    return { message: 'Password reset link sent' };
-  }
-
-  /** Reset password
-   * @param {string} token - Reset token
-   * @param {string} newPassword - New password
-   * @returns {Promise<boolean>} Success status
-   */
-  static async resetPassword(token, newPassword) {
-    // Find token
-    const tokenData = await UserVerificationModel.findByToken(token, 'password_reset');
-    if (!tokenData) {
-      throw new Error('Invalid reset token');
-    }
-
-    // Check if already used
-    if (tokenData.used_at) {
-      throw new Error('Token already used');
-    }
-
-    // Check if expired
-    if (new Date(tokenData.expires_at) < new Date()) {
-      throw new Error('Token expired');
-    }
-
-    // Hash new password
-    const passwordHash = await bcrypt.hash(newPassword, 10);
-
-    // Update user password
-    await UserModel.update(tokenData.user_id, { password_hash: passwordHash });
-
-    // Mark token as used
-    await UserVerificationModel.markAsUsed(token);
-
-    // Delete all password reset tokens for this user
-    await UserVerificationModel.deleteForUser(tokenData.user_id, 'password_reset');
-
-    return true;
   }
 
   /** Sanitize user object

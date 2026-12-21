@@ -61,7 +61,7 @@ const MODEL_LIMITS = {
     COMPANY_NAME_MAX: 100,
     LOGIN_ATTEMPTS_MAX: 5,
     SESSION_DURATION:  60 * 1000, // 24 часа 24 * 60 * 
-    REFRESH_TOKEN_DURATION:  5 * 60 * 1000, // 5 минут
+    REFRESH_TOKEN_DURATION: process.env.NODE_ENV === 'test' ? 5 * 60 * 1000 : 7 * 86400000,
     PASSWORD_RESET_DURATION: 60 * 60 * 1000, // 1 час
     EMAIL_VERIFICATION_DURATION: 24 * 60 * 60 * 1000, // 24 часа
     PHONE_VERIFICATION_DURATION: 10 * 60 * 1000, // 10 минут
@@ -389,7 +389,7 @@ const SYSTEM = {
   BCRYPT_ROUNDS: 10,
   JWT_EXPIRY: '24h',
   JWT_REFRESH_EXPIRY: MODEL_LIMITS.USER.REFRESH_TOKEN_DURATION / 1000,
-  JWT_ACCESS_EXPIRY: '1m',  // Добавлено: для access токена
+  JWT_ACCESS_EXPIRY: process.env.NODE_ENV === 'test' ? '1m' : '15m',
   CACHE_TTL: 300, // 5 минут
   MAX_FILE_SIZE: 50 * 1024 * 1024, // 50MB
   ALLOWED_IMAGE_TYPES: ['image/jpeg', 'image/png', 'image/gif', 'image/webp'],

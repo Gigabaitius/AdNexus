@@ -176,6 +176,8 @@ test('session management is limited to the owner and keeps the current session a
 
 test('draft, correction, moderation and publication preserve submitted details and permissions', async () => {
   const signup = await api('register', { body: { ...credentials, username: 'EditorTwo', email: 'two@example.com' } });
+  const link = require('../testing/mailbox').link('two@example.com');
+  assert.equal((await api('verify-email', { body: { token: link.split('=')[1] } })).status, 200);
   const owner = signup.data.accessToken;
   const admin = (await api('login', { body: { ...login, usernameOrEmail: 'DemoAdmin' } })).data.accessToken;
   const other = (await api('login', { body: login })).data.accessToken;

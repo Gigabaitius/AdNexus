@@ -1,4 +1,4 @@
-const { test, expect, register, login, menu, password, unique, fits } = require('./fixtures');
+const { confirmEmail, test, expect, register, login, menu, password, unique, fits } = require('./fixtures');
 const { marketplace, day } = require('../testing/marketplace');
 
 test('filter, inspect, select, create a campaign, request placement and track a reply', async ({ page, baseURL }) => {
@@ -10,6 +10,7 @@ test('filter, inspect, select, create a campaign, request placement and track a 
   await publish(publisher, { name, primary_category: 'Travel' });
   await publish(publisher, { name: second, audience_size: 12000 });
   const advertiser = await register(page);
+  await confirmEmail(page, advertiser);
   await menu(page, 'Home');
   await page.getByText('More filters', { exact: true }).click();
   await page.getByRole('searchbox').fill(label);
@@ -94,7 +95,7 @@ test('a guest can register from an offer and remove the selection without sendin
   await page.getByRole('searchbox').fill(item.name);
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await page.locator('#results article').filter({ hasText: item.name }).getByText('Log in to request placement').click();
-  await page.locator('.panel a').click();
+  await page.locator('.panel').getByRole('link', { name: 'Register' }).click();
   const name = unique('Reader');
   await page.getByLabel('Username').fill(name);
   await page.getByLabel('Email').fill(name + '@example.com');

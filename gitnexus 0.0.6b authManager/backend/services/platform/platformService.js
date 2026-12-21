@@ -1,3 +1,4 @@
+const { requireVerified } = require('../user/accountAccess');
 const { database } = require('../../config/database');
 /**
  * @file Основной сервис для работы с площадками
@@ -374,7 +375,10 @@ class PlatformService {
     }
 
     // Обновляем статус
-    await PlatformModel.updateStatus(platformId, 'active');
+    await database.withTransaction(async () => {
+      await requireVerified(userId);
+      await PlatformModel.updateStatus(platformId, 'active');
+    });
 
     return true;
   }
@@ -408,7 +412,10 @@ class PlatformService {
       throw new BusinessError('Only paused platforms can be resumed');
     }
 
-    await PlatformModel.updateStatus(platformId, 'active');
+    await database.withTransaction(async () => {
+      await requireVerified(userId);
+      await PlatformModel.updateStatus(platformId, 'active');
+    });
 
     return true;
   }

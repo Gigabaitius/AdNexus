@@ -82,11 +82,13 @@ const createUserSchema = Joi.object({
     }),
 
   password: Joi.string()
-    .min(MODEL_LIMITS.USER.PASSWORD_MIN)
+    .min(8)
+    .custom((value, helpers) => Buffer.byteLength(value) > 72
+      ? helpers.message({ custom: 'Password cannot exceed 72 bytes' }) : value)
     .pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]/)
     .required()
     .messages({
-      'string.min': 'Password must be at least 6 characters long',
+      'string.min': 'Password must be at least 8 characters long',
       'string.pattern.base': 'Password must contain at least one uppercase letter, one lowercase letter, one number, and one special character (@$!%*?&)',
       'any.required': 'Password is required',
       'string.empty': 'Password cannot be empty'
@@ -125,6 +127,7 @@ const createUserSchema = Joi.object({
 
 // Схема обновления основной информации пользователя
 const updateUserSchema = Joi.object({
+  currentPassword: Joi.string().when('email', { is: Joi.exist(), then: Joi.required(), otherwise: Joi.forbidden() }),
   username: Joi.string()
     .alphanum()
     .min(3)
@@ -487,17 +490,11 @@ const forgotPasswordSchema = Joi.object({
 });
 
 // Схема для установки нового пароля
+const token = Joi.string().pattern(/^[1-9]\d{0,9}\.[a-f0-9]{64}$/).required();
+const verifyEmailSchema = Joi.object({ token });
 const resetPasswordSchema = Joi.object({
-  password: Joi.string()
-    .min(6)
-    .required()
-    .custom(customValidators.strongPassword)
-    .messages({
-      'string.min': 'Password must be at least 6 characters',
-      'password.weak': 'Password must contain at least one uppercase letter, one lowercase letter, and one number',
-      'any.required': 'Password is required'
-    }),
-
+  token,
+  password: createUserSchema.extract('password'),
   confirmPassword: Joi.string()
     .valid(Joi.ref('password'))
     .required()
@@ -600,7 +597,12 @@ module.exports = {
   // Аутентификация
   loginSchema,
   forgotPasswordSchema,
+  verifyEmailSchema,
   resetPasswordSchema,
+  changePasswordSchema: resetPasswordSchema.keys({
+    token: Joi.forbidden(),
+    currentPassword: Joi.string().required().invalid(Joi.ref('password')).messages({ 'any.invalid': 'Choose a different password' })
+  }),
   twoFactorSchema,
   
   // API ключи

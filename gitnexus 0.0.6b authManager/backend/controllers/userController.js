@@ -3,6 +3,7 @@ const { clientInfo, sendSession } = require('./sessionResponse');
 // *project*\backend/controllers/userController.js
 const UserService = require('../services/user/userService');
 const AuthService = require('../services/user/authService');
+const accountAccess = require('../services/user/accountAccess');
 const ProfileService = require('../services/user/profileService');
 const FinanceService = require('../services/user/financeService');
 const LoyaltyService = require('../services/user/loyaltyService');
@@ -111,6 +112,7 @@ class UserController {
   static async create(req, res) {
     try {
       const result = await AuthService.register(req.body, clientInfo(req), !req.user);
+      if (!req.user) result.verification = await accountAccess.deliver(result.user.id, 'email');
       sendSession(req, res, result, 'User created successfully', HTTP_STATUS.CREATED);
     } catch (error) {
       if (error.code === '23505' || error instanceof ValidationError) {

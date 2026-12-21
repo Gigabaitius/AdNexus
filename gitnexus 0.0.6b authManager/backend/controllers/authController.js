@@ -6,7 +6,7 @@ const RefreshTokenModel = require('../models/user/userRefreshTokenModel');
 const { UAParser } = require('ua-parser-js');
 const AuthService = require('../services/user/authService');
 const logger = require('../utils/logger');
-const { HTTP_STATUS } = require('../constants');
+const access = require('../services/user/accountAccess');
 const { AuthenticationError } = require('../utils/errors');
 const { readRefreshToken, sendSession, clearSession, clientInfo } = require('./sessionResponse');
 
@@ -70,110 +70,38 @@ class AuthController {
     res.json({ success: true, message: 'All sessions revoked' });
   }
 
-  /**
-   * Send verification email
-   * @route POST /api/users/:id/verify-email/send
-   */
   static async sendVerificationEmail(req, res) {
-    try {
-      const userId = parseInt(req.params.id);
-      
-      // Check permissions
-      if (req.user.id !== userId && !req.user.is_admin) {
-        return res.status(HTTP_STATUS.FORBIDDEN).json({
-          success: false,
-          error: 'Insufficient permissions'
-        });
-      }
-      
-      const token = await AuthService.createVerificationToken(userId, 'email');
-      
-      // В продакшене здесь будет отправка email
-      logger.info('Verification email sent', { userId });
-      
-      res.json({
-        success: true,
-        message: 'Verification email sent'
-      });
-    } catch (error) {
-      logger.error('Send verification email error:', error);
-      res.status(HTTP_STATUS.BAD_REQUEST).json({
-        success: false,
-        error: error.message
-      });
-    }
+    if (String(req.user.id) !== req.params.id) return res.status(403).json({ error: 'Access denied' });
+    const status = await access.deliver(req.user.id, 'email');
+    if (status === 'limited') return res.status(429).json({ error: 'Email limit reached. Try again in an hour.' });
+    if (status === 'unavailable') return res.status(503).json({ error: 'Email delivery failed. Please try again later.' });
+    res.json({ success: true, status });
   }
 
-  /**
-   * Verify email
-   * @route POST /api/verify-email/:token
-   */
+  static forgotPassword(req, res) {
+    // Reply before looking up the address. Do not expose delivery status or latency.
+    res.status(202).json({ success: true, message: 'If this address is registered, check your email for a reset link.' });
+    access.forgot(req.body.email).catch(() => logger.warn('Password recovery unavailable'));
+  }
+
   static async verifyEmail(req, res) {
-    try {
-      const { token } = req.params;
-      const user = await AuthService.verifyEmail(token);
-      
-      res.json({
-        success: true,
-        message: 'Email verified successfully',
-        user
-      });
-    } catch (error) {
-      logger.error('Email verification error:', error);
-      res.status(HTTP_STATUS.BAD_REQUEST).json({
-        success: false,
-        error: 'Invalid or expired verification token'
-      });
-    }
+    const ok = await access.redeem(req.body.token, 'email');
+    if (!ok) return res.status(400).json({ error: 'Invalid or expired link. Request another email from your profile.' });
+    res.json({ success: true });
   }
 
-  /**
-   * Initiate password reset
-   * @route POST /api/forgot-password
-   */
-  static async forgotPassword(req, res) {
-    try {
-      const { email } = req.body;
-      const result = await AuthService.requestPasswordReset(email);
-      
-      res.json({
-        success: true,
-        message: result.message
-      });
-    } catch (error) {
-      logger.error('Password reset request error:', error);
-      res.status(HTTP_STATUS.BAD_REQUEST).json({
-        success: false,
-        error: error.message
-      });
-    }
-  }
-
-  /**
-   * Reset password
-   * @route POST /api/reset-password/:token
-   */
   static async resetPassword(req, res) {
-    try {
-      const { token } = req.params;
-      const { password } = req.body;
-      
-      await AuthService.resetPassword(token, password);
-      
-      res.json({
-        success: true,
-        message: 'Password reset successfully'
-      });
-    } catch (error) {
-      logger.error('Password reset error:', error);
-      res.status(HTTP_STATUS.BAD_REQUEST).json({
-        success: false,
-        error: error.message
-      });
-    }
+    const ok = await access.redeem(req.body.token, 'password_reset', req.body.password);
+    if (!ok) return res.status(400).json({ error: 'Invalid or expired link. Request another reset email.' });
+    res.json({ success: true });
+  }
+
+  static async changePassword(req, res) {
+    const ok = await access.change(req.user.id, req.body.currentPassword, req.body.password);
+    if (!ok) return res.status(400).json({ error: 'Incorrect current password.' });
+    clearSession(req, res);
+    res.json({ success: true });
   }
 }
 
 module.exports = AuthController;
-
-

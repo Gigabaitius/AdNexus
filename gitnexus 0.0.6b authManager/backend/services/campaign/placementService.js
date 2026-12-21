@@ -1,3 +1,4 @@
+const { requireVerified } = require('../user/accountAccess');
 const { database } = require('../../config/database');
 const { rates } = require('./reportMetrics');
 const notifications = require('../notification/notificationService');
@@ -66,6 +67,7 @@ async function send(userId, { campaignId, draft_version, platforms, message }) {
     if (draft.draft_version !== draft_version) throw conflict('Campaign changed. Reload before sending.');
     if (draft.expired) throw conflict('Campaign dates have passed');
 
+    await requireVerified(userId);
     const selected = new Map(platforms.map(item => [item.id, item]));
     const rows = await database.all(`SELECT p.id, p.user_id, p.name, ${offer.formatList} AS formats,
         pp.pricing_model, pp.currency, pp.minimum_budget, ${offer.rate} AS rate,

@@ -47,6 +47,13 @@ async function register(page, username = unique('Person')) {
   return username;
 }
 
+async function confirmEmail(page, username) {
+  await page.goto(require('../testing/mailbox').link(username + '@example.com'));
+  await page.getByRole('button', { name: 'Confirm email' }).click();
+  await page.getByRole('link', { name: 'Go to my account' }).click();
+  await expect(page.locator('#email-state')).toHaveText('Email verified');
+}
+
 async function login(page, name, secret = password) {
   await page.goto('/pages/login.html');
   await page.getByLabel('Username or email').fill(name);
@@ -58,4 +65,4 @@ async function fits(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
-module.exports = { test, expect, register, login, menu, password, unique, fits };
+module.exports = { confirmEmail, test, expect, register, login, menu, password, unique, fits };
