@@ -20,8 +20,9 @@ const requests = `SELECT r.id AS request_id, NULL::int AS booking_id, c.title, p
 // Use the same visibility, locks and effective states as the corresponding forms.
 // A pending change blocks ad work for both parties until a decision is made.
 const bookings = `SELECT r.id AS request_id, b.id AS booking_id, c.title, p.name AS platform_name,
-    ${participantRole} AS role, b.start_date, b.end_date, x.check_due, b.start_date - coalesce(terms.material_days, 1) AS material_due,
+    ${participantRole} AS role, b.start_date, b.end_date, x.check_due, s.due_on AS settlement_due, b.start_date - coalesce(terms.material_days, 1) AS material_due,
     CASE
+      WHEN s.state <> 'open' THEN NULL
       WHEN ch.status = 'pending' AND (${canChange}) THEN
         CASE WHEN ch.author_id <> $1 THEN 'change_' || ch.kind END
       WHEN x.kind IN ('issue','reply') AND x.actor_id <> $1 THEN 'publication_respond'
@@ -69,7 +70,8 @@ const actions = `WITH requests AS (${requests}), bookings AS (${bookings}),
           WHEN action = 'change_recover' OR (action LIKE 'change_%' AND start_date <= ${today}) THEN NULL
           WHEN action IN ('creative_prepare','creative_finish','creative_revise') THEN material_due
           WHEN split_part(action, '_', 1) IN ('change','creative') THEN start_date - 1
-          WHEN action = 'publication_submit' THEN end_date END
+          WHEN action = 'publication_submit' THEN end_date
+          WHEN action IN ('publication_review','publication_revise','report_review','report_revise','report_submit') THEN settlement_due END
       FROM bookings WHERE action IS NOT NULL
     )`;
 

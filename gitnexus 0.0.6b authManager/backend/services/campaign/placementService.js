@@ -11,7 +11,10 @@ const { today } = require('./bookingScope');
 const { available, withdrawable, requestTables } = require('./requestScope');
 const draftFields = `id, draft_version, title, description, objective, budget_total, currency, status,
   to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date`;
-const ownDraft = "user_id = $1 AND planning_only AND deleted_at IS NULL AND status = 'draft'";
+const listedDraft = "user_id = $1 AND planning_only AND deleted_at IS NULL AND status = 'draft'";
+
+const ownDraft = listedDraft + ' AND settled_at IS NULL';
+const { closable } = require('./settlement');
 
 async function createDraft(userId, draft) {
   // The baseline trigger creates all five dependent records in this statement.
@@ -24,7 +27,12 @@ async function createDraft(userId, draft) {
 }
 
 async function listDrafts(userId) {
-  const drafts = await database.all(`SELECT ${draftFields}, ${objects.latest} AS ad_object, booked_total, budget_remaining, end_date < ${today} AS expired,
+  const drafts = await database.all(`SELECT ${draftFields}, ${objects.latest} AS ad_object, booked_total, budget_remaining, settled_at,
+    (settled_at IS NULL AND ${closable}) AS can_close,
+    coalesce((SELECT json_agg(json_build_object('id',s.booking_id,'name',p.name,'state',s.state,
+      'amount',s.accepted_amount,'price',s.agreed_price,'currency',s.currency) ORDER BY s.booking_id)
+      FROM booking_settlement s JOIN campaign_platforms b ON b.id=s.booking_id
+      JOIN platforms p ON p.id=b.platform_id WHERE s.campaign_id=campaigns.id),'[]') AS placements, end_date < ${today} AS expired,
     (SELECT json_build_object('count', count(*), 'impressions', sum(rep.impressions),
         'clicks', sum(rep.clicks), 'conversions', sum(rep.conversions))
       FROM campaign_platforms b JOIN booking_reports rep ON rep.booking_id = b.id
@@ -32,7 +40,7 @@ async function listDrafts(userId) {
       HAVING count(*) > 0) AS results,
     ARRAY(SELECT platform_id FROM placement_requests WHERE campaign_id = campaigns.id) AS requested
     FROM campaigns JOIN campaign_budget_summary totals ON totals.campaign_id = campaigns.id
-    WHERE ${ownDraft} ORDER BY id DESC`, [userId]);
+    WHERE ${listedDraft} ORDER BY id DESC`, [userId]);
   for (const draft of drafts) {
     if (draft.results) Object.assign(draft.results, rates(draft.results));
   }
@@ -148,7 +156,8 @@ async function list(userId, { box, page, id }) {
     (SELECT json_build_object('id', t.id, 'mine', t.author_id = $1, 'start_date', t.start_date,
         'end_date', t.end_date, 'volume', t.volume, 'calculated_total', t.calculated_total,
         'agreed_price', t.agreed_price, 'position_name', t.position_name, 'material_days', t.material_days,
-        'platform_url', t.platform_url, 'allow_reference', t.allow_reference, 'proof_method', t.proof_method, 'acceptance', t.acceptance,
+        'platform_url', t.platform_url, 'response_days',t.response_days,
+        'correction_days',t.correction_days,'dispute_days',t.dispute_days,'allow_reference', t.allow_reference, 'proof_method', t.proof_method, 'acceptance', t.acceptance,
         'material_due', coalesce(b.start_date, t.start_date) - coalesce(t.material_days, 1),
         'valid_until', w.offer_until, 'expired', w.offer_until < ${today})
       FROM placement_proposals t WHERE t.request_id = r.id ORDER BY t.id DESC LIMIT 1) AS proposal

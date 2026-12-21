@@ -26,7 +26,8 @@ async function record(bookingId) {
   const event = await database.get(`INSERT INTO booking_execution_events
       (booking_id, original_start, original_end, kind)
     SELECT booking_id, start_date, end_date, delay FROM booking_execution
-    WHERE booking_id = $1 AND delay IS NOT NULL ON CONFLICT DO NOTHING RETURNING kind`, [bookingId]);
+    WHERE booking_id = $1 AND delay IS NOT NULL
+      AND NOT EXISTS (SELECT FROM booking_disputes WHERE booking_id=$1) ON CONFLICT DO NOTHING RETURNING kind`, [bookingId]);
   if (!event) return;
   const row = await database.get(`SELECT c.user_id AS advertiser, r.recipient_id AS publisher,
     b.id AS booking_id ${tables} WHERE b.id = $1`, [bookingId]);
@@ -35,7 +36,7 @@ async function record(bookingId) {
 
 async function sweep() {
   const candidates = await database.all(`SELECT booking_id FROM booking_execution x
-    WHERE delay IS NOT NULL AND NOT EXISTS (SELECT FROM booking_execution_events e
+    WHERE delay IS NOT NULL AND NOT EXISTS (SELECT FROM booking_disputes WHERE booking_id=x.booking_id) AND NOT EXISTS (SELECT FROM booking_execution_events e
       WHERE e.booking_id = x.booking_id AND e.original_start = x.start_date AND e.kind = x.delay)
     ORDER BY booking_id LIMIT 100`);
   for (const { booking_id } of candidates) {
@@ -48,7 +49,7 @@ async function sweep() {
 }
 
 function actions(row, user) {
-  if (row.kind === 'escalated') return [];
+  if (row.frozen || row.kind === 'escalated') return [];
   if (row.kind === 'issue') return row.actor_id === user ? ['resolved', 'escalated'] : ['reply', 'escalated'];
   if (row.kind === 'reply') return row.actor_id === user ? ['escalated'] : ['resolved', 'escalated'];
   if (row.status !== 'approved') return [];
@@ -61,7 +62,7 @@ function actions(row, user) {
 async function read(user, id, page = 1, reviewer = false) {
   const limit = 10;
   const row = await database.get(`SELECT b.id AS booking_id, c.user_id AS advertiser, r.recipient_id AS publisher,
-      b.status, x.kind, x.actor_id, x.previous_id, x.publication_id, x.delay,
+      b.status, EXISTS (SELECT FROM booking_settlement WHERE booking_id=b.id AND state <> 'open') AS frozen, x.kind, x.actor_id, x.previous_id, x.publication_id, x.delay,
       to_char(b.start_date,'YYYY-MM-DD') AS start_date, to_char(b.end_date,'YYYY-MM-DD') AS end_date,
       to_char(x.check_due,'YYYY-MM-DD') AS check_due, x.check_due <= x.today AS check_now,
       (SELECT count(*)::int FROM booking_execution_events WHERE booking_id = b.id) AS total,
@@ -74,7 +75,7 @@ async function read(user, id, page = 1, reviewer = false) {
     ${tables} JOIN booking_execution x ON x.booking_id = b.id
     WHERE b.id = $2 AND ${reviewer ? "x.kind = 'escalated' AND $1 NOT IN (c.user_id,r.recipient_id)" : visible}`,
   [user, id, limit, (page - 1) * limit]);
-  if (!row) throw new NotFoundError('Booking not found');
+  if (!row || (reviewer && row.frozen)) throw new NotFoundError('Booking not found');
   const { advertiser, publisher, actor_id, total, check_now, ...result } = row;
   return { ...result, actions: reviewer ? ['assessment'] : actions(row, user),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
@@ -86,6 +87,7 @@ async function post(user, id, input, reviewer = false) {
       ${tables} WHERE b.id = $2 AND ${reviewer ? '$1 NOT IN (c.user_id,r.recipient_id)' : visible}
       FOR UPDATE OF c, p, b`, [user, id]);
     if (!row) throw new NotFoundError('Booking not found');
+    await require('./bookingScope').ensureUndisputed(id);
     const state = await read(user, id, 1, reviewer);
     if (!state.actions.includes(input.kind) || input.previous_id !== state.previous_id ||
         state.publication_id !== input.publication_id || input.start_date !== state.start_date) {
@@ -109,7 +111,7 @@ async function queue(user, page) {
     ${tables} JOIN booking_execution x ON x.booking_id = b.id
     JOIN placement_proposals t ON t.id = b.proposal_id
     LEFT JOIN booking_publications proof ON proof.id = x.publication_id
-    WHERE x.kind = 'escalated' AND $1 NOT IN (c.user_id,r.recipient_id)
+    WHERE x.kind = 'escalated' AND EXISTS (SELECT FROM booking_settlement WHERE booking_id=b.id AND state='open') AND $1 NOT IN (c.user_id,r.recipient_id)
     ORDER BY x.last_at, b.id LIMIT $2 OFFSET $3`, [user, limit, (page - 1) * limit]);
   const total = rows[0]?.total || 0;
   return { data: rows, pagination: { page, total, limit, totalPages: Math.ceil(total / limit) } };

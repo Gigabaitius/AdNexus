@@ -1,0 +1,190 @@
+import auth from './authManager.js';
+import { element, button, paginate } from './listing.js';
+import { field, timestamp } from './bookingReview.js';
+
+const base = '/api/campaigns/settlement/';
+const labels = {
+  open: 'In progress', disputed: 'Under review', appealable: 'Decision open to appeal',
+  appeal: 'Appeal under review', fulfilled: 'Accepted in full', partial: 'Partially accepted',
+  cancelled: 'Mutual cancellation', failed: 'Not fulfilled'
+};
+const responsibilities = { unknown: 'Undetermined', advertiser: 'Advertiser', publisher: 'Publisher',
+  both: 'Both parties', none: 'No fault' };
+const deadlines = {
+  review_publication: 'Advertiser reviews publication', correct_publication: 'Publisher corrects evidence',
+  submit_report: 'Publisher sends final report', review_report: 'Advertiser reviews report',
+  correct_report: 'Publisher corrects report', missing_proof: 'Independent review if placement remains unresolved',
+  moderator: 'Reviewer decision', appeal: 'Last day to appeal'
+};
+const money = (amount, currency) => Number(amount).toFixed(2) + ' ' + currency;
+
+function facts(record) {
+  const box = element('details', null, 'settlement-evidence');
+  const t = record.terms;
+  box.append(element('summary', 'Evidence at opening'),
+    element('p', [record.platform, record.format, record.start, record.end, t.position_name,
+      money(t.agreed_price,record.currency)].filter(Boolean).join(' · ')));
+  for (const text of [t.platform_url, t.proof_method, t.acceptance]) if (text) box.append(element('p',text));
+  function line(label, time, values) {
+    const row = element('div', null, 'settlement-event');
+    row.append(element('strong',label), timestamp(time));
+    for (const text of values) if (text) row.append(element('p',text,'notes'));
+    box.append(row);
+  }
+  for (const ad of record.ads || []) line('Ad ' + ad.version + ' · ' + ad.status, ad.submitted_at,
+    [ad.headline, ad.body, ad.cta, ad.landing_url, ad.review_comment]);
+  for (const p of record.publications || []) line('Publication #' + p.id + ' · Ad ' + p.creative_version + ' · ' + p.status,
+    p.submitted_at, [p.publication_url || p.evidence_reference, p.note, p.comment]);
+  for (const r of record.reports || []) line('Report ' + r.version + ' · ' + r.status, r.submitted_at,
+    [r.source, r.impressions + ' impressions · ' + r.clicks + ' clicks · ' + r.conversions + ' actions',
+      money(r.proposed_amount ?? t.agreed_price,record.currency), r.note, r.comment]);
+  for (const c of record.changes || []) line(c.kind + ' · ' + c.status, c.created_at, [c.note, c.start_date, c.end_date]);
+  for (const c of record.checks || []) line(c.kind.replaceAll('_',' '), c.at, [c.note]);
+  return box;
+}
+
+function history(data, content) {
+  for (const entry of data.cases) {
+    const block = element('div', null, 'settlement-event');
+    block.append(element('strong', (entry.round === 1 ? 'Dispute' : 'Appeal') + ' · ' + entry.opened_by),
+      timestamp(entry.opened_at), element('p',entry.reason,'notes'));
+    for (const statement of entry.statements) {
+      block.append(element('strong','Statement · ' + statement.role), timestamp(statement.at),
+        element('p',statement.note,'notes'));
+    }
+    if (!entry.assigned) block.append(element('p','Waiting for an eligible independent reviewer. The full budget stays reserved.'));
+    if (entry.outcome) block.append(element('strong', labels[entry.outcome] + ' · ' + money(entry.amount,data.currency)),
+      timestamp(entry.ruled_at), element('p','Responsibility · ' + responsibilities[entry.fault]),
+      element('p',entry.explanation,'notes'));
+    content.append(block);
+  }
+  if (data.evidence) content.append(facts(data.evidence));
+}
+
+function formFor(data, reviewer, save) {
+  const last = data.cases.at(-1);
+  const form = element('form');
+  let action, title, outcome, amount, fault;
+  if (reviewer) {
+    title = 'Record decision';
+    outcome = field(form, 'Outcome', 'select', { required: true });
+    outcome.add(new Option('Choose an outcome', ''));
+    for (const choice of ['fulfilled','partial','failed']) outcome.add(new Option(labels[choice], choice));
+    amount = field(form, 'Accepted amount (' + data.currency + ')', 'input',
+      { type: 'number', required: true, min: 0, max: data.agreed_price, step: 0.01 });
+    fault = field(form, 'Responsibility', 'select', {});
+    for (const [key,label] of Object.entries(responsibilities)) fault.add(new Option(label,key));
+    outcome.addEventListener('change', () => {
+      amount.readOnly = outcome.value !== 'partial';
+      amount.value = outcome.value === 'fulfilled' ? data.agreed_price : outcome.value === 'failed' ? '0' : '';
+      fault.value = outcome.value === 'fulfilled' ? 'none' : 'unknown';
+    });
+    form.append(element('p', data.round === 1 ? 'A different reviewer must decide an appeal.' : 'This decision is final.'));
+  } else if (data.state === 'open') {
+    action = 'open';
+    title = 'Open dispute';
+    form.append(element('p','Opening a dispute freezes changes and final acceptance. The full amount remains reserved.'));
+  } else if (data.state === 'appealable') {
+    action = 'appeal';
+    title = 'Appeal decision';
+    form.append(element('p','Either party may appeal once. A different reviewer will make the final decision.'));
+  } else if (['appeal','disputed'].includes(data.state) && !last.statements.some(s => s.mine)) {
+    action = 'statement';
+    title = 'Add statement';
+    form.append(element('p','Each party can add one statement before the reviewer decides.'));
+  } else return null;
+  const note = field(form, reviewer ? 'Decision and reasons' : 'Explanation and evidence', 'textarea',
+    { rows: 3, maxLength: 1500, required: true });
+  const send = element('button',title,'primary');
+  form.append(send);
+  form.addEventListener('submit',async event => {
+    event.preventDefault();
+    if (send.disabled) return;
+    send.disabled = true;
+    const values = reviewer ? { outcome: outcome.value, amount: amount.valueAsNumber, fault: fault.value } : { action };
+    try { await save({ ...values, case_id: data.case_id, note: note.value.trim() }); }
+    finally { send.disabled = false; }
+  });
+  return form;
+}
+
+export function settlementPanel(item, refresh, reviewer = false) {
+  const panel = element('details',null,'settlement');
+  const summary = element('summary');
+  const content = element('div');
+  const message = element('p');
+  message.setAttribute('role','status');
+  const url = base + (reviewer ? 'reviews/' : '') + item.id;
+  const heading = state => { summary.textContent = 'Settlement and disputes · ' + labels[state]; };
+  heading(item.settlement_status || item.state);
+  panel.append(summary,content,message);
+  let generation = 0;
+  async function load() {
+    const token = ++generation;
+    message.textContent = 'Loading…';
+    content.replaceChildren();
+    try {
+      const { data } = await auth.fetch(url);
+      if (token !== generation) return;
+      heading(data.state);
+      message.textContent = '';
+      content.append(element('p','Agreed · ' + money(data.agreed_price,data.currency)));
+      if (data.accepted_amount != null) content.append(element('strong','Final amount · ' + money(data.accepted_amount,data.currency)));
+      if (data.due_on) content.append(element('p',deadlines[data.obligation] + ' · ' + (data.obligation === 'missing_proof' ? 'after ' : '') + data.due_on + ' UTC' +
+        (data.overdue ? ' · Overdue' : ''),'notes'));
+      if (data.dispute_until) content.append(element('p','Manual dispute deadline · ' + data.dispute_until + ' UTC. Final acceptance or automatic review ends this window earlier.'));
+      history(data,content);
+      const form = formFor(data,reviewer,async body => {
+        try {
+          await auth.fetch(url,{ method:'POST', body: JSON.stringify(body) });
+          await refresh('Settlement updated');
+        } catch (error) { message.textContent = error.message; }
+      });
+      if (form) content.append(form);
+    } catch (error) { message.textContent = error.message; }
+  }
+  panel.addEventListener('toggle', () => { if (panel.open) load(); });
+  return { panel, load };
+}
+
+export async function loadDisputes(page = 1) {
+  const list = document.getElementById('dispute-queue');
+  try {
+    const result = await auth.fetch(base + 'reviews?page=' + page);
+    if (!result.data.length && page > 1) return loadDisputes(page-1);
+    list.replaceChildren();
+    for (const row of result.data) {
+      const card = element('article', null, 'listing');
+      card.append(element('h4','Booking #' + row.booking_id + ' · ' + row.title + ' · ' + row.name),
+        element('p','Decide by ' + row.due_on + ' UTC' + (row.overdue ? ' · Overdue' : '')),
+        settlementPanel({ ...row,id: row.booking_id }, () => loadDisputes(page), true).panel);
+      list.append(card);
+    }
+    if (!result.data.length) list.append(element('p','No disputes assigned to you.', 'empty'));
+    paginate(list,result.pagination,loadDisputes);
+  } catch (error) { list.textContent = error.message; }
+}
+
+export function campaignOutcomes(draft, refresh) {
+  const panel = element('details', null, 'settlement');
+  panel.append(element('summary', 'Placement outcomes · ' + draft.placements.length));
+  for (const row of draft.placements) {
+    const link = element('a', row.name + ' · ' + labels[row.state] + ' · ' +
+      (row.amount == null ? 'Reserved ' + money(row.price,row.currency) : money(row.amount,row.currency)));
+    link.href = '#bookings/' + row.id;
+    panel.append(link);
+  }
+  if (draft.can_close) {
+    const status = element('p');
+    status.setAttribute('role','status');
+    const close = button('Close campaign', async () => {
+      close.disabled = true;
+      try {
+        await auth.fetch(base + 'campaigns/' + draft.id + '/close', { method:'POST', body:'{}' });
+        await refresh();
+      } catch (error) { status.textContent = error.message; close.disabled = false; }
+    });
+    panel.append(element('p','Closing is final. No further requests can be sent.'),close,status);
+  }
+  return panel;
+}

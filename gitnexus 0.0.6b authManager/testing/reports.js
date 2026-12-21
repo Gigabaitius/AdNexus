@@ -11,6 +11,7 @@ async function confirmedPlacement(database, market, buyer, publisher, options = 
   const decision = await market.api(path + '/review', buyer.token,
     { submission_id: sent.data.id, decision: 'confirmed' });
   assert.equal(decision.status, 200);
+  await setWindow(database, item, -1);
   return { ...item, publicationId: sent.data.id };
 }
 

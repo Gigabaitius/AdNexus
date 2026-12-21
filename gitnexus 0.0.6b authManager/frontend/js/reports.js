@@ -2,6 +2,7 @@ import { element } from './listing.js';
 import { field, timestamp, appendDecision, reviewPanel } from './bookingReview.js';
 
 const labels = {
+  awaiting_end: 'Awaiting end', disputed: 'Locked for settlement',
   awaiting_publication: 'Awaiting publication', ready: 'Ready for report', submitted: 'Awaiting review',
   changes_requested: 'Corrections requested', confirmed: 'Confirmed', unavailable: 'Unavailable'
 };
@@ -50,7 +51,8 @@ function submission(entry, result) {
   const card = element('div', null, 'publication-entry report-entry');
   const sent = element('div', null, 'row');
   sent.append(element('strong', 'Publisher · Report ' + entry.version), timestamp(entry.submitted_at));
-  card.append(sent, figures(entry));
+  card.append(sent, figures(entry), element('p','Source · ' + entry.source),
+    element('strong', 'Amount for acceptance · ' + Number(entry.proposed_amount ?? result.agreed_price).toFixed(2) + ' ' + result.currency));
   if (entry.comparison) card.append(comparison(result.plan, entry.comparison));
   appendDecision(card, entry);
   return card;
@@ -71,8 +73,14 @@ function reportForm(result, send) {
     clicks.setCustomValidity(clicks.valueAsNumber > impressions.valueAsNumber ? 'Clicks cannot exceed impressions.' : '');
     conversions.setCustomValidity(conversions.valueAsNumber > clicks.valueAsNumber ? 'Actions cannot exceed clicks.' : '');
   });
+  const source = field(form, 'Source of figures', 'input', { maxLength:200, required:true,
+    value: previous?.source || 'Publisher declaration' });
+  const amount = field(form, 'Amount for acceptance (' + result.currency + ')', 'input',
+    { type:'number', step:0.01, min:0.01, max:result.agreed_price, required:true,
+      value:previous?.proposed_amount ?? result.agreed_price });
+  form.append(element('p','For partial fulfilment, lower the amount and explain the difference. Approval releases the balance.'));
   const note = field(form, 'Publisher note (optional)', 'textarea', { rows: 2, maxLength: 500,
-    placeholder: 'For example, the source of your figures', value: previous?.note || '' });
+    placeholder: 'Required for a reduced amount', value: previous?.note || '' });
   const actions = element('div', null, 'listing-actions');
   actions.append(element('button', previous ? 'Resubmit report' : 'Send report', 'primary'));
   form.append(actions);
@@ -80,7 +88,7 @@ function reportForm(result, send) {
     event.preventDefault();
     send('', { previous_id: previous?.id ?? null, publication_id: result.publication_id,
       impressions: impressions.valueAsNumber, clicks: clicks.valueAsNumber, conversions: conversions.valueAsNumber,
-      note: note.value }, 'Report sent to the advertiser');
+      source: source.value.trim(), proposed_amount: amount.valueAsNumber, note: note.value }, 'Report sent to the advertiser');
   });
   return form;
 }
@@ -90,11 +98,13 @@ function render(content, result, send) {
   const current = result.data[0];
   const publisher = result.role === 'publisher';
   const hints = {
+    awaiting_end: 'The placement is still running. Final reporting opens on ' + result.report_from + ' UTC.',
+    disputed: 'See Settlement and disputes for the evidence and decision.',
     awaiting_publication: 'The advertiser must confirm the publication before the publisher can report results.',
     ready: publisher ? 'Enter the totals for this placement. Count at most one click per impression and one action per click.'
       : 'Waiting for the publisher to send the placement results.',
     submitted: publisher ? 'The advertiser will review your figures.'
-      : 'Check the figures before confirming. Confirmation locks the report and includes it in campaign results.',
+      : 'Check the figures and the accepted amount. Confirmation closes the placement and releases any unused reserve. Open a dispute before confirming if you disagree.',
     changes_requested: publisher ? 'Update the totals below. Previous submissions stay in the history.'
       : 'Waiting for the publisher to correct the report.',
     confirmed: 'These figures are included in the campaign results. Confirmation does not trigger a payment.',

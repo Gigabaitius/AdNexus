@@ -211,3 +211,13 @@
 .execution form button { justify-self: start; }
 .execution-entry { border-top: 1px solid #d5dee8; padding-top: 12px; margin-top: 12px; }
 .execution-entry time { display: block; font-size: .88rem; color: #53647b; }
+
+.settlement { margin: 16px 0; overflow-wrap: anywhere; }
+.settlement summary { font-weight: 600; cursor: pointer; }
+.settlement a, .settlement-event time { display: block; margin-top: 6px; }
+.settlement-event { border-top: 1px solid #d5dee8; padding-top: 12px; margin-block: 12px; }
+.settlement-event time { color: #53647b; font-size: .88rem; }
+.settlement form { display: grid; gap: 12px; margin-block: 12px; }
+.settlement form > * { min-width: 0; }
+.settlement form button { justify-self: start; }
+.settlement-evidence { margin: 12px 0; padding: 12px; background: #f3f6fa; border-radius: 8px; }

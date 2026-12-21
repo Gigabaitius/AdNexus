@@ -31,7 +31,7 @@ async function current(userId, requestId, revision) {
   // and inventory in subsequent statements after any concurrent writer commits.
   const row = await database.get(`SELECT r.*, c.user_id AS advertiser, c.title, p.name, p.url AS platform_url,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
-      (${offer.tradable} AND r.closed_at IS NULL AND r.object_version IS NOT NULL AND c.deleted_at IS NULL AND c.planning_only) AS available
+      (${offer.tradable} AND r.closed_at IS NULL AND r.object_version IS NOT NULL AND c.deleted_at IS NULL AND c.settled_at IS NULL AND c.planning_only) AS available
     FROM placement_requests r JOIN campaigns c ON c.id = r.campaign_id
     JOIN platforms p ON p.id = r.platform_id JOIN platform_moderation pm ON pm.platform_id = p.id
     WHERE r.id = $1 AND r.recipient_id = p.user_id AND $2 IN (r.recipient_id, c.user_id)
@@ -86,11 +86,12 @@ async function propose(userId, requestId, terms) {
     }
     const result = await database.get(`INSERT INTO placement_proposals
         (request_id, author_id, start_date, end_date, volume, calculated_total, agreed_price,
-         position_name, material_days, proof_method, acceptance, valid_until, allow_reference, platform_url)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         position_name, material_days, proof_method, acceptance, valid_until, allow_reference, platform_url, response_days, correction_days, dispute_days)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
       RETURNING id, calculated_total, agreed_price, to_char(valid_until, 'YYYY-MM-DD') AS valid_until`,
     [requestId, userId, terms.start_date, terms.end_date, terms.volume, calculated, price,
-      terms.position_name, terms.material_days, terms.proof_method, terms.acceptance, until, terms.allow_reference, row.platform_url]);
+      terms.position_name, terms.material_days, terms.proof_method, terms.acceptance, until, terms.allow_reference, row.platform_url,
+      terms.response_days, terms.correction_days, terms.dispute_days]);
     await notifications.send(buyer ? row.recipient_id : row.advertiser, 'placement_proposed',
       'New placement terms', row.title + ' · ' + row.name, (buyer ? 'requests/' : 'requests-sent/') + requestId);
     return result;

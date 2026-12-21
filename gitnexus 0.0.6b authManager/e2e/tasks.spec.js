@@ -105,7 +105,10 @@ test('due today opens the publication form, refresh finds the report and opens t
   expect((await market.api(path + '/review', buyer.token,
     { submission_id: proof.id, decision: 'confirmed' })).status).toBe(200);
   await page.locator('#refresh-tasks').click();
-  await expect(tasks).toContainText('No deadline');
+  await expect(tasks).toContainText('all caught up');
+  await setWindow(database, item, -1);
+  await page.locator('#refresh-tasks').click();
+  await expect(tasks.locator('time')).toHaveAttribute('datetime', day(3));
   await link(page, /Send performance report/).click();
   await expect(page.locator('#booking-list .report').getByRole('button', { name: 'Send report' })).toBeVisible();
   await expect(panel).not.toHaveAttribute('open', '');

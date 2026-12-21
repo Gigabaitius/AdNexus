@@ -1,4 +1,4 @@
-const { today, canChange } = require('./bookingScope');
+const { today, canChange, undisputed } = require('./bookingScope');
 const offer = require('../../models/platform/publicOffer');
 
 // The list, filters and write checks use the same visible ad and latest decisions.
@@ -17,6 +17,7 @@ const joins = `LEFT JOIN LATERAL (
 // be reviewed and corrected afterwards, including for single-day placements.
 const state = `CASE
     WHEN b.status IS DISTINCT FROM 'approved' OR c.deleted_at IS NOT NULL OR p.deleted_at IS NOT NULL THEN 'unavailable'
+    WHEN NOT (${undisputed}) THEN 'unavailable'
     WHEN ch.status = 'pending' AND (${canChange}) THEN 'paused'
     WHEN proof.status IN ('confirmed', 'submitted') THEN proof.status
     WHEN proof.id IS NULL AND (b.end_date < ${today}

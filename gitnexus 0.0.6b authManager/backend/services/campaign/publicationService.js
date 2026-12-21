@@ -30,9 +30,11 @@ async function lock(userId, bookingId, role) {
   const values = [userId, bookingId];
   // A concurrent submission or review may have committed while we waited.
   const latest = await database.get(`SELECT ${state} AS status, ${approvedVersion} AS creative_version,
-      proof.id AS latest_id, coalesce((SELECT platform_url FROM placement_proposals WHERE id=b.proposal_id), p.url) AS platform_url,
+      proof.id AS latest_id, (SELECT due_on < today FROM booking_settlement WHERE booking_id=b.id) AS overdue,
+      coalesce((SELECT platform_url FROM placement_proposals WHERE id=b.proposal_id), p.url) AS platform_url,
       (SELECT allow_reference FROM placement_proposals WHERE id=b.proposal_id) AS allow_reference ${scope}`, values);
   if (!latest) throw new NotFoundError('Booking not found');
+  if (latest.overdue) throw conflict('Deadline passed. Independent review is required.');
   return { ...row, ...latest };
 }
 

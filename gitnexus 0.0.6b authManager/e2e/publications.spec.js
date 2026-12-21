@@ -75,7 +75,7 @@ test('publisher reports a live link, advertiser requests a correction and confir
   await expect(publication.locator('.host-warning').first()).not.toBeVisible();
   await publication.getByText('Confirm publication').click();
   await expect(state).toHaveText('Confirmed');
-  await expect(page.locator('#booking-list .report .ad-state')).toHaveText('Ready for report');
+  await expect(page.locator('#booking-list .report .ad-state')).toHaveText('Awaiting end');
   await expect(publication.locator('form')).toHaveCount(0);
   await fromNotice(page, publisher, 'Publication confirmed');
   await expect(state).toHaveText('Confirmed');

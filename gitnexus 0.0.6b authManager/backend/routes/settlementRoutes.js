@@ -1,0 +1,48 @@
+const router = require('express').Router();
+const Joi = require('joi');
+const { requireRole } = require('../middleware/authMiddleware');
+const validate = require('../middleware/validate');
+const { plain } = require('../validation/contentFields');
+const { id } = require('../validation/bookingReviewSchemas');
+const { history, bookingId, draftId } = require('../validation/placementSchemas');
+const settlement = require('../services/campaign/settlement');
+
+const reviewer = requireRole(['admin','moderator']);
+const params = validate(bookingId, 'params');
+const note = plain(1500).required();
+const statement = Joi.object({
+  case_id: id.allow(null), action: Joi.string().valid('open','statement','appeal').required(), note
+});
+const decision = Joi.object({
+  case_id: id, note, outcome: Joi.string().valid('fulfilled','partial','failed').required(),
+  amount: Joi.number().strict().precision(2).min(0).max(99999999.99).required(),
+  fault: Joi.string().valid('none','unknown','publisher','advertiser','both').required()
+});
+
+router.use((req,res,next) => {
+  res.set('Cache-Control', 'private, no-store');
+  next();
+});
+router.post('/campaigns/:draftId/close', validate(draftId,'params'), async (req,res) => {
+  res.json({ success: true, data: await settlement.closeCampaign(req.user.id, req.params.draftId) });
+});
+router.get('/reviews', reviewer, validate(history,'query'), async (req,res) => {
+  res.json({ success: true, ...await settlement.queue(req.user.id, req.query.page) });
+});
+router.get('/reviews/:bookingId', reviewer, params, async (req,res) => {
+  res.json({ success: true, data: await settlement.read(req.user.id,req.params.bookingId,true) });
+});
+router.post('/reviews/:bookingId', reviewer, params, validate(decision), async (req,res) => {
+  res.json({ success: true, data: await settlement.rule(req.user.id,req.params.bookingId,req.body) });
+});
+router.get('/:bookingId', params, async (req,res) => {
+  res.json({ success: true, data: await settlement.read(req.user.id,req.params.bookingId) });
+});
+router.post('/:bookingId', params, validate(statement), async (req,res) => {
+  res.status(201).json({ success: true, data: await settlement.submit(req.user.id,req.params.bookingId,req.body) });
+});
+router.use((error,req,res,next) => {
+  req.body = undefined;
+  next(error);
+});
+module.exports = router;

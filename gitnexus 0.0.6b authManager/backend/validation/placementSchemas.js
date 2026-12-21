@@ -68,7 +68,7 @@ exports.tasks = Joi.object({
 exports.bookingList = Joi.object({
   page, id: id.optional(),
   role: Joi.string().valid('advertiser', 'publisher'),
-  report: Joi.string().valid('unavailable', 'awaiting_publication', 'ready', 'submitted', 'changes_requested', 'confirmed'),
+  report: Joi.string().valid('unavailable', 'awaiting_publication', 'awaiting_end', 'disputed', 'ready', 'submitted', 'changes_requested', 'confirmed'),
   publication: Joi.string().valid('unavailable', 'paused', 'closed', 'awaiting_ad', 'scheduled',
     'ready', 'submitted', 'changes_requested', 'confirmed'),
   creative: Joi.string().valid('empty', 'draft', 'submitted', 'changes_requested', 'approved'),
@@ -96,6 +96,9 @@ exports.discuss = Joi.object({ client_id: Joi.string().uuid().required(), body: 
 exports.closeNegotiation = Joi.object({ proposal_id: id.allow(null), reason: plain(500).required() });
 exports.propose = Joi.object({
   position_name: plain(180).default('Standard placement for the selected format'),
+  response_days: Joi.number().integer().min(1).max(30).default(3),
+  correction_days: Joi.number().integer().min(1).max(30).default(3),
+  dispute_days: Joi.number().integer().min(1).max(30).default(7),
   material_days: Joi.number().integer().min(1).max(90).default(1),
   allow_reference: Joi.boolean().strict().default(false),
   proof_method: plain(300).default('Direct public link to the placement'),

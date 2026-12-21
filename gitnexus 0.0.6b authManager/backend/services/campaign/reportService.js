@@ -12,12 +12,13 @@ const publicationId = "CASE WHEN proof.status = 'confirmed' THEN proof.id END";
 async function list(userId, bookingId, page) {
   const limit = 10;
   // The target comes from the terms both parties accepted, not the current listing.
-  const row = await database.get(`SELECT ${state} AS report_status, ${publicationId} AS publication_id,
+  const row = await database.get(`SELECT ${state} AS report_status, b.agreed_price, b.currency,
+      to_char(b.end_date+1,'YYYY-MM-DD') AS report_from, ${publicationId} AS publication_id,
       CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END AS role,
       r.pricing_model, r.metric, (SELECT volume FROM placement_proposals WHERE id = b.proposal_id) AS volume,
       (SELECT count(*)::int FROM booking_reports WHERE booking_id = b.id) AS total,
       COALESCE((SELECT json_agg(entry ORDER BY version DESC) FROM (
-        SELECT id, version, impressions, clicks, conversions, note, submitted_at, status, comment, reviewed_at
+        SELECT id, version, impressions, clicks, conversions, source, proposed_amount, note, submitted_at, status, comment, reviewed_at
         FROM booking_reports WHERE booking_id = b.id ORDER BY version DESC LIMIT $3 OFFSET $4
       ) entry), '[]') AS data
     ${scope}`, [userId, bookingId, limit, (page - 1) * limit]);
@@ -32,8 +33,10 @@ async function current(userId, bookingId, role) {
   const row = await lockParticipant(userId, bookingId, role);
   // Re-read after acquiring the lock so concurrent reviews cannot both succeed.
   const latest = await database.get(`SELECT ${state} AS status, ${publicationId} AS publication_id,
-      report.id AS latest_id, report.version ${scope}`, [userId, bookingId]);
+      b.agreed_price, s.due_on < s.today AS overdue,
+      (SELECT kind IN ('issue','reply','escalated') FROM booking_execution WHERE booking_id=b.id) AS unresolved, report.id AS latest_id, report.version ${scope}`, [userId, bookingId]);
   if (!latest) throw new NotFoundError('Booking not found');
+  if (latest.overdue) throw conflict('Deadline passed. Independent review is required.');
   return { ...row, ...latest };
 }
 
@@ -51,10 +54,14 @@ async function submit(userId, bookingId, input) {
         publication_id !== row.publication_id || previous_id !== row.latest_id) {
       throw conflict('This report cannot be submitted. Refresh bookings to check the publication and latest report.');
     }
+    const amount = input.proposed_amount ?? Number(row.agreed_price);
+    if (amount > Number(row.agreed_price) || (amount < Number(row.agreed_price) && !note)) {
+      throw conflict('A lower amount requires an explanation. The amount cannot exceed the booking.');
+    }
     const result = await database.get(`INSERT INTO booking_reports
-        (booking_id, publication_id, version, impressions, clicks, conversions, note, submitted_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, version, status`,
-    [bookingId, row.publication_id, (row.version ?? 0) + 1, impressions, clicks, conversions, note, userId]);
+        (booking_id, publication_id, version, impressions, clicks, conversions, note, submitted_by, source, proposed_amount)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, version, status`,
+    [bookingId, row.publication_id, (row.version ?? 0) + 1, impressions, clicks, conversions, note, userId, input.source ?? 'Publisher declaration', amount]);
     await notify(row, row.advertiser, result, 'Report ready for review');
     return result;
   });
@@ -65,6 +72,9 @@ async function review(userId, bookingId, { submission_id, decision, comment }) {
     const row = await current(userId, bookingId, 'advertiser');
     if (row.status !== 'submitted' || row.latest_id !== submission_id) {
       throw conflict('This report is no longer awaiting review. Refresh bookings.');
+    }
+    if (decision === 'confirmed' && row.unresolved) {
+      throw conflict('Resolve the placement problem or open a dispute before final acceptance.');
     }
     const result = await database.get(`UPDATE booking_reports
       SET status = $3, reviewed_by = $4, reviewed_at = now(), comment = $5
