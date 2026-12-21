@@ -1,4 +1,5 @@
 const { database } = require('../../config/database');
+const { today } = require('./bookingScope');
 const calendar = require('../platform/calendarService');
 const notifications = require('../notification/notificationService');
 const offer = require('../../models/platform/publicOffer');
@@ -30,7 +31,7 @@ async function current(userId, requestId, revision) {
   // and inventory in subsequent statements after any concurrent writer commits.
   const row = await database.get(`SELECT r.*, c.user_id AS advertiser, c.title, p.name,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
-      (${offer.tradable} AND r.object_version IS NOT NULL AND c.deleted_at IS NULL AND c.planning_only) AS available
+      (${offer.tradable} AND r.closed_at IS NULL AND r.object_version IS NOT NULL AND c.deleted_at IS NULL AND c.planning_only) AS available
     FROM placement_requests r JOIN campaigns c ON c.id = r.campaign_id
     JOIN platforms p ON p.id = r.platform_id JOIN platform_moderation pm ON pm.platform_id = p.id
     WHERE r.id = $1 AND r.recipient_id = p.user_id AND $2 IN (r.recipient_id, c.user_id)
@@ -38,10 +39,16 @@ async function current(userId, requestId, revision) {
   if (!row) throw new NotFoundError('Request not found');
   if (row.status !== 'accepted' || !row.available) throw conflict('Request is unavailable for booking');
   await offer.lockEligible([row.platform_id]);
+  const authorized = await database.get(`SELECT 1 FROM users buyer
+    JOIN campaign_ad_objects obj ON obj.campaign_id = $2 AND obj.version = $3
+    WHERE buyer.id = $1 AND buyer.email_verified AND buyer.status = 'active' AND obj.status = 'approved'
+    FOR SHARE OF buyer, obj`, [row.advertiser, row.campaign_id, row.object_version]);
+  if (!authorized) throw conflict('Check advertiser access and object approval');
   if (await database.get('SELECT id FROM campaign_platforms WHERE placement_request_id = $1', [requestId])) {
     throw conflict('This request has already been booked');
   }
   const latest = await database.get(`SELECT id, author_id, volume, calculated_total, agreed_price,
+      (SELECT least(offer_until, last_day) < (clock_timestamp() AT TIME ZONE 'UTC')::date FROM negotiation_windows WHERE request_id = $1) AS expired,
       to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date
     FROM placement_proposals WHERE request_id = $1 ORDER BY id DESC LIMIT 1`, [requestId]);
   if ((latest?.id ?? null) !== revision) throw conflict('Terms changed. Refresh requests to review them.');
@@ -69,12 +76,23 @@ async function propose(userId, requestId, terms) {
     const { row } = await current(userId, requestId, terms.previous_id);
     const buyer = row.advertiser === userId;
     const { calculated, price } = await validateTerms(row, terms, buyer);
+    const timing = await database.get(`SELECT to_char($2::date - greatest(advance_booking_days, $3::int),
+        'YYYY-MM-DD') AS last_day, to_char(${today}, 'YYYY-MM-DD') AS today
+      FROM platform_availability WHERE platform_id = $1 FOR SHARE`,
+    [row.platform_id, terms.start_date, terms.material_days]);
+    const until = terms.valid_until ?? timing.last_day;
+    if (until < timing.today || until > timing.last_day) {
+      throw new ValidationError('The offer must expire between today and ' + timing.last_day + ' UTC. Check material and booking lead times.');
+    }
     const result = await database.get(`INSERT INTO placement_proposals
-        (request_id, author_id, start_date, end_date, volume, calculated_total, agreed_price)
-      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, calculated_total, agreed_price`,
-    [requestId, userId, terms.start_date, terms.end_date, terms.volume, calculated, price]);
+        (request_id, author_id, start_date, end_date, volume, calculated_total, agreed_price,
+         position_name, material_days, proof_method, acceptance, valid_until)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+      RETURNING id, calculated_total, agreed_price, to_char(valid_until, 'YYYY-MM-DD') AS valid_until`,
+    [requestId, userId, terms.start_date, terms.end_date, terms.volume, calculated, price,
+      terms.position_name, terms.material_days, terms.proof_method, terms.acceptance, until]);
     await notifications.send(buyer ? row.recipient_id : row.advertiser, 'placement_proposed',
-      'New placement terms', row.title + ' · ' + row.name, buyer ? 'requests' : 'requests-sent');
+      'New placement terms', row.title + ' · ' + row.name, (buyer ? 'requests/' : 'requests-sent/') + requestId);
     return result;
   });
 }
@@ -83,6 +101,7 @@ async function book(userId, requestId, proposalId) {
   try {
     return await database.withTransaction(async () => {
       const { row, latest } = await current(userId, requestId, proposalId);
+      if (latest.expired) throw conflict('Offer expired. Propose new dates or terms.');
       if (latest.author_id === userId) throw conflict('The other party must confirm your offer');
       await validateTerms(row, latest, true);
       const details = JSON.stringify({ unit_price: row.unit_price, period: row.price_period, metric: row.metric,

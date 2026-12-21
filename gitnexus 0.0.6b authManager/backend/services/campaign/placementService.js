@@ -1,3 +1,4 @@
+const negotiation = require('./negotiation');
 const objects = require('./adObject');
 const { requireVerified } = require('../user/accountAccess');
 const { database } = require('../../config/database');
@@ -110,6 +111,7 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
 }
 
 async function list(userId, { box, page, id }) {
+  await negotiation.expire(userId);
   const limit = 10;
   const participant = box === 'incoming' ? 'r.recipient_id = $1 AND p.user_id = $1' : 'c.user_id = $1';
   const filter = participant + (id ? ' AND r.id = $2' : '');
@@ -121,13 +123,21 @@ async function list(userId, { box, page, id }) {
     r.ad_format, r.pricing_model, r.unit_price, r.currency, r.message, r.created_at, r.decided_at,
     r.price_period, r.metric, r.metric_rate, b.id AS booking_id,
     to_char(b.start_date, 'YYYY-MM-DD') AS booking_start, to_char(b.end_date, 'YYYY-MM-DD') AS booking_end,
+    r.close_reason, to_char(w.last_day, 'YYYY-MM-DD') AS negotiate_until,
+    r.closed_at IS NULL AND b.id IS NULL AND w.last_day >= ${today} AND r.status IN ('accepted','pending') AS discuss,
+    r.closed_at IS NULL AND b.id IS NULL AND w.last_day >= ${today} AND r.status = 'accepted' AS can_close,
+    (SELECT count(*)::int FROM placement_messages m WHERE m.request_id = r.id) AS message_count,
     CASE WHEN b.status = 'cancelled' THEN 'cancelled'
       WHEN b.id IS NOT NULL THEN 'booked'
+      WHEN r.closed_at IS NOT NULL THEN 'closed'
       WHEN r.status IN ('accepted','pending') AND (${available}) IS NOT TRUE THEN 'unavailable'
       ELSE r.status END AS status,
     r.status = 'pending' AND (${withdrawable}) AS can_withdraw,
-    CASE WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND r.object_version IS NULL
+    CASE WHEN r.closed_at IS NOT NULL THEN NULL
+      WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND r.object_version IS NULL
       THEN 'Legacy request without a reviewed object. Start a new campaign to proceed.'
+      WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND (u.status <> 'active' OR NOT u.email_verified)
+      THEN 'Advertiser must restore account access and verify email.'
       WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND (${withdrawable}) AND NOT ${offer.tradable}
       THEN CASE WHEN p.access_lost THEN 'Access lost. Independent review required.'
         WHEN p.orders_paused THEN 'New orders paused. Wait for the owner to resume.'
@@ -137,7 +147,10 @@ async function list(userId, { box, page, id }) {
       END AS unavailable_reason,
     (SELECT json_build_object('id', t.id, 'mine', t.author_id = $1, 'start_date', t.start_date,
         'end_date', t.end_date, 'volume', t.volume, 'calculated_total', t.calculated_total,
-        'agreed_price', t.agreed_price)
+        'agreed_price', t.agreed_price, 'position_name', t.position_name, 'material_days', t.material_days,
+        'proof_method', t.proof_method, 'acceptance', t.acceptance,
+        'material_due', coalesce(b.start_date, t.start_date) - coalesce(t.material_days, 1),
+        'valid_until', w.offer_until, 'expired', w.offer_until < ${today})
       FROM placement_proposals t WHERE t.request_id = r.id ORDER BY t.id DESC LIMIT 1) AS proposal
     ${requestTables} JOIN users u ON u.id = c.user_id
     LEFT JOIN campaign_platforms b ON b.placement_request_id = r.id

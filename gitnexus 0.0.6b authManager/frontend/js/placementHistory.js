@@ -1,7 +1,9 @@
+import { discussion, obligations } from './negotiation.js';
 import auth from './authManager.js';
 import { element, paginate } from './listing.js';
 
 const labels = {
+  closed: 'Negotiation closed', message: 'Message',
   requested: 'Placement requested', withdrawn: 'Request withdrawn', accepted: 'Request accepted',
   declined: 'Request declined', proposed: 'Terms proposed', booked: 'Booking confirmed',
   cancel_requested: 'Cancellation requested', cancel_withdrawn: 'Cancellation withdrawn',
@@ -13,7 +15,7 @@ const units = { cpm: 'impressions', cpc: 'clicks', cpa: 'actions' };
 
 function entry(item) {
   const row = element('li');
-  const actor = item.mine ? 'You' : item.role === 'advertiser' ? 'Advertiser' : 'Publisher';
+  const actor = item.role === 'system' ? 'System' : item.mine ? 'You' : item.role === 'advertiser' ? 'Advertiser' : 'Publisher';
   const date = new Date(item.at);
   const time = element('time', date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
   time.dateTime = date.toISOString();
@@ -30,16 +32,27 @@ function entry(item) {
     if (detail.agreed_price !== detail.calculated_total) {
       amounts.push('Calculated ' + detail.calculated_total.toFixed(2) + ' ' + detail.currency);
     }
-    row.append(element('p', amounts.join(' · ')));
+    row.append(element('p', amounts.join(' · ')), obligations(detail));
+    if (detail.valid_until) row.append(element('p', 'Offer valid through ' + detail.valid_until + ' UTC'));
   }
   if (detail.note) row.append(element('p', detail.note, 'notes'));
   return row;
 }
 
-export function historyPanel(requestId) {
+export function historyPanel(requestId, item) {
   const panel = element('details', null, 'placement-history');
   const content = element('div');
-  panel.append(element('summary', 'Negotiation history'), content);
+  const summary = element('summary', 'Negotiation history');
+  panel.append(summary);
+  if (item?.discuss) {
+    summary.textContent = 'Discussion and negotiation history · ' + item.message_count + ' messages';
+    panel.append(discussion(item, () => {
+      item.message_count++;
+      summary.textContent = 'Discussion and negotiation history · ' + item.message_count + ' messages';
+      return load();
+    }));
+  }
+  panel.append(content);
   let generation = 0;
   async function load(page = 1) {
     const current = ++generation;

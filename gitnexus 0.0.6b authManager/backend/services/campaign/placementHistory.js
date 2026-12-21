@@ -20,8 +20,17 @@ async function history(userId, requestId, page) {
     SELECT 3, t.id, 0, 'proposed', t.author_id, t.created_at,
       json_build_object('start_date', t.start_date, 'end_date', t.end_date,
         'volume', t.volume, 'calculated_total', t.calculated_total, 'agreed_price', t.agreed_price,
+        'position_name', t.position_name, 'valid_until', t.valid_until,
+        'material_days', t.material_days, 'material_due', t.start_date - t.material_days,
+        'proof_method', t.proof_method, 'acceptance', t.acceptance,
         'currency', v.currency, 'metric', coalesce(v.metric, v.pricing_model))
       FROM visible v JOIN placement_proposals t ON t.request_id = v.id
+    UNION ALL
+    SELECT 3, m.id, 1, 'message', m.author_id, m.created_at, json_build_object('note', m.body)
+      FROM visible v JOIN placement_messages m ON m.request_id = v.id
+    UNION ALL
+    SELECT 4, 0, 0, 'closed', closed_by, closed_at, json_build_object('note', close_reason)
+      FROM visible WHERE closed_at IS NOT NULL
     UNION ALL
     SELECT 4, 0, 0, 'booked', created_by, booked_at AT TIME ZONE current_setting('TIMEZONE'), NULL
       FROM visible WHERE booking_id IS NOT NULL
@@ -36,9 +45,9 @@ async function history(userId, requestId, page) {
   )
   SELECT (SELECT count(*)::int FROM events) AS total, coalesce((
     SELECT json_agg(json_build_object('event', event, 'mine', actor = $2,
-      'role', CASE WHEN actor = v.advertiser THEN 'advertiser' ELSE 'publisher' END,
-      'at', happened, 'details', details) ORDER BY stage DESC, revision DESC, step DESC)
-    FROM (SELECT * FROM events ORDER BY stage DESC, revision DESC, step DESC LIMIT $3 OFFSET $4) recent
+      'role', CASE WHEN actor IS NULL THEN 'system' WHEN actor = v.advertiser THEN 'advertiser' ELSE 'publisher' END,
+      'at', happened, 'details', details) ORDER BY happened DESC, stage DESC, revision DESC, step DESC)
+    FROM (SELECT * FROM events ORDER BY happened DESC, stage DESC, revision DESC, step DESC LIMIT $3 OFFSET $4) recent
   ), '[]') AS data FROM visible v`, [requestId, userId, limit, (page - 1) * limit]);
   if (!result) throw new NotFoundError('Request not found');
   const { data, total } = result;

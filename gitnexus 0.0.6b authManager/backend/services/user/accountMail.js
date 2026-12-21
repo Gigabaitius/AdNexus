@@ -3,21 +3,34 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 
-async function send(to, type, token) {
+function origin() {
   const env = process.env;
   const production = env.NODE_ENV === 'production';
   const base = new URL(env.APP_URL);
   if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password ||
       (production && base.protocol !== 'https:')) throw new Error('Invalid APP_URL');
+  return base.origin;
+}
+
+async function send(to, type, token) {
   const reset = type === 'password_reset';
   const action = reset ? 'Reset your password' : 'Verify your email';
-  const link = base.origin + '/pages/access.html#' + (reset ? 'reset' : 'verify') + '=' + token;
+  const link = origin() + '/pages/access.html#' + (reset ? 'reset' : 'verify') + '=' + token;
+  return deliver(to, action, [action, '', link, '', 'This link expires in ' + (reset ? '30 minutes.' : '24 hours.'),
+    'If you did not request this, ignore this email.'].join('\n'));
+}
+
+async function deadline(to, subject, due, section) {
+  return deliver(to, subject, [subject, 'Due by the end of ' + due + ' UTC.',
+    origin() + '/pages/account.html#' + section].join('\n'));
+}
+
+async function deliver(to, subject, text) {
+  const env = process.env;
+  const production = env.NODE_ENV === 'production';
   const message = {
     from: env.MAIL_FROM || 'AdNexus <no-reply@localhost>',
-    to: { address: to },
-    subject: 'AdNexus · ' + action,
-    text: [action, '', link, '', 'This link expires in ' + (reset ? '30 minutes.' : '24 hours.'),
-      'If you did not request this, ignore this email.'].join('\n')
+    to: { address: to }, subject: 'AdNexus · ' + subject, text
   };
   if (env.NODE_ENV === 'development' && env.MAIL_MODE === 'file') {
     const folder = path.resolve(__dirname, '../../local-mail');
@@ -37,4 +50,4 @@ async function send(to, type, token) {
   await transport.sendMail(message);
 }
 
-module.exports = { send };
+module.exports = { send, deadline };

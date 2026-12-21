@@ -1,3 +1,4 @@
+import { obligations } from './negotiation.js';
 import auth from './authManager.js';
 import { button, element, periodDays } from './listing.js';
 import { calendar } from './calendar.js';
@@ -13,7 +14,7 @@ function offerForm(item, send) {
 
   function input(label, name, options) {
     const field = element('input');
-    Object.assign(field, { name, required: true, ...options, value: offer?.[name] ?? '' });
+    Object.assign(field, { name, required: true, ...options, value: offer?.[name] ?? options.value ?? '' });
     const row = element('label', label);
     row.append(field);
     fields.append(row);
@@ -26,11 +27,26 @@ function offerForm(item, send) {
   const volume = unit && input(unit, 'volume', { type: 'number', min: 1, max: 2147483647 });
   const price = input('Offer total (' + item.currency + ')', 'agreed_price',
     { type: 'number', min: 0.01, max: 99999999.99, step: 0.01, required: false, placeholder: 'Use rate' });
+  const position = input('Placement position', 'position_name',
+    { maxLength: 180, value: 'Standard placement for the selected format' });
+  const lead = input('Materials due (days before start)', 'material_days', { type: 'number', min: 1, max: 90, value: 1 });
+  const proof = input('Publication proof', 'proof_method', { maxLength: 300, value: 'Direct public link to the placement' });
+  const acceptance = input('Acceptance criteria', 'acceptance',
+    { maxLength: 500, value: 'Approved ad at the agreed position for the entire booked period' });
+  const expires = input('Offer valid through (UTC, optional)', 'valid_until',
+    { type: 'date', min: new Date().toISOString().slice(0, 10), max: item.negotiate_until, required: false });
+  expires.value = '';
+  const cutoff = element('p');
   const estimate = element('p', null, 'metrics');
   estimate.setAttribute('aria-live', 'polite');
 
   function update() {
     price.placeholder = 'Use rate';
+    if (start.value && lead.valueAsNumber > 0 && lead.valueAsNumber <= 90) {
+      const due = new Date(Date.parse(start.value) - lead.valueAsNumber * 86400000).toISOString().slice(0, 10);
+      expires.max = due < item.negotiate_until ? due : item.negotiate_until;
+      cutoff.textContent = 'Materials due by ' + due + ' UTC. Leave expiry blank for the latest permitted reply date.';
+    } else cutoff.textContent = '';
     end.min = start.value || dates.min;
     const days = (end.valueAsNumber - start.valueAsNumber) / 86400000 + 1;
     const rule = period > 1 ? ' Use whole periods of ' + period + ' days.' : '';
@@ -65,7 +81,7 @@ function offerForm(item, send) {
 
   const submit = element('button', offer ? 'Send revised offer' : 'Send offer', 'primary');
   form.append(calendar(item.platform_id, { start: item.start_date, end: item.end_date, pick, range: { start, end } }),
-    fields, estimate, element('p', 'Leave the total blank to use the calculated price. Dates remain open until confirmed.'));
+    fields, cutoff, estimate, element('p', 'Leave the total blank to use the calculated price. Dates remain open until confirmed.'));
   const actions = element('div', null, 'listing-actions');
   actions.append(submit);
   form.append(actions);
@@ -73,6 +89,8 @@ function offerForm(item, send) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     send('proposals', { previous_id: offer?.id ?? null, start_date: start.value, end_date: end.value,
+      position_name: position.value.trim(), material_days: lead.valueAsNumber, proof_method: proof.value.trim(),
+      acceptance: acceptance.value.trim(), valid_until: expires.value || undefined,
       volume: volume?.valueAsNumber, agreed_price: price.value ? price.valueAsNumber : undefined });
   });
   update();
@@ -106,6 +124,7 @@ export function bookingPanel(item, refresh) {
     const volume = offer.volume ? ' · ' + offer.volume + ' ' + unit.toLowerCase() : '';
     panel.append(element('strong', heading + ' · ' + offer.agreed_price.toFixed(2) + ' ' + item.currency),
       element('p', (item.booking_start || offer.start_date) + ' — ' + (item.booking_end || offer.end_date) + volume));
+    panel.append(obligations(offer));
     if (item.booking_id) {
       const link = element('a', 'View booking');
       link.href = '#bookings/' + item.booking_id;
@@ -114,7 +133,8 @@ export function bookingPanel(item, refresh) {
       return panel;
     }
     panel.append(element('p', 'Calculated total ' + offer.calculated_total.toFixed(2) + ' ' + item.currency));
-    if (offer.mine) panel.append(element('p', 'Waiting for the other party to confirm or revise.'));
+    if (offer.expired) panel.append(element('p', 'Confirmation unavailable. Revise the terms.'));
+    else if (offer.mine) panel.append(element('p', 'Waiting for the other party to confirm or revise.'));
     else {
       const row = element('div', null, 'listing-actions');
       row.append(button('Confirm booking', () => send('book', { proposal_id: offer.id }), 'primary'));

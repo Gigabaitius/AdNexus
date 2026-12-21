@@ -91,7 +91,15 @@ exports.answer = Joi.object({
 });
 
 exports.requestId = Joi.object({ requestId: id });
+const { plain } = require('./contentFields');
+exports.discuss = Joi.object({ client_id: Joi.string().uuid().required(), body: plain(1500).required() });
+exports.closeNegotiation = Joi.object({ proposal_id: id.allow(null), reason: plain(500).required() });
 exports.propose = Joi.object({
+  position_name: plain(180).default('Standard placement for the selected format'),
+  material_days: Joi.number().integer().min(1).max(90).default(1),
+  proof_method: plain(300).default('Direct public link to the placement'),
+  acceptance: plain(500).default('Approved ad at the agreed position for the entire booked period'),
+  valid_until: date.optional(),
   previous_id: id.allow(null),
   start_date: date,
   end_date: date,

@@ -195,3 +195,10 @@
 #object-queue input[type=checkbox] { width: auto; margin: 0 8px 0 0; }
 #object-queue .notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 #ad-object .fields { margin: 16px 0; }
+
+.obligations:not(:empty) { padding: 12px 14px; margin: 14px 0; border-left: 3px solid #6754c7; background: #f7f6fc; overflow-wrap: anywhere; }
+.obligations p { margin: 5px 0 0; }
+.discussion { margin: 14px 0; }
+.discussion textarea { display: block; margin-top: 6px; width: 100%; }
+.negotiation-close { margin-top: 16px; }
+.negotiation-close summary { cursor: pointer; color: #962344; }

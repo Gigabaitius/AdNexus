@@ -1,4 +1,5 @@
 import { objectSummary, objectEditor } from './adObjects.js';
+import { nextStep, closePanel } from './negotiation.js';
 import auth from './authManager.js';
 import { setupComparison } from './comparison.js';
 import { campaignResults } from './reports.js';
@@ -35,6 +36,7 @@ function requestCard(item, incoming, decide, refresh) {
   if (incoming) card.append(element('p', 'From ' + item.advertiser));
   if (item.description) card.append(element('p', item.description));
   if (item.message) card.append(element('p', item.message, 'notes'));
+  card.append(nextStep(item));
   if (item.unavailable_reason) card.append(element('p', item.unavailable_reason, 'notes'));
   if (!incoming && item.can_withdraw) {
     const row = element('div', null, 'listing-actions');
@@ -54,7 +56,8 @@ function requestCard(item, incoming, decide, refresh) {
     card.append(row);
   }
   if (item.status === 'accepted' || item.booking_id) card.append(bookingPanel(item, refresh));
-  card.append(historyPanel(item.id));
+  card.append(historyPanel(item.id, item));
+  if (item.can_close) card.append(closePanel(item, refresh));
   return card;
 }
 
