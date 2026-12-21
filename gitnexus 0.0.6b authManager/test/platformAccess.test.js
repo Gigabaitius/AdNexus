@@ -1,3 +1,4 @@
+const { approveObject } = require('../testing/adObjects');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -35,8 +36,9 @@ async function selection(id) {
     objective: 'traffic', currency: 'EUR', start_date: day(1), end_date: day(20) });
   const offer = (await search(id))[0].pricing;
   const campaignId = draft.data.id;
+  await approveObject(api, buyer.token, campaignId);
   return { campaignId, send: () => api('campaigns/requests', buyer.token, {
-    campaignId, platforms: [{ id, format: 'native', ...offer }]
+    campaignId, object_version: 1, platforms: [{ id, format: 'native', ...offer }]
   }) };
 }
 

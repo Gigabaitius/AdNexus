@@ -1,4 +1,4 @@
-const { test, expect, register, login, menu, unique, fits } = require('./fixtures');
+const { reviewObject, test, expect, register, login, menu, unique, fits } = require('./fixtures');
 const { marketplace, day } = require('../testing/marketplace');
 
 test('publisher edits a fixed weekly listing and adds a usage rate', async ({ page }) => {
@@ -68,6 +68,7 @@ test('owner blocks a day, buyer proposes hybrid terms, owner revises and buyer b
   await form.getByLabel('Start date').fill(day(2));
   await form.getByLabel('End date').fill(day(12));
   await form.getByText('Create campaign').click();
+  await reviewObject(page, baseURL);
   await page.locator('#send').click();
   const card = page.locator('#request-list article').filter({ hasText: item.name });
   await expect(card.locator('.badge')).toHaveText('pending');

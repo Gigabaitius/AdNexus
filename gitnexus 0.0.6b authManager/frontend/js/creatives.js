@@ -52,7 +52,7 @@ function editor(result, version, url, send) {
     name: 'cta', maxLength: 40, value: version?.cta ?? 'Learn more'
   });
   const destination = field(controls, 'Destination URL', element('input'), {
-    name: 'landing_url', type: 'url', maxLength: 2048, placeholder: 'https://example.com', value: version?.landing_url || ''
+    name: 'landing_url', type: 'url', maxLength: 2048, placeholder: 'https://example.com', value: result.destination || version?.landing_url || '', readOnly: !!result.destination
   });
   const picker = field(controls, formats[format], element('input'), {
     type: 'file', accept: spec.types.flatMap(type => [type, ...extensions[type]]).join(','), multiple: spec.max > 1

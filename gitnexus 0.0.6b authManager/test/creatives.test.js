@@ -22,7 +22,7 @@ before(async () => {
 after(stop);
 
 const bookings = 'campaigns/bookings';
-const create = (offset, format) => reserve(api, buyer, owner, site, offset, 1, format);
+const create = (offset, format) => reserve(api, buyer, owner, site, offset, 1, format, { destination: 'https://example.com/travel?offer=1' });
 const path = item => bookings + '/' + item.id + '/creative';
 const read = (item, user = buyer) => api(path(item), user.token);
 const ad = { revision: 0, action: 'submit', headline: 'Visit the lakes', body: 'Weekend sailing',

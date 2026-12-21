@@ -30,7 +30,7 @@ async function current(userId, requestId, revision) {
   // and inventory in subsequent statements after any concurrent writer commits.
   const row = await database.get(`SELECT r.*, c.user_id AS advertiser, c.title, p.name,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
-      (${offer.tradable} AND c.deleted_at IS NULL AND c.planning_only) AS available
+      (${offer.tradable} AND r.object_version IS NOT NULL AND c.deleted_at IS NULL AND c.planning_only) AS available
     FROM placement_requests r JOIN campaigns c ON c.id = r.campaign_id
     JOIN platforms p ON p.id = r.platform_id JOIN platform_moderation pm ON pm.platform_id = p.id
     WHERE r.id = $1 AND r.recipient_id = p.user_id AND $2 IN (r.recipient_id, c.user_id)

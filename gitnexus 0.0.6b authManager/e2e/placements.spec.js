@@ -1,4 +1,5 @@
-const { confirmEmail, test, expect, register, login, menu, password, unique, fits } = require('./fixtures');
+const { approveObject } = require('../testing/adObjects');
+const { reviewObject, confirmEmail, test, expect, register, login, menu, password, unique, fits } = require('./fixtures');
 const { marketplace, day } = require('../testing/marketplace');
 
 test('filter, inspect, select, create a campaign, request placement and track a reply', async ({ page, baseURL }) => {
@@ -47,6 +48,7 @@ test('filter, inspect, select, create a campaign, request placement and track a 
   await fits(page);
   await form.getByText('Create campaign').click();
   await expect(page.locator('#campaign-status')).toHaveText('Campaign created');
+  await reviewObject(page, baseURL);
   await page.reload();
   await expect(page.getByLabel('Choose campaign')).toContainText(campaign);
   await expect(page.locator('#chosen article')).toHaveCount(2);
@@ -69,6 +71,8 @@ test('filter, inspect, select, create a campaign, request placement and track a 
   await page.getByRole('link', { name: 'Requests', exact: true }).click();
   await expect(guide).toContainText(advertiser);
   await expect(guide).toContainText('Summer travel routes');
+  await expect(guide).toContainText('Moderator checked the page, offer and authority');
+  await expect(guide.getByRole('link', { name: 'https://example.com/guide' })).toBeVisible();
   await expect(guide).toContainText('Are these dates available?');
   await expect(guide).not.toContainText('300 EUR');
   await fits(page);
@@ -119,6 +123,7 @@ test('campaign choice survives catalog navigation and a currency mismatch blocks
       objective: 'traffic', start_date: day(0), end_date: day(12)
     });
     expect(result.status).toBe(201);
+    await approveObject(api, buyer.token, result.data.id);
     return String(result.data.id);
   };
   const eur = await create('EUR');

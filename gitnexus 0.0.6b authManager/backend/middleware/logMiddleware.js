@@ -26,7 +26,7 @@ function loggingMiddleware(req, res, next) {
         userId: req.user?.id,
         query: req.query,
         body: req.method === 'POST' || req.method === 'PUT' ? 
-          JSON.stringify(req.body).substring(0, 200) : undefined
+          JSON.stringify(req.body ?? {}, (key, value) => key === 'evidence' ? '[REDACTED]' : value).substring(0, 200) : undefined
       }
     );
     

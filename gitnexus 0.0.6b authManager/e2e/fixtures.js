@@ -65,4 +65,25 @@ async function fits(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
-module.exports = { confirmEmail, test, expect, register, login, menu, password, unique, fits };
+async function reviewObject(page, baseURL) {
+  const { marketplace } = require('../testing/marketplace');
+  const { approval, details } = require('../testing/adObjects');
+  const { api } = marketplace(baseURL);
+  const form = page.locator('#object-form');
+  await expect(page.locator('#send')).toBeDisabled();
+  await form.getByLabel('Object name').fill(details.name);
+  await form.getByLabel('Offer details').fill(details.offer);
+  await form.getByLabel('Final destination URL').fill(details.destination);
+  await form.getByLabel('Advertiser or client name').fill(details.principal);
+  await form.getByText('Submit object for review').click();
+  await expect(page.locator('#object-current')).toContainText('Awaiting review');
+  await expect(page.locator('#send')).toBeDisabled();
+  const id = await page.locator('#campaign-picker').inputValue();
+  const admin = await api('users/login', null, { usernameOrEmail: 'DemoAdmin', password });
+  const result = await api('campaigns/objects/' + id + '/review', admin.accessToken, approval);
+  expect(result.status).toBe(200);
+  await page.getByText('Refresh object status').click();
+  await expect(page.locator('#object-current')).toContainText('Approved');
+}
+
+module.exports = { reviewObject, confirmEmail, test, expect, register, login, menu, password, unique, fits };

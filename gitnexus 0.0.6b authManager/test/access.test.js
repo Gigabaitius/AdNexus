@@ -1,3 +1,4 @@
+const { approveObject } = require('../testing/adObjects');
 const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -137,13 +138,14 @@ test('unverified members can prepare drafts, then submit their listing and send 
   const draft = await create('campaigns/drafts', { title: 'Promotion', description: 'Spring issue', budget_total: 250,
     currency: 'EUR', objective: 'traffic', start_date: day(0), end_date: day(8) });
   const submit = () => create('platforms/' + platform.data.id + '/submit-moderation', {});
-  const send = () => create('campaigns/requests', { campaignId: draft.data.id, platforms: [
+  const send = () => create('campaigns/requests', { object_version: 1, campaignId: draft.data.id, platforms: [
     { id: target.id, format: 'native', model: 'cpm', rate: 10, currency: 'EUR' }] });
   for (const result of [await submit(), await send()]) {
     assert.equal(result.status, 400);
     assert.match(result.message, /Verify your email/);
   }
   assert.equal((await verify(mailbox.link(u.email).split('=')[1])).status, 200);
+  await approveObject(market.api, u.accessToken, draft.data.id);
   assert.equal((await submit()).status, 200);
   assert.equal((await send()).status, 201);
 });

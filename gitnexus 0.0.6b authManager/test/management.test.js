@@ -199,7 +199,7 @@ test('history paginates without dropping earlier offers or exposing another acco
 test('released budget can be used to confirm another placement in the same campaign', async () => {
   const item = await create(93, 1);
   const second = await market.publish(owner);
-  const sent = await api('campaigns/requests', buyer.token, { campaignId: item.campaignId,
+  const sent = await api('campaigns/requests', buyer.token, { campaignId: item.campaignId, object_version: 1,
     platforms: [{ id: second.id, model: 'cpm', rate: 10, currency: 'EUR', format: 'native' }] });
   const path = 'campaigns/requests/' + sent.data[0].id;
   assert.equal((await api(path, owner.token, { status: 'accepted' })).status, 200);
