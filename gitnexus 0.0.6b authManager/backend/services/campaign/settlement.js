@@ -1,0 +1,205 @@
+const { database } = require('../../config/database');
+const notifications = require('../notification/notificationService');
+const { NotFoundError, ValidationError } = require('../../utils/errors');
+const { tables, visible, conflict, today } = require('./bookingScope');
+
+const rowFields = `s.booking_id, s.state, s.obligation, s.case_id, s.round, s.agreed_price, s.currency,
+  s.accepted_amount, s.response_days, s.correction_days, s.dispute_days,
+  to_char(s.due_on,'YYYY-MM-DD') AS due_on, to_char(s.dispute_until,'YYYY-MM-DD') AS dispute_until,
+  to_char(s.start_date,'YYYY-MM-DD') AS start_date, to_char(s.end_date,'YYYY-MM-DD') AS end_date,
+  s.due_on < s.today AS overdue`;
+const source = `${tables} JOIN booking_settlement s ON s.booking_id = b.id`;
+
+// Share the booking lock with changes, publication and report submission. State
+// is read again in a separate statement after any concurrent writer commits.
+async function lock(user, id, participant) {
+  const values = participant ? [id, user] : [id];
+  const row = await database.get(`SELECT c.user_id AS advertiser, r.recipient_id AS publisher,
+      b.id, c.title ${tables} WHERE b.id = $1 AND c.planning_only AND c.settled_at IS NULL
+      AND b.status = 'approved' AND p.user_id = r.recipient_id
+      ${participant ? 'AND $2 IN (c.user_id,r.recipient_id)' : ''}
+      FOR UPDATE OF c,p,b`, values);
+  if (!row) throw new NotFoundError('Active booking not found');
+  const current = await database.get(`SELECT ${rowFields}, s.assigned_to, s.today > s.end_date AS ended,
+      s.today <= s.dispute_until AS in_time FROM booking_settlement s WHERE booking_id = $1`, [id]);
+  if (!current) throw new NotFoundError('Placement not found');
+  return { ...row, ...current };
+}
+
+async function notify(row, title) {
+  for (const user of [row.advertiser, row.publisher]) {
+    await notifications.send(user, 'booking_dispute', title, 'Booking #' + row.id, 'bookings/' + row.id);
+  }
+}
+
+async function assign(row, caseId, exclude) {
+  const reviewer = await database.get(`SELECT u.id FROM users u WHERE (u.is_moderator = 1 OR u.is_admin = 1)
+      AND u.status = 'active' AND u.id NOT IN ($1,$2) AND u.id IS DISTINCT FROM $3::int
+    ORDER BY (SELECT count(*) FROM booking_disputes d WHERE d.assigned_to = u.id AND d.ruled_at IS NULL), u.id
+    LIMIT 1 FOR SHARE OF u`, [row.advertiser, row.publisher, exclude]);
+  if (!reviewer) return;
+  await database.run('UPDATE booking_disputes SET assigned_to = $1 WHERE id = $2', [reviewer.id, caseId]);
+  await notifications.send(reviewer.id, 'dispute_assigned', 'Placement dispute assigned',
+    'Booking #' + row.id, 'review');
+}
+
+async function open(row, user, reason) {
+  const round = row.state === 'appealable' ? 2 : 1;
+  if (round === 1) await require('./execution').record(row.id);
+  const result = await database.get(`INSERT INTO booking_disputes
+    (booking_id, round, opened_by, reason, due_on, evidence)
+    SELECT b.id, $2, $3, $4, ${today} + t.response_days, jsonb_build_object(
+      'terms', to_jsonb(t) - 'author_id', 'platform', p.name, 'format', b.ad_format,
+      'currency', b.currency, 'start', b.start_date, 'end', b.end_date,
+      'ads', (SELECT jsonb_agg(to_jsonb(a) - 'author_id' - 'reviewer_id' ORDER BY version)
+        FROM booking_creatives a WHERE booking_id=b.id AND status <> 'draft'),
+      'publications', (SELECT jsonb_agg(to_jsonb(pub) - 'submitted_by' - 'reviewed_by' ORDER BY id)
+        FROM booking_publications pub WHERE booking_id=b.id),
+      'reports', (SELECT jsonb_agg(to_jsonb(rep) - 'submitted_by' - 'reviewed_by' ORDER BY id)
+        FROM booking_reports rep WHERE booking_id=b.id),
+      'checks', (SELECT jsonb_agg(jsonb_build_object('kind',kind,'note',note,'at',created_at,
+        'start',original_start,'end',original_end,'publication',publication_id) ORDER BY id)
+        FROM booking_execution_events WHERE booking_id=b.id),
+      'changes', (SELECT jsonb_agg(to_jsonb(ch) - 'author_id' - 'decided_by' ORDER BY id)
+        FROM booking_changes ch WHERE booking_id=b.id))
+    ${tables} JOIN placement_proposals t ON t.id=b.proposal_id WHERE b.id=$1 RETURNING id, round`,
+  [row.id, round, user, reason]);
+  await assign(row, result.id, row.assigned_to);
+  await notify(row, !user ? 'Deadline missed. Independent review opened' :
+    round === 2 ? 'Appeal opened' : 'Placement dispute opened');
+  return result;
+}
+
+async function submit(user, id, input) {
+  return database.withTransaction(async () => {
+    const row = await lock(user, id, true);
+    if (row.case_id !== input.case_id) throw conflict('Refresh the dispute before responding');
+    if (input.action === 'statement' && ['disputed','appeal'].includes(row.state)) {
+      const result = await database.get(`INSERT INTO dispute_statements(case_id,author_id,note)
+        VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING case_id`, [row.case_id,user,input.note]);
+      if (!result) throw conflict('Your statement is already recorded');
+      await notify(row, 'New dispute statement');
+      if (row.assigned_to) await notifications.send(row.assigned_to,'dispute_statement',
+        'New dispute statement','Booking #' + row.id,'review');
+      return result;
+    }
+    if ((input.action === 'open' && row.state === 'open' && row.in_time) ||
+        (input.action === 'appeal' && row.state === 'appealable')) {
+      return open(row, user, input.note);
+    }
+    throw conflict('The settlement is no longer open for this action');
+  });
+}
+
+async function rule(user, id, input) {
+  return database.withTransaction(async () => {
+    const row = await lock(user, id, false);
+    if (row.assigned_to !== user || [row.advertiser,row.publisher].includes(user)) {
+      throw new NotFoundError('Review not found');
+    }
+    if (!['disputed','appeal'].includes(row.state) || row.case_id !== input.case_id) {
+      throw conflict('Decision already recorded');
+    }
+    const { outcome, amount, fault, note } = input;
+    const full = Number(row.agreed_price);
+    if (outcome === 'fulfilled' && (!row.ended || amount !== full || fault !== 'none') ||
+        outcome === 'partial' && (!row.ended || amount <= 0 || amount >= full) ||
+        outcome === 'failed' && (amount !== 0 || fault === 'none')) {
+      throw new ValidationError('Check the outcome, placement end, responsibility and accepted amount');
+    }
+    const result = await database.get(`UPDATE booking_disputes SET ruled_at=clock_timestamp(),
+        outcome=$2, accepted_amount=$3, fault=$4, explanation=$5,
+        appeal_until=CASE WHEN round=1 THEN ${today} + $6::int END
+      WHERE id=$1 AND ruled_at IS NULL RETURNING id, outcome, accepted_amount`,
+    [row.case_id, outcome, amount, fault, note, row.dispute_days]);
+    await notify(row, row.round === 1 ? 'Decision available for appeal' : 'Final appeal decision');
+    return result;
+  });
+}
+
+async function read(user, id, reviewer = false) {
+  const access = reviewer ? 's.assigned_to=$1 AND $1 NOT IN (c.user_id,r.recipient_id)' : visible;
+  const data = await database.get(`SELECT ${rowFields}, c.title, p.name,
+    coalesce((SELECT json_agg(json_build_object('id',d.id,'round',d.round,'reason',d.reason,
+      'opened_at',d.opened_at,'opened_by',CASE WHEN d.opened_by IS NULL THEN 'system'
+        WHEN d.opened_by=c.user_id THEN 'advertiser' ELSE 'publisher' END,
+      'assigned',d.assigned_to IS NOT NULL,'due_on',d.due_on,'outcome',d.outcome,'amount',d.accepted_amount,
+      'fault',d.fault,'explanation',d.explanation,'ruled_at',d.ruled_at,'appeal_until',d.appeal_until,
+      'statements',coalesce((SELECT json_agg(json_build_object('role',CASE WHEN st.author_id=c.user_id
+         THEN 'advertiser' ELSE 'publisher' END, 'mine',st.author_id=$1,'note',st.note,'at',st.created_at)
+         ORDER BY st.created_at) FROM dispute_statements st WHERE st.case_id=d.id),'[]')) ORDER BY d.round)
+      FROM booking_disputes d WHERE d.booking_id=b.id),'[]') AS cases,
+    (SELECT evidence FROM booking_disputes WHERE id=s.case_id) AS evidence
+    ${source} WHERE b.id=$2 AND ${access}`, [user,id]);
+  if (!data) throw new NotFoundError('Booking not found');
+  return data;
+}
+
+async function queue(user, page) {
+  const limit = 10;
+  const data = await database.all(`SELECT ${rowFields}, c.title, p.name, count(*) OVER ()::int AS total
+    ${source} WHERE s.state IN ('disputed','appeal') AND s.assigned_to=$1
+      AND $1 NOT IN (c.user_id,r.recipient_id)
+    ORDER BY s.due_on, s.case_id LIMIT $2 OFFSET $3`,[user,limit,(page-1)*limit]);
+  const total = data[0]?.total || 0;
+  return { data, pagination: { page, limit, total, totalPages: Math.ceil(total/limit) } };
+}
+
+async function sweep() {
+  const rows = await database.all(`SELECT s.booking_id ${source} WHERE b.status='approved'
+    AND c.planning_only AND c.settled_at IS NULL AND p.user_id=r.recipient_id
+    AND ((s.state='open' AND s.due_on < s.today) OR
+      (s.state IN ('appeal','disputed') AND (
+        NOT EXISTS (SELECT FROM users u WHERE u.id=s.assigned_to AND u.status='active'
+          AND (u.is_admin=1 OR u.is_moderator=1))
+        OR (s.due_on < s.today AND EXISTS (SELECT FROM booking_disputes d
+          WHERE d.id=s.case_id AND d.overdue_notified_at IS NULL)))))
+    ORDER BY (s.state='open') DESC, s.due_on, b.id LIMIT 100`);
+  for (const { booking_id } of rows) {
+    await database.withTransaction(async () => {
+      let row;
+      try { row = await lock(null, booking_id, false); }
+      catch (err) { if (err instanceof NotFoundError) return; throw err; }
+      if (row.state === 'open' && row.overdue) {
+        await open(row, null, 'Deadline missed · ' + row.obligation + ' · ' + row.due_on + ' UTC');
+      } else if (['disputed','appeal'].includes(row.state)) {
+        const active = await database.get(`SELECT id FROM users WHERE id=$1 AND status='active'
+          AND (is_admin=1 OR is_moderator=1)`,[row.assigned_to]);
+        if (!active) {
+          const first = await database.get('SELECT assigned_to FROM booking_disputes WHERE booking_id=$1 AND round=1', [booking_id]);
+          await database.run('UPDATE booking_disputes SET assigned_to=NULL WHERE id=$1',[row.case_id]);
+          await assign(row, row.case_id, row.round === 2 ? first.assigned_to : null);
+        }
+        if (row.overdue) {
+          const late = await database.get(`UPDATE booking_disputes SET overdue_notified_at=now()
+            WHERE id=$1 AND overdue_notified_at IS NULL RETURNING assigned_to`,[row.case_id]);
+          if (late) {
+            await notify(row, 'Review overdue. The full amount remains reserved');
+            if (late.assigned_to) await notifications.send(late.assigned_to, 'dispute_overdue',
+              'Placement decision overdue','Booking #' + row.id,'review');
+          }
+        }
+      }
+    });
+  }
+}
+
+const closable = `EXISTS (SELECT FROM booking_settlement s WHERE s.campaign_id=campaigns.id)
+    AND NOT EXISTS (SELECT FROM booking_settlement s WHERE s.campaign_id=campaigns.id AND s.accepted_amount IS NULL)
+    AND NOT EXISTS (SELECT FROM placement_requests r WHERE r.campaign_id=campaigns.id
+      AND r.status IN ('accepted','pending') AND r.closed_at IS NULL
+      AND NOT EXISTS (SELECT FROM campaign_platforms b WHERE b.placement_request_id=r.id))`;
+
+async function closeCampaign(user, id) {
+  return database.withTransaction(async () => {
+    const row = await database.get(`SELECT id FROM campaigns WHERE id=$1 AND user_id=$2
+      AND planning_only AND deleted_at IS NULL FOR UPDATE`, [id,user]);
+    if (!row) throw new NotFoundError('Campaign not found');
+    const result = await database.get(`UPDATE campaigns SET settled_at=clock_timestamp()
+      WHERE id=$1 AND settled_at IS NULL AND ${closable} RETURNING id,settled_at`, [id]);
+    if (!result) throw conflict('Campaign closed or placements still outstanding');
+    return result;
+  });
+}
+
+module.exports = { read, submit, queue, rule, sweep, closable, closeCampaign };

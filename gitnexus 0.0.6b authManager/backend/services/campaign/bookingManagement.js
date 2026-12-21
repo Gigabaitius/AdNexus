@@ -32,7 +32,8 @@ async function list(userId, { page, id, role, status, creative, publication: pub
       coalesce(ad.status, 'empty') AS creative_status, ${publication.state} AS publication_status,
       ${reports.state} AS report_status,
       b.ad_format, b.agreed_price, b.currency, r.pricing_model, r.metric,
-      t.volume, t.platform_url, t.allow_reference, t.position_name,
+      s.state AS settlement_status, s.accepted_amount, to_char(s.due_on,'YYYY-MM-DD') AS settlement_due,
+      t.response_days, t.correction_days, t.dispute_days, t.volume, t.platform_url, t.allow_reference, t.position_name,
       x.delay, x.kind AS execution_status, to_char(x.check_due, 'YYYY-MM-DD') AS check_due, t.proof_method, t.acceptance, t.material_days,
       to_char(b.start_date - coalesce(t.material_days, 1), 'YYYY-MM-DD') AS material_due, ${bookingState} AS status, (${canChange}) AS editable,
       (${offer.tradable} AND c.deleted_at IS NULL) AS published, p.access_lost,
@@ -60,6 +61,7 @@ async function booking(userId, id, lock = false) {
     ${tables} JOIN placement_proposals t ON t.id = b.proposal_id WHERE ${visible} AND b.id = $2
     ${lock ? 'FOR UPDATE OF c, p, b FOR SHARE OF pm' : ''}`, [userId, id]);
   if (!row) throw new NotFoundError('Booking not found');
+  if (lock) await require('./bookingScope').ensureUndisputed(id);
   if (!row.editable) throw conflict('This placement has started, has a payment or is no longer active');
   return row;
 }

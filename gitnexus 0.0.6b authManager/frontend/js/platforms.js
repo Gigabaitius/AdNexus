@@ -1,4 +1,5 @@
 import { calendar } from './calendar.js';
+import { loadDisputes } from './settlement.js';
 import { loadReviews } from './execution.js';
 import { loadObjects } from './adObjects.js';
 import auth from './authManager.js';
@@ -258,6 +259,7 @@ export function setupPlatforms() {
     loadProofQueue();
     loadObjects();
     loadReviews();
+    loadDisputes();
   }
   byId('review-refresh').addEventListener('click', refreshReview);
   form.addEventListener('submit', event => {

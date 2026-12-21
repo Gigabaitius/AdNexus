@@ -14,6 +14,7 @@ async function context(userId, id, action) {
   if (!row) throw new NotFoundError('Booking not found');
   row.role = row.advertiser === userId ? 'advertiser' : 'publisher';
   if (action && action !== row.role) throw new AuthorizationError('This action belongs to the other party');
+  if (action) await require('./bookingScope').ensureUndisputed(id);
   const change = await database.get(`SELECT 1 FROM booking_changes WHERE booking_id = $1 AND status = 'pending'`, [id]);
   row.locked = !row.open ? 'Creative editing is closed for this booking.'
     : change ? 'Resolve the pending booking change before editing or reviewing the ad.' : null;

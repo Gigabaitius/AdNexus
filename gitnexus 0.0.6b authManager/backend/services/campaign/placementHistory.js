@@ -22,7 +22,8 @@ async function history(userId, requestId, page) {
         'volume', t.volume, 'calculated_total', t.calculated_total, 'agreed_price', t.agreed_price,
         'position_name', t.position_name, 'valid_until', t.valid_until,
         'material_days', t.material_days, 'material_due', t.start_date - t.material_days,
-        'platform_url', t.platform_url, 'allow_reference', t.allow_reference, 'proof_method', t.proof_method, 'acceptance', t.acceptance,
+        'platform_url', t.platform_url, 'response_days',t.response_days,
+        'correction_days',t.correction_days,'dispute_days',t.dispute_days,'allow_reference', t.allow_reference, 'proof_method', t.proof_method, 'acceptance', t.acceptance,
         'currency', v.currency, 'metric', coalesce(v.metric, v.pricing_model))
       FROM visible v JOIN placement_proposals t ON t.request_id = v.id
     UNION ALL

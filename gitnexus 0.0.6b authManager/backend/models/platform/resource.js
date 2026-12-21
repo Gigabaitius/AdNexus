@@ -2,9 +2,9 @@ const { database } = require('../../config/database');
 const { ValidationError, AppError } = require('../../utils/errors');
 
 const openBooking = `b.status NOT IN ('cancelled', 'rejected', 'completed') AND
-  (b.end_date >= (now() AT TIME ZONE 'UTC')::date OR
+  ((b.placement_request_id IS NULL AND b.end_date >= (now() AT TIME ZONE 'UTC')::date) OR
    (b.placement_request_id IS NOT NULL AND NOT EXISTS
-    (SELECT 1 FROM booking_reports report WHERE report.booking_id = b.id AND report.status = 'confirmed')))`;
+    (SELECT 1 FROM booking_settlement s WHERE s.booking_id = b.id AND s.accepted_amount IS NOT NULL)))`;
 
 const competing = `other.deleted_at IS NULL AND other.id <> p.id
   AND platform_resource(other.url) = platform_resource(p.url)`;

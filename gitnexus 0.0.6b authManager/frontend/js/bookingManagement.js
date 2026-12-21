@@ -1,3 +1,4 @@
+import { settlementPanel } from './settlement.js';
 import { executionPanel } from './execution.js';
 import { objectSummary } from './adObjects.js';
 import { obligations } from './negotiation.js';
@@ -140,9 +141,12 @@ function card(item, refresh, params, target) {
   if (target === 'change' && item.editable && !item.pending) article.querySelector('.change-form').open = true;
   const execution = executionPanel(item, target === 'execution', refresh);
   article.append(execution);
+  const settlement = settlementPanel(item, refresh);
+  if (params.has('id') && ['appealable','disputed','appeal'].includes(item.settlement_status)) settlement.panel.open = true;
   const direct = params.has('id') && !target;
   const reviewingReport = ['submitted', 'changes_requested', 'confirmed'].includes(item.report_status);
   const report = reportPanel(item, direct, (state, notice) => {
+    if (state === 'confirmed') return refresh(notice);
     if (params.has('report') && params.get('report') !== state) refresh(notice);
   });
   const publication = publicationPanel(item, direct && !reviewingReport, (state, notice) => {
@@ -152,7 +156,7 @@ function card(item, refresh, params, target) {
   const creative = creativePanel(item, publication.reload);
   const panels = { creative, publication: publication.panel, report: report.panel };
   if (panels[target]) panels[target].open = true;
-  article.append(message, creative, publication.panel, report.panel,
+  article.append(message, creative, publication.panel, report.panel, settlement.panel,
     historyPanel(item.request_id));
   return article;
 }

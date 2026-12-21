@@ -2,6 +2,7 @@ import { objectSummary, objectEditor } from './adObjects.js';
 import { nextStep, closePanel } from './negotiation.js';
 import auth from './authManager.js';
 import { setupComparison } from './comparison.js';
+import { campaignOutcomes } from './settlement.js';
 import { campaignResults } from './reports.js';
 import { historyPanel } from './placementHistory.js';
 import { bookingPanel } from './bookings.js';
@@ -183,12 +184,14 @@ export function setupCampaigns(user) {
       const booked = draft.booked_total ?? '0.00';
       const remaining = draft.budget_remaining ?? draft.budget_total;
       brief.append(element('p', 'Booked ' + booked + ' ' + draft.currency + ' · Remaining ' + remaining + ' ' + draft.currency, 'budget'));
+      if (draft.settled_at) brief.append(element('strong', 'Campaign closed'));
+      if (draft.placements?.length) brief.append(campaignOutcomes(draft, load));
       if (draft.results) brief.append(campaignResults(draft.results));
       if (draft.description) brief.append(element('p', draft.description));
       if (draft.expired) brief.append(element('p', 'Campaign dates have passed. Create a new campaign.'));
     }
     chosen.replaceChildren();
-    let blocked = !!draft?.expired || draft?.ad_object?.status !== 'approved';
+    let blocked = !!draft?.settled_at || !!draft?.expired || draft?.ad_object?.status !== 'approved';
     if (!ids.size) chosen.append(element('p', 'Choose one or more platforms in the catalog.', 'empty'));
     for (const id of ids) {
       const item = catalog.get(id);
@@ -219,7 +222,7 @@ export function setupCampaigns(user) {
       }
       chosen.append(card);
     }
-    byId('send-panel').hidden = !draft || !ids.size;
+    byId('send-panel').hidden = !draft || !!draft.settled_at || !ids.size;
     byId('send').disabled = blocked || !draft || !ids.size;
     byId('send').textContent = ids.size === 1 ? 'Send request' : 'Send ' + ids.size + ' requests';
   }

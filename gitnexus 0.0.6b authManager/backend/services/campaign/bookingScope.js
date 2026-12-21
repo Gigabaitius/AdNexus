@@ -4,7 +4,8 @@ const { database } = require('../../config/database');
 // All booking actions must enforce the same participants.
 const today = "(now() AT TIME ZONE 'UTC')::date";
 const conflict = message => new AppError(message, 409);
-const canChange = `b.status = 'approved' AND (b.start_date > ${today} OR (
+const undisputed = 'NOT EXISTS (SELECT FROM booking_disputes dispute WHERE dispute.booking_id=b.id)';
+const canChange = `${undisputed} AND b.status = 'approved' AND (b.start_date > ${today} OR (
     NOT EXISTS (SELECT FROM booking_creatives bc WHERE bc.booking_id = b.id AND bc.status = 'approved')
     AND NOT EXISTS (SELECT FROM booking_publications bp WHERE bp.booking_id = b.id)))
   AND b.payment_status = 'pending' AND b.paid_amount = 0 AND b.actual_start_date IS NULL`;
@@ -23,8 +24,15 @@ const tables = `FROM campaign_platforms b
 const visible = `c.planning_only AND p.user_id = r.recipient_id
   AND $1 IN (c.user_id, r.recipient_id)`;
 
-const creativeOpen = `b.status = 'approved' AND b.start_date > ${today}
+const creativeOpen = `${undisputed} AND b.status = 'approved' AND b.start_date > ${today}
   AND b.actual_start_date IS NULL AND p.deleted_at IS NULL AND c.deleted_at IS NULL`;
+
+async function ensureUndisputed(id) {
+  if (await database.get(`SELECT 1 FROM booking_settlement WHERE booking_id=$1 AND
+      (case_id IS NOT NULL OR (state='open' AND due_on < today))`, [id])) {
+    throw conflict('Placement locked for settlement. Refresh the booking.');
+  }
+}
 
 async function lockParticipant(userId, bookingId, role) {
   const values = [userId, bookingId];
@@ -33,7 +41,8 @@ async function lockParticipant(userId, bookingId, role) {
       FOR UPDATE OF c, p, b FOR SHARE OF pm`, values);
   if (!row) throw new NotFoundError('Booking not found');
   if (row[role] !== userId) throw new AuthorizationError('This action belongs to the other party');
+  await ensureUndisputed(bookingId);
   return row;
 }
 
-module.exports = { lockParticipant, today, tables, visible, canChange, bookingState, creativeOpen, conflict };
+module.exports = { undisputed, ensureUndisputed, lockParticipant, today, tables, visible, canChange, bookingState, creativeOpen, conflict };

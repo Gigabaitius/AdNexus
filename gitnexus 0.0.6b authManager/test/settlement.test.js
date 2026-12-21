@@ -1,0 +1,258 @@
+const { before, after, beforeEach, test } = require('node:test');
+const assert = require('node:assert/strict');
+const { start, stop, database } = require('../testing/app');
+const { marketplace, day, password } = require('../testing/marketplace');
+const { confirmedPlacement } = require('../testing/reports');
+const { reserve } = require('../testing/reservations');
+const { setWindow } = require('../testing/publications');
+const { sweep } = require('../backend/services/campaign/settlement');
+
+let market, api, buyer, host, other, admin;
+before(async () => {
+  market = marketplace(await start());
+  api = market.api;
+  other = await market.member('Other');
+  admin = (await api('users/login', null, { usernameOrEmail: 'DemoAdmin', password })).accessToken;
+});
+beforeEach(async () => {
+  buyer = await market.member('Buyer');
+  host = await market.member('Host');
+});
+after(stop);
+
+const root = 'campaigns/settlement/';
+const route = item => 'campaigns/bookings/' + item.id;
+const create = () => confirmedPlacement(database, market, buyer, host);
+const book = async () => reserve(api, buyer, host, await market.publish(host));
+const details = async item => (await api(root + item.id, buyer.token)).data;
+const campaign = async item => (await api('campaigns/drafts', buyer.token)).data.find(d => d.id === item.campaignId);
+const close = item => api(root + 'campaigns/' + item.campaignId + '/close', buyer.token, {});
+const submit = (item, overrides = {}) => api(route(item) + '/report', host.token, {
+  publication_id: item.publicationId, previous_id: null, impressions: 1200, clicks: 30, conversions: 5,
+  source: 'Publisher statistics, campaign segment', ...overrides
+});
+const accept = (item, id) => api(route(item) + '/report/review', buyer.token,
+  { submission_id: id, decision: 'confirmed' });
+const dispute = (item, action = 'open', case_id = null, user = buyer) =>
+  api(root + item.id, user.token, { action, case_id, note: 'Evidence for ' + action });
+const rule = (item, case_id, input = {}, token = admin) => api(root + 'reviews/' + item.id, token,
+  { case_id, outcome: 'partial', amount: 12.35, fault: 'publisher', note: 'Only the first placement was live.', ...input });
+const expire = async id => database.run("UPDATE booking_disputes SET appeal_until=$2 WHERE id=$1", [id,day(-1)]);
+
+test('the first publication confirmation cannot close a multi-day placement or unlock an early report', async () => {
+  const item = await create();
+  await setWindow(database, item, -1, 2);
+  const read = await api(route(item) + '/report', buyer.token);
+  assert.equal(read.report_status, 'awaiting_end');
+  assert.equal(read.report_from, day(3));
+  assert.equal((await submit(item)).status, 409);
+  await setWindow(database, item, -3, 0);
+  assert.equal((await submit(item)).status, 409);
+  assert.equal((await close(item)).status, 409);
+  await setWindow(database, item, -4, -1);
+  assert.equal((await submit(item, { source: '  ' })).status, 400);
+  assert.equal((await submit(item, { proposed_amount: 41 })).status, 409);
+  assert.equal((await submit(item, { proposed_amount: 15 })).status, 409);
+  const sent = await submit(item, { proposed_amount: 15.75, note: 'Only two days' });
+  assert.equal(sent.status, 201);
+  const [record] = (await api(route(item) + '/report', buyer.token)).data;
+  assert.equal(record.proposed_amount, 15.75);
+  assert.equal(record.source, 'Publisher statistics, campaign segment');
+  assert.equal((await campaign(item)).budget_remaining, '59.75');
+  const results = await Promise.all([accept(item, sent.data.id), accept(item, sent.data.id)]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200,409]);
+  assert.equal((await campaign(item)).budget_remaining, '84.25');
+  assert.equal((await details(item)).state, 'partial');
+  assert.equal((await dispute(item)).status, 409);
+  assert.equal((await close(item)).status, 200);
+  assert.equal((await close(item)).status, 409);
+  const final = await campaign(item);
+  assert.ok(final.settled_at);
+  assert.equal(final.placements[0].amount, 15.75);
+  assert.equal(final.can_close, false);
+});
+
+test('a report dispute freezes acceptance and retains all evidence and statements until a final ruling', async () => {
+  const item = await create();
+  const report = await submit(item);
+  assert.equal((await api(root + item.id, other.token)).status, 404);
+  assert.equal((await dispute(item, 'open', null, other)).status, 404);
+  const opening = await dispute(item);
+  assert.equal(opening.status, 201, opening.message);
+  const id = opening.data.id;
+  assert.equal((await dispute(item)).status, 409);
+  assert.equal((await accept(item, report.data.id)).status, 409);
+  assert.equal((await rule(item,id,{},host.token)).status, 403);
+  assert.equal((await dispute(item,'statement',id,host)).status, 201);
+  assert.equal((await dispute(item,'statement',id,host)).status, 409);
+  const review = (await api(root + 'reviews/' + item.id, admin)).data;
+  assert.equal(review.cases[0].statements[0].role, 'publisher');
+  assert.equal(review.evidence.publications[0].creative_version, 1);
+  assert.equal(review.evidence.ads[0].status, 'approved');
+  assert.equal(review.evidence.reports[0].id, report.data.id);
+  assert.equal(review.evidence.terms.agreed_price, 40.25);
+  assert.equal((await rule(item,id,{amount:42})).status, 400);
+  const decisions = await Promise.all([rule(item,id),rule(item,id)]);
+  assert.deepEqual(decisions.map(r => r.status).sort(), [200,409]);
+  assert.equal((await details(item)).state, 'appealable');
+  assert.equal((await campaign(item)).budget_remaining, '59.75');
+  assert.equal((await close(item)).status, 409);
+  await expire(id);
+  assert.equal((await dispute(item,'appeal',id)).status, 409);
+  assert.equal((await details(item)).state, 'partial');
+  assert.equal((await campaign(item)).budget_remaining, '87.65');
+  assert.equal((await close(item)).status, 200);
+});
+
+test('a late advertiser response escalates once without inferring blame', async () => {
+  const item = await create();
+  const report = await submit(item);
+  await database.run("UPDATE booking_reports SET submitted_at=now()-interval '5 days' WHERE id=$1",[report.data.id]);
+  assert.equal((await accept(item,report.data.id)).status,409);
+  await Promise.all([sweep(),sweep()]);
+  const review = await details(item);
+  assert.equal(review.state,'disputed');
+  assert.equal(review.cases.length,1);
+  assert.equal(review.cases[0].opened_by,'system');
+  assert.match(review.cases[0].reason,/review_report/);
+  assert.equal(review.cases[0].fault,null);
+  assert.equal(review.due_on,day(3));
+  assert.equal((await campaign(item)).budget_remaining,'59.75');
+});
+
+test('missing publication can fail without a finding of fault and releases the reserve after appeal time', async () => {
+  const item = await book();
+  await setWindow(database,item,-10,-9);
+  await sweep();
+  const current = await details(item);
+  assert.match(current.cases[0].reason,/missing_proof/);
+  assert.equal((await rule(item,current.case_id,{outcome:'failed',amount:0,fault:'unknown'})).status,200);
+  await expire(current.case_id);
+  const done = await campaign(item);
+  assert.equal(done.placements[0].state,'failed');
+  assert.equal(done.budget_remaining,'100.00');
+  assert.equal(done.can_close,true);
+});
+
+test('a dispute before placement blocks cancellation, ad edits and premature full acceptance', async () => {
+  const item = await book();
+  const opened = await dispute(item,'open',null,host);
+  assert.equal(opened.status,201);
+  assert.equal((await api(route(item) + '/changes', buyer.token, { kind:'cancel', previous_id:null })).status,409);
+  assert.equal((await api(route(item) + '/creative', buyer.token,
+    { action:'draft', revision:0, headline:'Private draft' },'PUT')).status,409);
+  assert.equal((await rule(item,opened.data.id,{ outcome:'fulfilled',amount:40.25,fault:'none' })).status,400);
+  assert.equal((await campaign(item)).budget_remaining,'59.75');
+});
+
+test('a concurrent final confirmation and dispute have a single winner', async () => {
+  const item = await create();
+  const sent = await submit(item);
+  const [accepted,opened] = await Promise.all([accept(item,sent.data.id),dispute(item)]);
+  assert.equal([accepted,opened].filter(r=>r.status===409).length,1);
+  const result = await details(item);
+  assert.equal(result.state,accepted.status===200 ? 'fulfilled' : 'disputed');
+  assert.equal((await campaign(item)).can_close,accepted.status===200);
+});
+
+test('appeal preserves the original verdict and requires a different independent reviewer', async t => {
+  const item = await create();
+  const first = await dispute(item);
+  assert.equal((await rule(item,first.data.id)).status,200);
+  const second = await dispute(item,'appeal',first.data.id,host);
+  assert.equal(second.status,201);
+  assert.equal((await rule(item,second.data.id)).status,404);
+  assert.equal((await campaign(item)).budget_remaining,'59.75');
+  const reviewer = await market.member('Reviewer');
+  await database.run('UPDATE users SET is_moderator=1 WHERE id=$1',[reviewer.id]);
+  // Restore the reviewer pool before another test exercises assignment by workload.
+  t.after(() => database.run('UPDATE users SET is_moderator=0 WHERE id=$1',[reviewer.id]));
+  const token = (await api('users/login',null,{usernameOrEmail:reviewer.username,password})).accessToken;
+  await sweep();
+  const revised = await rule(item,second.data.id,{amount:21.10},token);
+  assert.equal(revised.status,200,revised.message);
+  const final = await details(item);
+  assert.deepEqual(final.cases.map(c=>c.amount),[12.35,21.10]);
+  assert.equal(final.state,'partial');
+  assert.equal((await campaign(item)).budget_remaining,'78.90');
+  assert.equal((await dispute(item,'appeal',second.data.id)).status,409);
+  assert.equal((await close(item)).status,200);
+});
+
+test('mutual cancellation is terminal and does not leave a second path to a refund', async () => {
+  const item = await book();
+  const change = await api(route(item) + '/changes', buyer.token, { kind:'cancel', previous_id:null });
+  const result = await api(route(item) + '/decision', host.token, { change_id:change.data.id, decision:'approved' });
+  assert.equal(result.status,200);
+  const closed = await details(item);
+  assert.equal(closed.state,'cancelled');
+  assert.equal(Number(closed.accepted_amount),0);
+  assert.equal((await campaign(item)).budget_remaining,'100.00');
+  assert.equal((await dispute(item)).status,404);
+  assert.equal((await close(item)).status,200);
+});
+
+test('a live issue blocks final acceptance until the author confirms resolution', async () => {
+  const item = await create();
+  const report = await submit(item);
+  const path = 'campaigns/execution/' + item.id;
+  const post = async kind => {
+    const { publication_id, previous_id, start_date } = await api(path,buyer.token);
+    return api(path,buyer.token,{ publication_id, previous_id, start_date, kind, note:'Check ad position' });
+  };
+  assert.equal((await post('issue')).status,201);
+  assert.equal((await accept(item,report.data.id)).status,409);
+  assert.equal((await post('resolved')).status,201);
+  assert.equal((await accept(item,report.data.id)).status,200);
+  assert.equal((await details(item)).state,'fulfilled');
+  assert.equal((await post('issue')).status,409);
+});
+
+test('overdue decision generates a single warning and never assigns fault automatically', async () => {
+  const item = await create();
+  const result = await dispute(item);
+  await database.run('UPDATE booking_disputes SET due_on=$2 WHERE id=$1',[result.data.id,day(-1)]);
+  await Promise.all([sweep(),sweep()]);
+  const review = await details(item);
+  assert.equal(review.overdue,true);
+  assert.equal(review.cases[0].outcome,null);
+  assert.equal(review.cases[0].fault,null);
+  const notices = await database.all("SELECT id FROM notifications WHERE title LIKE 'Review overdue%' AND user_id=$1",[buyer.id]);
+  assert.equal(notices.length,1);
+  assert.equal((await campaign(item)).budget_remaining,'59.75');
+});
+
+test('custom response, correction and appeal windows use the terms accepted by both parties', async () => {
+  const item = await confirmedPlacement(database, market, buyer, host,
+    { responseDays: 2, correctionDays: 4, disputeDays: 9 });
+  assert.equal((await details(item)).due_on, day(2));
+  const report = await submit(item);
+  assert.equal((await details(item)).due_on, day(2));
+  const revised = await api(route(item) + '/report/review', buyer.token,
+    { submission_id: report.data.id, decision:'changes_requested', comment:'Include the last day' });
+  assert.equal(revised.status,200);
+  assert.equal((await details(item)).due_on,day(4));
+  const opened = await dispute(item);
+  assert.equal((await details(item)).due_on,day(2));
+  assert.equal((await rule(item,opened.data.id)).status,200);
+  assert.equal((await details(item)).due_on,day(9));
+});
+
+test('released balance can fund another booking but closing a campaign prevents new requests', async () => {
+  const item = await confirmedPlacement(database,market,buyer,host,{ budget:55 });
+  const result = await submit(item,{ proposed_amount:10, note:'First hours only' });
+  assert.equal((await accept(item,result.data.id)).status,200);
+  const next = await reserve(api,buyer,host,await market.publish(host),7,1,'native',{campaignId:item.campaignId});
+  assert.equal((await campaign(item)).budget_remaining,'4.75');
+  assert.equal((await close(item)).status,409);
+  const cancel = await api(route(next) + '/changes',buyer.token,{kind:'cancel',previous_id:null});
+  const done = await api(route(next) + '/decision',host.token,{change_id:cancel.data.id,decision:'approved'});
+  assert.equal(done.status,200);
+  assert.equal((await close(item)).status,200);
+  const site = await market.publish(host);
+  const pricing = (await api('platforms/search?ids=' + site.id)).data[0].pricing;
+  const fresh = await api('campaigns/requests',buyer.token,{campaignId:item.campaignId,object_version:1,
+    platforms:[{id:site.id,format:'native',...pricing}]});
+  assert.equal(fresh.status,404);
+  assert.equal((await campaign(item)).budget_remaining,'45.00');
+});
