@@ -28,7 +28,7 @@ test('advertiser previews and saves a private ad, publisher returns it, then app
   const publisher = await member('Host');
   const buyer = await member('Buyer');
   const site = await publish(publisher);
-  await reserve(api, buyer, publisher, site);
+  await reserve(api, buyer, publisher, site, 5, 3, 'native', { destination: 'https://example.com/guide?campaign=summer' });
   await login(page, buyer.username);
   await section(page, 'Bookings');
   const ad = await open(page);
@@ -37,7 +37,7 @@ test('advertiser previews and saves a private ad, publisher returns it, then app
   await ad.getByLabel('Headline').fill('Summer walks');
   await ad.getByLabel('Ad text').fill('Meet at the trailhead at 10 AM.');
   await ad.getByLabel('Button text').fill('Join us');
-  await ad.getByLabel('Destination URL').fill(destination);
+  await expect(ad.getByLabel('Destination URL')).toHaveValue(destination);
   await ad.getByLabel('Optional image').setInputFiles(await image('poster.png', '#1d7568'));
   await expect(preview.locator('h4')).toHaveText('Summer walks');
   await expect(preview.locator('a')).toHaveAttribute('href', destination);
@@ -93,7 +93,7 @@ test('carousel media can be replaced, restored and reviewed without fetching a l
   const publisher = await member('Host');
   const buyer = await member('Buyer');
   const site = await publish(publisher, { ad_formats: { supports_carousel: true } });
-  await reserve(api, buyer, publisher, site, 7, 1, 'carousel');
+  await reserve(api, buyer, publisher, site, 7, 1, 'carousel', { destination: 'https://example.com/islands' });
   const destinations = [];
   page.on('request', request => { if (request.url().startsWith('https://example.com')) destinations.push(request.url()); });
   await login(page, buyer.username);
@@ -106,7 +106,7 @@ test('carousel media can be replaced, restored and reviewed without fetching a l
   await ad.getByText('Save ad draft').click();
   await expect(ad.locator('[role=status]')).toHaveText('Draft saved');
   await ad.getByLabel('Ad text').fill('Read the guide');
-  await ad.getByLabel('Destination URL').fill('https://example.com/islands');
+  await expect(ad.getByLabel('Destination URL')).toHaveValue('https://example.com/islands');
   const files = [await image('one.png', '#ffd677'), await image('two.png', '#768add')];
   await picker.setInputFiles(files);
   await ad.getByText('Next image').click();

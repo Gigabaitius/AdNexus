@@ -1,3 +1,4 @@
+const { approveObject } = require('./adObjects');
 const assert = require('node:assert/strict');
 const { day, unique } = require('./marketplace');
 
@@ -10,9 +11,10 @@ async function reserve(api, buyer, publisher, platform, start = 5, length = 3, f
       objective: 'traffic', start_date: day(1), end_date: day(120) });
     assert.equal(draft.status, 201, draft.error);
     campaignId = draft.data.id;
+    await approveObject(api, buyer.token, campaignId, options.destination);
   }
   const offer = (await api('platforms/search?ids=' + platform.id)).data[0].pricing;
-  const sent = await api('campaigns/requests', buyer.token, { campaignId, platforms: [
+  const sent = await api('campaigns/requests', buyer.token, { campaignId, object_version: 1, platforms: [
     { id: platform.id, format, ...offer }
   ] });
   assert.equal(sent.status, 201, sent.message);

@@ -1,3 +1,4 @@
+const objects = require('./adObject');
 const { requireVerified } = require('../user/accountAccess');
 const { database } = require('../../config/database');
 const { rates } = require('./reportMetrics');
@@ -22,7 +23,7 @@ async function createDraft(userId, draft) {
 }
 
 async function listDrafts(userId) {
-  const drafts = await database.all(`SELECT ${draftFields}, booked_total, budget_remaining, end_date < ${today} AS expired,
+  const drafts = await database.all(`SELECT ${draftFields}, ${objects.latest} AS ad_object, booked_total, budget_remaining, end_date < ${today} AS expired,
     (SELECT json_build_object('count', count(*), 'impressions', sum(rep.impressions),
         'clicks', sum(rep.clicks), 'conversions', sum(rep.conversions))
       FROM campaign_platforms b JOIN booking_reports rep ON rep.booking_id = b.id
@@ -59,7 +60,7 @@ async function editDraft(userId, draftId, draft) {
   });
 }
 
-async function send(userId, { campaignId, draft_version, platforms, message }) {
+async function send(userId, { campaignId, draft_version, object_version, platforms, message }) {
   return database.withTransaction(async () => {
     const draft = await database.get(`SELECT title, draft_version, currency, budget_total, end_date < ${today} AS expired
       FROM campaigns WHERE ${ownDraft} AND id = $2 FOR UPDATE`, [userId, campaignId]);
@@ -68,6 +69,7 @@ async function send(userId, { campaignId, draft_version, platforms, message }) {
     if (draft.expired) throw conflict('Campaign dates have passed');
 
     await requireVerified(userId);
+    await objects.approved(campaignId, object_version);
     const selected = new Map(platforms.map(item => [item.id, item]));
     const rows = await database.all(`SELECT p.id, p.user_id, p.name, ${offer.formatList} AS formats,
         pp.pricing_model, pp.currency, pp.minimum_budget, ${offer.rate} AS rate,
@@ -92,12 +94,12 @@ async function send(userId, { campaignId, draft_version, platforms, message }) {
       }
       const result = await database.get(`INSERT INTO placement_requests
         (campaign_id, platform_id, recipient_id, ad_format, pricing_model, unit_price, currency, message,
-         price_period, metric, metric_rate)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         price_period, metric, metric_rate, object_version)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
         ON CONFLICT (campaign_id, platform_id) DO NOTHING
         RETURNING id, platform_id, status`,
       [campaignId, row.id, row.user_id, expected.format, row.pricing_model, row.rate, row.currency, message,
-        row.price_period, row.metric, row.metric_rate]);
+        row.price_period, row.metric, row.metric_rate, object_version]);
       if (!result) throw conflict('A request already exists for ' + row.name);
       await notifications.send(row.user_id, 'placement_requested', 'New placement request',
         draft.title + ' · ' + row.name, 'requests');
@@ -113,7 +115,7 @@ async function list(userId, { box, page, id }) {
   const filter = participant + (id ? ' AND r.id = $2' : '');
   const values = id ? [userId, id] : [userId];
   const { total } = await database.get(`SELECT count(*)::int AS total ${requestTables} WHERE ${filter}`, values);
-  const data = await database.all(`SELECT r.id, r.platform_id, p.name AS platform_name,
+  const data = await database.all(`SELECT r.id, r.platform_id, p.name AS platform_name, ${objects.snapshot} AS ad_object,
     c.id AS campaign_id, c.title, c.description, c.objective, u.username AS advertiser,
     to_char(c.start_date, 'YYYY-MM-DD') AS start_date, to_char(c.end_date, 'YYYY-MM-DD') AS end_date,
     r.ad_format, r.pricing_model, r.unit_price, r.currency, r.message, r.created_at, r.decided_at,
@@ -124,7 +126,9 @@ async function list(userId, { box, page, id }) {
       WHEN r.status IN ('accepted','pending') AND (${available}) IS NOT TRUE THEN 'unavailable'
       ELSE r.status END AS status,
     r.status = 'pending' AND (${withdrawable}) AS can_withdraw,
-    CASE WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND (${withdrawable}) AND NOT ${offer.tradable}
+    CASE WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND r.object_version IS NULL
+      THEN 'Legacy request without a reviewed object. Start a new campaign to proceed.'
+      WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND (${withdrawable}) AND NOT ${offer.tradable}
       THEN CASE WHEN p.access_lost THEN 'Access lost. Independent review required.'
         WHEN p.orders_paused THEN 'New orders paused. Wait for the owner to resume.'
         WHEN EXISTS (SELECT 1 FROM current_platform_verification v WHERE v.platform_id = p.id

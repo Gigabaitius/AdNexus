@@ -192,6 +192,29 @@
           <div id="campaign-choice" hidden>
             <label>Choose campaign<select id="campaign-picker"></select></label>
             <div id="campaign-brief" class="brief"></div>
+            <section id="ad-object" class="listing" hidden>
+              <h3>Advertising object</h3>
+              <div id="object-current"></div>
+              <div class="listing-actions" id="object-actions"></div>
+              <form id="object-form" method="post">
+                <p>Get approval before sending requests. New versions only apply to new requests. For a different offer on the same platform, create a new campaign.</p>
+                <div class="fields">
+                  <label>What are you promoting?<select name="kind">
+                    <option value="product">Product</option><option value="service">Service</option>
+                    <option value="website">Website</option><option value="channel">Channel</option><option value="app">App</option>
+                  </select></label>
+                  <label>Object name<input name="name" maxlength="120" required></label>
+                  <label class="wide">Offer details<textarea name="offer" maxlength="1000" required></textarea></label>
+                  <label class="wide">Final destination URL<input type="url" name="destination" placeholder="https://example.com/offer" maxlength="2048" required></label>
+                  <label>Acting for<select name="represented_by"><option value="self">Myself or my business</option><option value="client">A client</option></select></label>
+                  <label>Advertiser or client name<input name="principal" maxlength="150" required></label>
+                  <label class="wide"><span id="evidence-label"></span><textarea name="evidence" maxlength="2000" aria-describedby="object-help"></textarea></label>
+                </div>
+                <p id="object-help">For moderators only. Provide a verifiable authorization reference or a contact at the company. Do not include passwords or identity documents.</p>
+                <div class="listing-actions"><button class="primary">Submit object for review</button></div>
+              </form>
+              <p role="status" id="object-status"></p>
+            </section>
             <details id="campaign-comparison" hidden>
               <summary>Compare platforms</summary>
               <p>Confirmed reports only. If any booking day falls within the selected dates (UTC), the entire report is included.</p>
@@ -227,7 +250,7 @@
             <div id="chosen"></div>
             <div id="send-panel" hidden>
               <label>Message to publishers (optional)<textarea name="message" rows="2" maxlength="1000"></textarea></label>
-              <p>Each publisher receives your username, campaign name, brief, objective, dates, terms and message. Your total budget stays private.</p>
+              <p>Each publisher receives your username, campaign name, brief, reviewed object, destination, objective, dates, terms and message. Your total budget stays private.</p>
               <div class="actions"><button id="send" class="primary">Send requests</button></div>
             </div>
           </form>
@@ -355,6 +378,9 @@
           <div class="row"><h2>Review queue</h2><button id="review-refresh" class="secondary">Refresh</button></div>
           <p id="review-status" role="status"></p>
           <div id="review-list"></div>
+          <h3 class="proof-title">Advertising objects</h3>
+          <p>Check the destination in an isolated browser. Do not sign in or download anything. Confirm client authority independently.</p>
+          <p role="status" id="object-review-status"></p><div id="object-queue"></div>
           <h3 class="proof-title">Ownership checks</h3>
           <p>Verify the public code separately from the publication decision.</p>
           <p role="status" id="proof-status"></p><div id="proof-queue"></div>

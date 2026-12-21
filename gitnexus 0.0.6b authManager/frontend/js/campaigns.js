@@ -1,3 +1,4 @@
+import { objectSummary, objectEditor } from './adObjects.js';
 import auth from './authManager.js';
 import { setupComparison } from './comparison.js';
 import { campaignResults } from './reports.js';
@@ -30,6 +31,7 @@ function requestCard(item, incoming, decide, refresh) {
   top.append(element('h3', item.title), element('span', item.status, 'badge ' + item.status));
   card.append(top, element('p', item.platform_name + ' · ' + dates(item), 'metrics'),
     element('p', terms(item)));
+  if (item.ad_object) card.append(objectSummary(item.ad_object));
   if (incoming) card.append(element('p', 'From ' + item.advertiser));
   if (item.description) card.append(element('p', item.description));
   if (item.message) card.append(element('p', item.message, 'notes'));
@@ -167,6 +169,7 @@ export function setupCampaigns(user) {
     byId('cancel-campaign').hidden = !campaigns.length;
     byId('campaign-choice').hidden = !draft;
     compare(draft);
+    objectEditor(draft, run, render, load);
     if (draft) {
       const locked = draft.requested.length > 0;
       byId('edit-campaign').hidden = locked;
@@ -182,7 +185,7 @@ export function setupCampaigns(user) {
       if (draft.expired) brief.append(element('p', 'Campaign dates have passed. Create a new campaign.'));
     }
     chosen.replaceChildren();
-    let blocked = !!draft?.expired;
+    let blocked = !!draft?.expired || draft?.ad_object?.status !== 'approved';
     if (!ids.size) chosen.append(element('p', 'Choose one or more platforms in the catalog.', 'empty'));
     for (const id of ids) {
       const item = catalog.get(id);
@@ -295,7 +298,7 @@ export function setupCampaigns(user) {
           method: 'PUT', body: JSON.stringify({ ...fields, draft_version: editing.draft_version })
         })
         : await post('drafts', fields);
-      const saved = { ...data, requested: [] };
+      const saved = { ...data, ad_object: editing?.ad_object, requested: [] };
       if (editing) {
         campaigns[campaigns.findIndex(item => item.id === data.id)] = saved;
         picker.querySelector('option[value="' + data.id + '"]').textContent = data.title;
@@ -320,7 +323,7 @@ export function setupCampaigns(user) {
     });
     run('send-status', async () => {
       const { data } = await post('requests', {
-        campaignId: current().id, draft_version: current().draft_version, platforms, message: form.elements.message.value
+        campaignId: current().id, object_version: current().ad_object.version, draft_version: current().draft_version, platforms, message: form.elements.message.value
       });
       ids.clear();
       saveSelection(user, ids);

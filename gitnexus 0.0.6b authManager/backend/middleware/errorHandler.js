@@ -73,7 +73,7 @@ function sanitizeBody(body) {
 
     const sanitized = { ...body };
     // Удаляем пароли и токены из логов
-    const sensitiveFields = ['password', 'currentPassword', 'confirmPassword', 'token', 'refreshToken', 'apiKey'];
+    const sensitiveFields = ['password', 'currentPassword', 'confirmPassword', 'token', 'refreshToken', 'apiKey', 'evidence'];
 
     sensitiveFields.forEach(field => {
         if (sanitized[field]) {

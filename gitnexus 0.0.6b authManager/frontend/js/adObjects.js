@@ -1,0 +1,151 @@
+import auth from './authManager.js';
+import { button, element, paginate } from './listing.js';
+
+const base = '/api/campaigns/objects/';
+const post = (path, data) => auth.fetch(base + path, { method: 'POST', body: JSON.stringify(data) });
+const byId = id => document.getElementById(id);
+const labels = { approved: 'Approved', pending: 'Awaiting review', unavailable: 'Page unavailable',
+  changes_requested: 'Changes requested' };
+
+export function objectSummary(item) {
+  const box = element('div', null, 'object-summary');
+  if (!item) return box;
+  const link = element('a', item.destination);
+  link.href = item.destination;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  box.append(element('strong', item.name + ' · ' + item.kind + ' · v' + item.version),
+    element('p', item.offer), link,
+    element('p', (item.represented_by === 'client' ? 'Representing client ' : 'Advertiser ') + item.principal));
+  if (item.reviewed_at && (!item.status || item.status === 'approved')) {
+    box.append(element('p', 'Moderator checked the page, offer and authority · ' + new Date(item.reviewed_at).toLocaleString(), 'owner-verified'));
+  }
+  return box;
+}
+
+export function objectEditor(draft, run, refresh, load) {
+  const panel = byId('ad-object');
+  const item = draft?.ad_object;
+  panel.hidden = !draft || draft.expired;
+  const key = draft ? [draft.id, item?.version, item?.status, item?.reviewed_at].join('/') : '';
+  if (key === panel.dataset.key && draft === panel.currentDraft) return;
+  panel.currentDraft = draft;
+  panel.dataset.key = key;
+  if (!draft) return;
+  const form = byId('object-form');
+  const summary = byId('object-current');
+  const actions = byId('object-actions');
+  const status = byId('object-status');
+  status.textContent = '';
+  actions.replaceChildren();
+  summary.replaceChildren();
+  form.reset();
+  form.hidden = !!item;
+  if (item) {
+    summary.append(element('p', labels[item.status], 'metrics'), objectSummary(item));
+    if (item.comment) summary.append(element('p', item.comment, 'notes'));
+    if (item.retry_at) summary.append(element('p', 'Back in the review queue from ' + new Date(item.retry_at).toLocaleString()));
+    for (const field of form.querySelectorAll('[name]')) field.value = item[field.name] ?? '';
+    if (item.status !== 'pending') {
+      actions.append(button(item.status === 'approved' ? 'New version' : 'Correct and resubmit', () => {
+        form.hidden = !form.hidden;
+        if (!form.hidden) form.elements.name.focus();
+      }));
+    }
+    actions.append(button('Refresh object status', load));
+  }
+  function evidence() {
+    const required = form.elements.represented_by.value === 'client';
+    form.elements.evidence.required = required;
+    byId('evidence-label').textContent = required ? 'Proof of authority for this client' : 'Supporting information (optional)';
+  }
+  form.elements.represented_by.onchange = evidence;
+  evidence();
+  form.onsubmit = event => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    run('object-status', async () => {
+      const result = await post(draft.id, { ...data, previous_version: item?.version ?? 0 });
+      draft.ad_object = result.data;
+      refresh();
+      return 'Submitted for independent review';
+    });
+  };
+}
+
+function reviewCard(item, page) {
+  const card = element('article', null, 'listing');
+  card.append(element('h4', item.title + ' · ' + item.username), objectSummary(item));
+  if (item.comment) card.append(element('p', 'Previous check · ' + item.comment, 'notes'));
+  card.append(element('p', item.domain_verified ? 'Advertiser has current DNS proof for this host.' : 'No matching DNS proof. Check authority separately.'),
+    element('p', 'Private evidence · ' + (item.evidence || 'None supplied'), 'notes'));
+  const form = element('form', null, 'proof-form');
+  for (const [name, text] of [['reachable', 'The public page opens at the exact final URL'],
+    ['matches', 'The page matches the advertised offer'], ['authorized', 'I verified the right to represent this advertiser']]) {
+    const box = element('input');
+    box.type = 'checkbox';
+    box.name = name;
+    const label = element('label', text);
+    label.prepend(box);
+    form.append(label);
+  }
+  const comment = element('textarea');
+  comment.maxLength = 500;
+  const note = element('label', 'Reason for a return or retry (visible to the advertiser)');
+  note.append(comment);
+  const actions = element('div', null, 'listing-actions');
+  const status = element('p', null, 'error');
+  status.setAttribute('role', 'status');
+  form.append(note, status, actions);
+  form.onsubmit = event => event.preventDefault();
+  async function decide(decision) {
+    if (form.inert) return;
+    const data = { decision, version: item.version };
+    if (decision === 'approved') {
+      for (const key of ['reachable', 'matches', 'authorized']) {
+        if (!form.elements[key].checked) {
+          status.textContent = 'Complete all three checks before approval.';
+          return;
+        }
+        data[key] = true;
+      }
+    } else {
+      data.comment = comment.value.trim();
+      if (!data.comment) {
+        status.textContent = 'Explain what needs to change or why the page is unavailable.';
+        return;
+      }
+    }
+    form.inert = true;
+    try {
+      await post(item.campaign_id + '/review', data);
+      await loadObjects(page, labels[decision]);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      form.inert = false;
+    }
+  }
+  actions.append(button('Return for changes', () => decide('changes_requested')),
+    button('Retry in one hour', () => decide('unavailable')),
+    button('Approve object', () => decide('approved'), 'primary'));
+  card.append(form);
+  return card;
+}
+
+export async function loadObjects(page = 1, message = '') {
+  const list = byId('object-queue');
+  const status = byId('object-review-status');
+  status.textContent = 'Loading…';
+  list.replaceChildren();
+  try {
+    const result = await auth.fetch(base + 'pending?page=' + page);
+    if (!result.data.length && page > 1) return loadObjects(page - 1, message);
+    list.replaceChildren(...result.data.map(item => reviewCard(item, page)));
+    if (!list.childElementCount) list.append(element('p', 'No advertising objects awaiting review.', 'empty'));
+    paginate(list, result.pagination, loadObjects);
+    status.textContent = message;
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}

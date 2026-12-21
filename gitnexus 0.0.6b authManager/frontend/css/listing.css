@@ -189,3 +189,9 @@
 }
 .placement-history time { display: block; font-size: .8rem; color: #626782; margin-top: 2px; }
 .placement-history p { margin-top: 4px; }
+
+.object-summary { margin: 12px 0; padding: 10px 14px; border-left: 3px solid #337c75; overflow-wrap: anywhere; }
+.object-summary p { margin: 6px 0; }
+#object-queue input[type=checkbox] { width: auto; margin: 0 8px 0 0; }
+#object-queue .notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+#ad-object .fields { margin: 16px 0; }

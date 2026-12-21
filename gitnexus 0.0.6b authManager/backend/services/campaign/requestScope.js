@@ -5,7 +5,7 @@ const { today } = require('./bookingScope');
 const current = `c.deleted_at IS NULL AND c.end_date >= ${today}
   AND p.user_id = r.recipient_id`;
 const withdrawable = `${current} AND ${offer.published}`;
-const available = `${current} AND ${offer.tradable}`;
+const available = `${current} AND r.object_version IS NOT NULL AND ${offer.tradable}`;
 const requestTables = `FROM placement_requests r
   JOIN campaigns c ON c.id = r.campaign_id
   JOIN platforms p ON p.id = r.platform_id

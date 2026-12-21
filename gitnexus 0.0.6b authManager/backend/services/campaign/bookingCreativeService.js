@@ -2,11 +2,12 @@ const { database } = require('../../config/database');
 const notifications = require('../notification/notificationService');
 const { NotFoundError, AuthorizationError, ValidationError } = require('../../utils/errors');
 const { tables, visible, creativeOpen, conflict } = require('./bookingScope');
+const objects = require('./adObject');
 const media = require('./creativeMedia');
 
 async function context(userId, id, action) {
   // Lock the same booking as a move or cancellation. Recheck after multipart parsing.
-  const row = await database.get(`SELECT b.id, b.ad_format, c.title, p.name, c.user_id AS advertiser,
+  const row = await database.get(`SELECT b.id, b.ad_format, ${objects.snapshot} AS ad_object, c.title, p.name, c.user_id AS advertiser,
       r.recipient_id AS publisher, (${creativeOpen}) AS open
     ${tables} WHERE ${visible} AND b.id = $2
     ${action ? 'FOR UPDATE OF c, p, b' : ''}`, [userId, id]);
@@ -32,13 +33,13 @@ async function list(userId, id, page) {
     WHERE ${visible} AND b.id = $2 AND (v.status <> 'draft' OR c.user_id = $1)
     ORDER BY v.version DESC LIMIT $3 OFFSET $4`, [userId, id, limit, (page - 1) * limit]);
   const total = versions[0]?.total || 0;
-  return { data: versions.map(({ total, ...version }) => version), role: row.role, format: row.ad_format,
+  return { data: versions.map(({ total, ...version }) => version), role: row.role, destination: row.ad_object?.destination, format: row.ad_format,
     spec: media.specs[row.ad_format], locked: row.locked,
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 }
 
 async function current(id, expected, review = false) {
-  const latest = await database.get(`SELECT version, revision, status FROM booking_creatives
+  const latest = await database.get(`SELECT version, revision, status, landing_url FROM booking_creatives
     WHERE booking_id = $1 ORDER BY version DESC LIMIT 1`, [id]);
   if (review && latest?.status !== 'submitted') throw conflict('There is no ad awaiting review');
   if ((latest?.revision ?? 0) !== expected) throw conflict('Creative changed. Refresh to see the latest version.');
@@ -58,6 +59,9 @@ async function save(userId, id, input, uploads, format) {
   return database.withTransaction(async () => {
     const row = await context(userId, id, 'advertiser');
     if (row.ad_format !== format) throw conflict('Booking format changed');
+    if (row.ad_object && landing_url && landing_url !== row.ad_object.destination) {
+      throw conflict('Use the exact destination approved for this placement.');
+    }
     const previous = await current(id, revision);
     if (previous && !['draft', 'changes_requested'].includes(previous.status)) {
       throw conflict('This version has already been submitted');
@@ -86,6 +90,9 @@ async function review(userId, id, { revision, decision, comment }) {
   return database.withTransaction(async () => {
     const row = await context(userId, id, 'publisher');
     const latest = await current(id, revision, true);
+    if (decision === 'approved' && row.ad_object && latest.landing_url !== row.ad_object.destination) {
+      throw conflict('Destination differs from the reviewed object. Request changes.');
+    }
     const result = await database.get(`UPDATE booking_creatives SET status = $3, revision = revision + 1,
         reviewer_id = $4, review_comment = $5, reviewed_at = now(), updated_at = now()
       WHERE booking_id = $1 AND version = $2 AND status = 'submitted'

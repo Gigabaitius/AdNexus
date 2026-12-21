@@ -1,3 +1,4 @@
+const { approveObject } = require('../testing/adObjects');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -25,10 +26,11 @@ const plan = () => ({
 async function create(user = advertiser, overrides = {}) {
   const result = await api(drafts, user.token, { ...plan(), ...overrides });
   assert.equal(result.status, 201, result.error || result.message);
+  await approveObject(api, user.token, result.data.id);
   return result.data;
 }
 function selection(campaign, platforms = [first, second]) {
-  return { campaignId: campaign.id, message: 'Please confirm availability',
+  return { object_version: 1, campaignId: campaign.id, message: 'Please confirm availability',
     platforms: platforms.map(item => item.id === second.id
       ? { id: item.id, format: 'video', model: 'cpc', rate: 1.25, currency: 'EUR' }
       : { id: item.id, format: 'native', model: 'cpm', rate: 10, currency: 'EUR' }) };

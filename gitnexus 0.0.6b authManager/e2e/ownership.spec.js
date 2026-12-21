@@ -1,3 +1,4 @@
+const { approveObject } = require('../testing/adObjects');
 const { test, expect, login, menu, fits, unique } = require('./fixtures');
 const { marketplace, day } = require('../testing/marketplace');
 
@@ -78,6 +79,7 @@ test('edit before sending, cancel a withdrawal, confirm it and open the recipien
   const campaign = await api('campaigns/drafts', buyer.token, { title: unique('Plan'), currency: 'EUR',
     objective: 'traffic', budget_total: 250, start_date: day(1), end_date: day(7) });
   expect(campaign.status).toBe(201);
+  await approveObject(api, buyer.token, campaign.data.id);
   await login(page, buyer.username);
   await section(page, 'Campaigns');
   await page.getByText('Edit campaign', { exact: true }).click();

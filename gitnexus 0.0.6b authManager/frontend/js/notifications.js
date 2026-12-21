@@ -4,6 +4,7 @@ import { button, element, paginate } from './listing.js';
 const byId = id => document.getElementById(id);
 const base = '/api/notifications';
 const destinations = new Map([
+  ['/pages/account.html#campaigns', 'View campaigns'],
   ['/pages/account.html#platforms', 'View platforms'],
   ['/pages/account.html#requests', 'View incoming'],
   ['/pages/account.html#requests-sent', 'View sent']

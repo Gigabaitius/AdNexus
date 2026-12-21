@@ -1,3 +1,4 @@
+const { approveObject } = require('../testing/adObjects');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -20,6 +21,7 @@ async function campaign(budget = 500) {
   const result = await api('campaigns/drafts', buyer.token, { title: unique('Campaign'), budget_total: budget,
     objective: 'traffic', currency: 'EUR', start_date: day(0), end_date: day(110) });
   assert.equal(result.status, 201, result.error);
+  await approveObject(api, buyer.token, result.data.id);
   return result.data;
 }
 
@@ -29,7 +31,7 @@ async function listing(item) {
   return { id: item.id, format: 'native', ...response.data[0].pricing };
 }
 async function request(item, draft, accept = true, publisher = owner) {
-  const sent = await api(requests, buyer.token, { campaignId: (draft || await campaign()).id, platforms: [await listing(item)] });
+  const sent = await api(requests, buyer.token, { object_version: 1, campaignId: (draft || await campaign()).id, platforms: [await listing(item)] });
   assert.equal(sent.status, 201, sent.error || sent.message);
   const id = sent.data[0].id;
   if (accept) assert.equal((await api(requests + '/' + id, publisher.token, { status: 'accepted' })).status, 200);
@@ -56,7 +58,7 @@ test('tariffs reject incomplete components, mixed units and changes before submi
   assert.deepEqual([offer.rate, offer.period, offer.metric, offer.metricRate], [5.25, 'daily', 'cpm', 10.01]);
   const draft = await campaign();
   for (const change of [{ period: 'weekly' }, { metricRate: 1 }, { metric: 'cpc' }]) {
-    const result = await api(requests, buyer.token, { campaignId: draft.id, platforms: [{ ...offer, ...change }] });
+    const result = await api(requests, buyer.token, { object_version: 1, campaignId: draft.id, platforms: [{ ...offer, ...change }] });
     assert.equal(result.status, 409);
   }
   assert.equal((await api('platforms/search?model=flat_rate&maxPrice=49')).pagination.total, 0);

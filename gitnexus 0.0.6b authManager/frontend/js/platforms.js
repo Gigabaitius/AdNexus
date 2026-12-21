@@ -1,4 +1,5 @@
 import { calendar } from './calendar.js';
+import { loadObjects } from './adObjects.js';
 import auth from './authManager.js';
 import { ownershipPanel, loadProofQueue } from './ownership.js';
 import { listing, periodDays, element, button, paginate } from './listing.js';
@@ -254,6 +255,7 @@ export function setupPlatforms() {
   function refreshReview() {
     loadReview();
     loadProofQueue();
+    loadObjects();
   }
   byId('review-refresh').addEventListener('click', refreshReview);
   form.addEventListener('submit', event => {

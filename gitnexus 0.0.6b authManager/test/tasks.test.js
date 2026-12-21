@@ -102,7 +102,7 @@ test('private drafts, revisions and pending booking changes produce only the cur
   const { buyer, host } = await pair();
   const booking = await reserve(market.api, buyer, host, await market.publish(host));
   const path = 'bookings/' + booking.id;
-  const ad = { headline: 'Private draft', body: 'News', cta: 'Visit', landing_url: 'https://example.com' };
+  const ad = { headline: 'Private draft', body: 'News', cta: 'Visit', landing_url: 'https://example.com/guide' };
   const submit = (revision, action = 'submit') =>
     write(buyer, path + '/creative', { ...ad, revision, action }, 'PUT');
   await submit(0, 'draft');
