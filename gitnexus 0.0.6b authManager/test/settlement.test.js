@@ -155,7 +155,7 @@ test('a concurrent final confirmation and dispute have a single winner', async (
   assert.equal((await campaign(item)).can_close,accepted.status===200);
 });
 
-test('appeal preserves the original verdict and requires a different independent reviewer', async () => {
+test('appeal preserves the original verdict and requires a different independent reviewer', async t => {
   const item = await create();
   const first = await dispute(item);
   assert.equal((await rule(item,first.data.id)).status,200);
@@ -165,6 +165,8 @@ test('appeal preserves the original verdict and requires a different independent
   assert.equal((await campaign(item)).budget_remaining,'59.75');
   const reviewer = await market.member('Reviewer');
   await database.run('UPDATE users SET is_moderator=1 WHERE id=$1',[reviewer.id]);
+  // Restore the reviewer pool before another test exercises assignment by workload.
+  t.after(() => database.run('UPDATE users SET is_moderator=0 WHERE id=$1',[reviewer.id]));
   const token = (await api('users/login',null,{usernameOrEmail:reviewer.username,password})).accessToken;
   await sweep();
   const revised = await rule(item,second.data.id,{amount:21.10},token);
