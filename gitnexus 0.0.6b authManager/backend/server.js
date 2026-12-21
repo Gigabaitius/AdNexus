@@ -110,7 +110,9 @@ async function startServer(port = PORT, host) {
 }
 
 if (require.main === module) {
-    startServer().catch(async error => {
+    startServer().then(server => {
+        require('./services/campaign/deadlines').start(server);
+    }).catch(async error => {
         console.error('Failed to start server:', error.message);
         process.exitCode = 1;
         await database.close();

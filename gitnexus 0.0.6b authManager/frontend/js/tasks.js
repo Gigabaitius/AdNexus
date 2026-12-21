@@ -24,7 +24,7 @@ const labels = {
 function deadline(date, today) {
   if (!date) return element('span', 'No deadline', 'task-date flexible');
   const days = (Date.parse(date) - Date.parse(today)) / 86400000;
-  const text = days === 0 ? 'Due today' : days === 1 ? 'Due tomorrow' :
+  const text = days < 0 ? 'Overdue · ' + date : days === 0 ? 'Due today' : days === 1 ? 'Due tomorrow' :
     new Date(date).toLocaleDateString('en-GB', { dateStyle: 'medium', timeZone: 'UTC' });
   const time = element('time', text, 'task-date' + (days < 2 ? ' soon' : ''));
   time.dateTime = date;

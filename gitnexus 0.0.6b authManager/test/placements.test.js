@@ -169,7 +169,8 @@ test('a campaign past its end date cannot send or receive a new decision', async
   const result = await api(requests + '/' + sent.data[0].id, owner.token, { status: 'accepted' });
   assert.equal(result.status, 409);
   const item = (await api(requests + '?box=sent', advertiser.token)).data.find(r => r.campaign_id === draft.id);
-  assert.equal(item.status, 'unavailable');
+  assert.equal(item.status, 'closed');
+  assert.match(item.close_reason, /No time/);
 });
 
 test('only the author can edit a planning draft, and stale saves and sends are rejected', async () => {

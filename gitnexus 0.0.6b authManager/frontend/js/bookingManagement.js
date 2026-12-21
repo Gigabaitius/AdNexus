@@ -1,4 +1,5 @@
 import { objectSummary } from './adObjects.js';
+import { obligations } from './negotiation.js';
 import auth from './authManager.js';
 import { button, element, paginate } from './listing.js';
 import { calendar } from './calendar.js';
@@ -104,6 +105,7 @@ function card(item, refresh, params, target) {
   summary.append(element('strong', dates(item)), element('strong', item.agreed_price + ' ' + item.currency));
   article.append(element('div', 'Booking #' + item.id + ' · ' + item.role, 'booking-ref'), top,
     element('p', facts.join(' · ')), summary);
+  article.append(obligations(item));
   if (item.ad_object) article.append(objectSummary(item.ad_object));
   if (item.access_lost) article.append(element('p', 'Publisher reported loss of access. This booking requires review.', 'notes'));
   else if (!item.published && item.editable) article.append(element('p', 'Rescheduling unavailable while new orders are closed.'));

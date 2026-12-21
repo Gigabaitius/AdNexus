@@ -8,6 +8,7 @@ const tasks = require('../services/campaign/accountTasks');
 const management = require('../services/campaign/bookingManagement');
 const history = require('../services/campaign/placementHistory');
 const bookings = require('../services/campaign/bookingService');
+const negotiation = require('../services/campaign/negotiation');
 const placements = require('../services/campaign/placementService');
 const results = require('../services/campaign/campaignResults');
 const resultsCsv = require('../services/campaign/resultsCsv');
@@ -77,6 +78,14 @@ router.put('/drafts/:draftId', validate(schema.draftId, 'params'), validate(sche
   const data = await placements.editDraft(req.user.id, req.params.draftId, req.body);
   res.json({ success: true, data });
 });
+router.post('/requests/:requestId/messages', validate(schema.requestId, 'params'), validate(schema.discuss),
+  async (req, res) => {
+    res.status(201).json({ success: true, data: await negotiation.message(req.user.id, req.params.requestId, req.body) });
+  });
+router.post('/requests/:requestId/close', validate(schema.requestId, 'params'), validate(schema.closeNegotiation),
+  async (req, res) => {
+    res.json({ success: true, data: await negotiation.close(req.user.id, req.params.requestId, req.body) });
+  });
 router.post('/requests/:requestId/proposals', validate(schema.requestId, 'params'), validate(schema.propose),
   async (req, res) => {
     const data = await bookings.propose(req.user.id, req.params.requestId, req.body);

@@ -45,9 +45,9 @@ test('tasks and request deep links respect the participant, folder and visibilit
     assert.equal((await market.api('campaigns/tasks?' + q, host.token)).status, 400);
   }
   await only(buyer);
-  const entry = await only(host, 'request_review', day(30));
+  const entry = await only(host, 'request_review', day(29));
   assert.deepEqual(entry, { request_id: request.id, booking_id: null, stage: 'request',
-    title: request.title, platform_name: site.name, due_on: day(30), role: 'publisher', action: 'request_review' });
+    title: request.title, platform_name: site.name, due_on: day(29), role: 'publisher', action: 'request_review' });
   assert.deepEqual((await tasks(other, 'user_id=' + host.id)).counts, { all: 0, advertiser: 0, publisher: 0 });
   for (const [user, box, count] of [[host, 'incoming', 1], [host, 'sent', 0], [buyer, 'sent', 1],
     [buyer, 'incoming', 0], [other, 'sent', 0], [other, 'incoming', 0]]) {
