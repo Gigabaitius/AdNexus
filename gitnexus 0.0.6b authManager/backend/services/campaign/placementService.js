@@ -6,7 +6,7 @@ const offer = require('../../models/platform/publicOffer');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
 
 const { today } = require('./bookingScope');
-const { available, requestTables } = require('./requestScope');
+const { available, withdrawable, requestTables } = require('./requestScope');
 const draftFields = `id, draft_version, title, description, objective, budget_total, currency, status,
   to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date`;
 const ownDraft = "user_id = $1 AND planning_only AND deleted_at IS NULL AND status = 'draft'";
@@ -72,9 +72,10 @@ async function send(userId, { campaignId, draft_version, platforms, message }) {
     const rows = await database.all(`SELECT p.id, p.user_id, p.name, ${offer.formatList} AS formats,
         pp.pricing_model, pp.currency, pp.minimum_budget, ${offer.rate} AS rate,
         ${offer.period} AS price_period, ${offer.metric} AS metric, ${offer.metricRate} AS metric_rate
-      ${offer.joins} WHERE ${offer.published} AND p.id = ANY($1::int[])
+      ${offer.joins} WHERE ${offer.tradable} AND p.id = ANY($1::int[])
       ORDER BY p.id FOR SHARE OF p, pm, pp, af`, [[...selected.keys()]]);
     if (rows.length !== platforms.length) throw conflict('A selected platform is no longer available');
+    await offer.lockEligible([...selected.keys()]);
 
     const requests = [];
     for (const row of rows) {
@@ -122,6 +123,14 @@ async function list(userId, { box, page, id }) {
       WHEN b.id IS NOT NULL THEN 'booked'
       WHEN r.status IN ('accepted','pending') AND (${available}) IS NOT TRUE THEN 'unavailable'
       ELSE r.status END AS status,
+    r.status = 'pending' AND (${withdrawable}) AS can_withdraw,
+    CASE WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND (${withdrawable}) AND NOT ${offer.tradable}
+      THEN CASE WHEN p.access_lost THEN 'Access lost. Independent review required.'
+        WHEN p.orders_paused THEN 'New orders paused. Wait for the owner to resume.'
+        WHEN EXISTS (SELECT 1 FROM current_platform_verification v WHERE v.platform_id = p.id
+          AND v.verification_status = 'expired') THEN 'Ownership expired. The owner must renew verification.'
+        ELSE 'Orders unavailable. The owner must check account and ownership verification.' END
+      END AS unavailable_reason,
     (SELECT json_build_object('id', t.id, 'mine', t.author_id = $1, 'start_date', t.start_date,
         'end_date', t.end_date, 'volume', t.volume, 'calculated_total', t.calculated_total,
         'agreed_price', t.agreed_price)
@@ -135,11 +144,12 @@ async function list(userId, { box, page, id }) {
 
 async function decide(ownerId, requestId, status) {
   return database.withTransaction(async () => {
-    const request = await database.get(`SELECT r.status, c.user_id, c.title, p.name, (${available}) AS available
+    const request = await database.get(`SELECT r.status, p.id AS platform_id, c.user_id, c.title, p.name, (${available}) AS available
       ${requestTables} WHERE r.id = $1 AND r.recipient_id = $2 AND p.user_id = $2
       FOR UPDATE OF r FOR SHARE OF p, pm, c`, [requestId, ownerId]);
     if (!request) throw new NotFoundError('Request not found');
     if (request.status !== 'pending' || !request.available) throw conflict('Request is no longer pending');
+    await offer.lockEligible([request.platform_id]);
     const result = await finish(requestId, status);
     await notifications.send(request.user_id, 'placement_' + status, 'Request ' + status,
       request.title + ' · ' + request.name, 'requests-sent');
@@ -154,7 +164,7 @@ async function finish(requestId, status) {
 
 async function withdraw(userId, requestId) {
   return database.withTransaction(async () => {
-    const row = await database.get(`SELECT r.status, r.recipient_id, c.title, p.name, (${available}) AS available
+    const row = await database.get(`SELECT r.status, r.recipient_id, c.title, p.name, (${withdrawable}) AS available
       ${requestTables} WHERE r.id = $1 AND c.user_id = $2 FOR UPDATE OF r FOR SHARE OF p, pm, c`,
     [requestId, userId]);
     if (!row) throw new NotFoundError('Request not found');

@@ -73,7 +73,7 @@ test('end another session while keeping this browser signed in', async ({ page, 
   }
 });
 
-test('owner edits draft, moderator requests changes and approves, guest searches', async ({ page, browser, baseURL }) => {
+test('owner edits draft, moderator approves but guest cannot order without ownership proof', async ({ page, browser, baseURL }) => {
   await confirmEmail(page, await register(page));
   const name = unique('Design');
   await page.getByRole('link', { name: 'Platforms', exact: true }).click();
@@ -127,6 +127,7 @@ test('owner edits draft, moderator requests changes and approves, guest searches
   await expect(page).toHaveURL(/index\.html$/);
   await page.getByRole('searchbox').fill(name);
   await page.getByRole('button', { name: 'Search', exact: true }).click();
-  await expect(page.locator('#results h3')).toHaveText([name]);
+  await expect(page.locator('#results')).toContainText('No matching platforms');
+  await expect(page.locator('#results h3')).toHaveCount(0);
   await fits(page);
 });

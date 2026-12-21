@@ -103,6 +103,8 @@ function card(item, refresh, params, target) {
   summary.append(element('strong', dates(item)), element('strong', item.agreed_price + ' ' + item.currency));
   article.append(element('div', 'Booking #' + item.id + ' · ' + item.role, 'booking-ref'), top,
     element('p', facts.join(' · ')), summary);
+  if (item.access_lost) article.append(element('p', 'Publisher reported loss of access. This booking requires review.', 'notes'));
+  else if (!item.published && item.editable) article.append(element('p', 'Rescheduling unavailable while new orders are closed.'));
   if (item.budget_remaining != null) {
     article.append(element('p', 'Remaining budget ' + item.budget_remaining + ' ' + item.currency, 'budget'));
   }

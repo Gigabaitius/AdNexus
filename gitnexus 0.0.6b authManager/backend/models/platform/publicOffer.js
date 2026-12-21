@@ -1,4 +1,6 @@
 // The catalog and the placement transaction must agree about publication and the current rate.
+const { database } = require('../../config/database');
+const { AppError } = require('../../utils/errors');
 const periodDays = { daily: 1, weekly: 7, monthly: 30 };
 const fixedFields = Object.keys(periodDays).map(period => 'flat_' + period);
 const metrics = ['cpm', 'cpc', 'cpa'];
@@ -35,4 +37,20 @@ const joins = `FROM platforms p
 const published = `p.deleted_at IS NULL AND p.visibility = 'public'
   AND p.status = 'active' AND pm.moderation_status = 'approved'`;
 
-module.exports = { periodDays, fixedFields, metrics, priceFields, formats, formatList, rate, period, metric, metricRate, joins, published };
+const tradable = `(${published} AND NOT p.orders_paused AND NOT p.access_lost AND EXISTS (
+  SELECT 1 FROM current_platform_verification cv JOIN users seller ON seller.id = p.user_id
+  WHERE cv.platform_id = p.id AND cv.ownership_verified AND seller.status = 'active' AND seller.email_verified))`;
+
+// Recheck after obtaining the platform lock. A transaction can wait past proof expiry.
+async function lockEligible(ids) {
+  const rows = await database.all(`SELECT p.id FROM platforms p
+    JOIN platform_moderation pm ON pm.platform_id = p.id
+    JOIN platform_verification proof ON proof.platform_id = p.id
+    JOIN users seller ON seller.id = p.user_id
+    WHERE p.id = ANY($1::int[]) AND ${tradable} AND seller.status = 'active' AND seller.email_verified
+      AND proof.expires_at > (clock_timestamp() AT TIME ZONE 'UTC')
+    ORDER BY p.id FOR SHARE OF proof, seller`, [ids]);
+  if (rows.length !== ids.length) throw new AppError('Platform unavailable. Check ownership and order intake.', 409);
+}
+
+module.exports = { tradable, lockEligible, periodDays, fixedFields, metrics, priceFields, formats, formatList, rate, period, metric, metricRate, joins, published };

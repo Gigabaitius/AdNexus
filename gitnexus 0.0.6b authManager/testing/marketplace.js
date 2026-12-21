@@ -26,7 +26,18 @@ function marketplace(origin) {
     return { username, token: result.accessToken, id: result.user.id };
   }
 
-  async function publish(owner, overrides = {}) {
+  async function verify(owner, id, moderator) {
+    const path = 'platforms/' + id + '/verify';
+    const challenge = await api(path, owner.token, { method: 'manual' });
+    assert.equal(challenge.status, 200, challenge.message);
+    const { challenge_id, code } = challenge.data;
+    const submitted = await api(path + '/check', owner.token, { challenge_id });
+    assert.equal(submitted.status, 200, submitted.message);
+    const review = await api('platforms/verification/' + id, moderator, { challenge_id, code, decision: 'approved' });
+    assert.equal(review.status, 200, review.message);
+  }
+
+  async function publish(owner, overrides = {}, verified = true) {
     const admin = await api('users/login', null, { usernameOrEmail: 'DemoAdmin', password });
     const name = unique('News');
     const result = await api('platforms', owner.token, {
@@ -39,10 +50,11 @@ function marketplace(origin) {
     assert.equal((await api('platforms/' + id + '/submit-moderation', owner.token, {})).status, 200);
     const approved = await api('platforms/moderation/' + id, admin.accessToken, { decision: 'approved' });
     assert.equal(approved.status, 200, approved.message);
+    if (verified) await verify(owner, id, admin.accessToken);
     return result.data;
   }
 
-  return { api, member, publish };
+  return { api, member, publish, verify };
 }
 
 module.exports = { marketplace, day, unique, password };

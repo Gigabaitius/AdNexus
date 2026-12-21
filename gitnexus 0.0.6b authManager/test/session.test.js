@@ -223,6 +223,8 @@ test('draft, correction, moderation and publication preserve submitted details a
   assert.equal((await decide(admin, 'approved')).status, 200);
   assert.equal((await decide(admin, 'rejected', 'Late decision')).status, 400);
   assert.equal((await queue()).data.pagination.total, 0);
+  assert.equal((await request('/search?q=journal&type=website')).data.length, 0);
+  await require('../testing/marketplace').marketplace(base).verify({ token: owner }, id, admin);
   const catalog = await request('/search?q=journal&type=website');
   assert.equal(catalog.data[0].status, 'active');
   assert.equal(catalog.data[0].audience.size, 3000);

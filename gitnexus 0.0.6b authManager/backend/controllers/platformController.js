@@ -293,12 +293,10 @@ class PlatformController {
           message = 'Platform published successfully';
           break;
         case 'pause':
-          result = await platformService.pausePlatform(platformId, userId);
-          message = 'Platform paused successfully';
-          break;
         case 'resume':
-          result = await platformService.resumePlatform(platformId, userId);
-          message = 'Platform resumed successfully';
+        case 'report_loss':
+          result = await platformService.changeIntake(platformId, userId, action);
+          message = 'Order intake updated';
           break;
         default:
           return res.status(HTTP_STATUS.BAD_REQUEST).json({
