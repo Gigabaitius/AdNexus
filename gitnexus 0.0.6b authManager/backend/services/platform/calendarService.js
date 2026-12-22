@@ -1,5 +1,6 @@
 const { database } = require('../../config/database');
 const offer = require('../../models/platform/publicOffer');
+const { failed } = require('../campaign/bookingScope');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
 
 const dayMs = 86400000;
@@ -22,8 +23,8 @@ async function availability(id, start, end, excludeBooking = null) {
       ARRAY(SELECT to_char(day, 'YYYY-MM-DD') FROM platform_blocked_days
         WHERE platform_id = p.id AND day BETWEEN $2 AND $3) AS blocked,
       (SELECT coalesce(json_agg(json_build_object('start', start_date, 'end', end_date)), '[]')
-        FROM campaign_platforms WHERE platform_id = p.id AND id IS DISTINCT FROM $4::int
-        AND status NOT IN ('cancelled','rejected')
+        FROM campaign_platforms b WHERE platform_id = p.id AND id IS DISTINCT FROM $4::int
+        AND status NOT IN ('cancelled','rejected') AND NOT ${failed}
         AND start_date <= $3 AND end_date >= $2) AS reserved
     ${offer.joins} JOIN platform_availability av ON av.platform_id = p.id
     WHERE p.id = $1 AND ${offer.tradable}`, [id, start, end, excludeBooking]);
@@ -75,6 +76,15 @@ async function check(id, start, end, excludeBooking) {
   return { count, minimum: Number(calendar.minimum_budget) };
 }
 
+// The exclusion constraint works on stored statuses. Retire only overlapping
+// final failures inside the transaction holding the platform lock, before the
+// replacement is written. Keep the booking, its ruling and its evidence.
+async function releaseFailed(id, start, end) {
+  await database.run(`UPDATE campaign_platforms b SET status='rejected'
+    WHERE b.platform_id=$1 AND b.status='approved' AND b.placement_request_id IS NOT NULL
+      AND b.start_date <= $3 AND b.end_date >= $2 AND ${failed}`,[id,start,end]);
+}
+
 async function block(id, owner, { day, blocked }) {
   return database.withTransaction(async () => {
     // All calendar writers take this lock before checking availability.
@@ -91,4 +101,4 @@ async function block(id, owner, { day, blocked }) {
   });
 }
 
-module.exports = { month, block, check };
+module.exports = { month, block, check, releaseFailed };

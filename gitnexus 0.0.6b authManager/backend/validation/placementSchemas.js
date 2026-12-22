@@ -72,7 +72,7 @@ exports.bookingList = Joi.object({
   publication: Joi.string().valid('unavailable', 'paused', 'closed', 'awaiting_ad', 'scheduled',
     'ready', 'submitted', 'changes_requested', 'confirmed'),
   creative: Joi.string().valid('empty', 'draft', 'submitted', 'changes_requested', 'approved'),
-  status: Joi.string().valid('confirmed', 'pending', 'cancelled', 'ongoing', 'past'),
+  status: Joi.string().valid('confirmed', 'pending', 'cancelled', 'ongoing', 'past', 'failed'),
   from: date.optional(),
   to: date.optional()
 }).custom((query, helpers) => query.from && query.to && query.from > query.to

@@ -32,7 +32,7 @@ const platformValidation = {
     pricing_model: Joi.string().valid(...Object.values(PRICING_MODELS)),
     currency: Joi.string().uppercase().valid('USD', 'EUR', 'GBP', 'RUB'),
     ...Object.fromEntries(priceFields.map(field => ['price_' + field, rate])),
-    minimum_budget: rate.allow(0),
+    minimum_budget: rate.max(MODEL_LIMITS.CAMPAIGN.BUDGET_MAX).allow(0),
     minimum_duration_days: Joi.number().integer().min(1).max(366),
     price_negotiable: Joi.boolean(),
     bulk_discount_rates: Joi.object().unknown(),

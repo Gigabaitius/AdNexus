@@ -7,6 +7,7 @@
     "start": "node backend/server.js",
     "migrate": "node backend/migrations/migrationRunner.js",
     "test:e2e": "playwright test",
+    "test:recovery": "node testing/recovery.js",
     "test:all": "npm test && npm run test:e2e"
   },
   "keywords": [],

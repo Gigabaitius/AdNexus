@@ -134,7 +134,8 @@ export function bookingPanel(item, refresh) {
     if (item.booking_id) {
       const link = element('a', 'View booking');
       link.href = '#bookings/' + item.booking_id;
-      const message = item.status === 'cancelled' ? 'Booking cancelled. Dates released.' : 'Dates reserved. No payment taken.';
+      const message = item.status === 'failed' ? 'Not fulfilled. Dates released.' :
+        item.status === 'cancelled' ? 'Booking cancelled. Dates released.' : 'Dates reserved. No payment taken.';
       panel.append(element('p', message), link);
       return panel;
     }
