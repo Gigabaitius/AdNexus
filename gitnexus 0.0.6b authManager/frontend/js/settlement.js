@@ -167,7 +167,8 @@ export async function loadDisputes(page = 1) {
 
 export function campaignOutcomes(draft, refresh) {
   const panel = element('details', null, 'settlement');
-  panel.append(element('summary', 'Placement outcomes · ' + draft.placements.length));
+  panel.append(element('summary', draft.placements.length ? 'Placement outcomes · ' + draft.placements.length
+    : 'No bookings · Close campaign'));
   for (const row of draft.placements) {
     const link = element('a', row.name + ' · ' + labels[row.state] + ' · ' +
       (row.amount == null ? 'Reserved ' + money(row.price,row.currency) : money(row.amount,row.currency)));

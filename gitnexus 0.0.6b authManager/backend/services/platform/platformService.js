@@ -1,4 +1,5 @@
 const resource = require('../../models/platform/resource');
+const { bookingWindow } = require('../../models/platform/publicOffer');
 const notifications = require('../notification/notificationService');
 const { requireVerified } = require('../user/accountAccess');
 const { database } = require('../../config/database');
@@ -271,6 +272,28 @@ class PlatformService {
     return database.withTransaction(() => this.saveChanges(platformId, userId, updates));
   }
 
+  // Validate the combined tariff and calendar after both partial writes, before commit.
+  static async checkBookingWindow(platformId) {
+    const window = await database.get(`SELECT ${bookingWindow}
+      FROM platform_pricing pp JOIN platform_availability av USING (platform_id)
+      WHERE pp.platform_id = $1`, [platformId]);
+    if (!window || window.required_days > window.maximum_days) {
+      throw new ValidationError('The minimum duration rounded up to full billing periods exceeds the maximum.');
+    }
+  }
+
+  static async updatePricing(platformId, userId, data) {
+    return database.withTransaction(async () => {
+      const row = await database.get(
+        'SELECT user_id FROM platforms WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [platformId]);
+      if (!row) throw new NotFoundError('Platform not found');
+      if (row.user_id !== userId) throw new BusinessError('Access denied');
+      await PlatformPricingModel.update(platformId, data);
+      await this.checkBookingWindow(platformId);
+      return PlatformPricingModel.findByPlatformId(platformId);
+    });
+  }
+
   static async saveChanges(platformId, userId, updates) {
     const platform = await database.get(
       'SELECT * FROM platforms WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [platformId]
@@ -344,7 +367,9 @@ class PlatformService {
     if (updates.availability) {
       await PlatformAvailabilityModel.update(platformId, updates.availability);
     }
-
+    if (updates.availability || updates.pricing || updates.pricing_model) {
+      await this.checkBookingWindow(platformId);
+    }
 
     return await this.getPlatformById(platformId, userId);
   }

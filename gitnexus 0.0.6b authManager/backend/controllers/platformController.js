@@ -7,9 +7,7 @@ const platformService = require('../services/platform/platformService');
 const platformModerationService = require('../services/platform/platformModerationService');
 const platformVerificationService = require('../services/platform/platformVerificationService');
 const PlatformPerformanceModel = require('../models/platform/platformPerformanceModel');
-const PlatformPricingModel = require('../models/platform/platformPricingModel');
 const calendar = require('../services/platform/calendarService');
-const { database } = require('../config/database');
 const platformValidation = require('../validation/platformValidation');
 const { ValidationError, NotFoundError, BusinessError } = require('../utils/errors');
 const { HTTP_STATUS, PAGINATION } = require('../constants');
@@ -520,19 +518,8 @@ class PlatformController {
     try {
       const platformId = parseInt(req.params.id);
       const userId = req.user.id;
-      const pricingData = req.body;
-
-      // Проверяем владельца
-      await platformService.getPlatformById(platformId, userId);
-
-      // Обновляем цены
-      await database.withTransaction(() => PlatformPricingModel.update(platformId, pricingData));
-
-      res.json({
-        success: true,
-        message: 'Pricing updated successfully',
-        data: await PlatformPricingModel.findByPlatformId(platformId)
-      });
+      const data = await platformService.updatePricing(platformId, userId, req.body);
+      res.json({ success: true, message: 'Pricing updated successfully', data });
     } catch (error) {
       if (error.isOperational) return res.status(error.statusCode).json({ success: false, message: error.message });
       console.error('Update platform pricing error:', error);

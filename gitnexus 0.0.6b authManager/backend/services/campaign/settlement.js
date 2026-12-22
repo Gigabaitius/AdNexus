@@ -184,7 +184,8 @@ async function sweep() {
   }
 }
 
-const closable = `EXISTS (SELECT FROM booking_settlement s WHERE s.campaign_id=campaigns.id)
+// A declined or withdrawn request also locks the draft. It needs a terminal path.
+const closable = `EXISTS (SELECT FROM placement_requests r WHERE r.campaign_id=campaigns.id)
     AND NOT EXISTS (SELECT FROM booking_settlement s WHERE s.campaign_id=campaigns.id AND s.accepted_amount IS NULL)
     AND NOT EXISTS (SELECT FROM placement_requests r WHERE r.campaign_id=campaigns.id
       AND r.status IN ('accepted','pending') AND r.closed_at IS NULL
