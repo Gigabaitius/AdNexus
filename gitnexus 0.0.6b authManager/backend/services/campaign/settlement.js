@@ -32,9 +32,12 @@ async function notify(row, title) {
   }
 }
 
+const activeReviewer = "u.status='active' AND (u.is_moderator=1 OR u.is_admin=1)";
+const eligible = (buyer, publisher, excluded) => `${activeReviewer}
+  AND u.id NOT IN (${buyer},${publisher}) AND u.id IS DISTINCT FROM ${excluded}`;
+
 async function assign(row, caseId, exclude) {
-  const reviewer = await database.get(`SELECT u.id FROM users u WHERE (u.is_moderator = 1 OR u.is_admin = 1)
-      AND u.status = 'active' AND u.id NOT IN ($1,$2) AND u.id IS DISTINCT FROM $3::int
+  const reviewer = await database.get(`SELECT u.id FROM users u WHERE ${eligible('$1','$2','$3::int')}
     ORDER BY (SELECT count(*) FROM booking_disputes d WHERE d.assigned_to = u.id AND d.ruled_at IS NULL), u.id
     LIMIT 1 FOR SHARE OF u`, [row.advertiser, row.publisher, exclude]);
   if (!reviewer) return;
@@ -146,42 +149,60 @@ async function queue(user, page) {
 }
 
 async function sweep() {
-  const rows = await database.all(`SELECT s.booking_id ${source} WHERE b.status='approved'
-    AND c.planning_only AND c.settled_at IS NULL AND p.user_id=r.recipient_id
-    AND ((s.state='open' AND s.due_on < s.today) OR
-      (s.state IN ('appeal','disputed') AND (
-        NOT EXISTS (SELECT FROM users u WHERE u.id=s.assigned_to AND u.status='active'
-          AND (u.is_admin=1 OR u.is_moderator=1))
-        OR (s.due_on < s.today AND EXISTS (SELECT FROM booking_disputes d
-          WHERE d.id=s.case_id AND d.overdue_notified_at IS NULL)))))
-    ORDER BY (s.state='open') DESC, s.due_on, b.id LIMIT 100`);
-  for (const { booking_id } of rows) {
-    await database.withTransaction(async () => {
-      let row;
-      try { row = await lock(null, booking_id, false); }
-      catch (err) { if (err instanceof NotFoundError) return; throw err; }
-      if (row.state === 'open' && row.overdue) {
-        await open(row, null, 'Deadline missed · ' + row.obligation + ' · ' + row.due_on + ' UTC');
-      } else if (['disputed','appeal'].includes(row.state)) {
-        const active = await database.get(`SELECT id FROM users WHERE id=$1 AND status='active'
-          AND (is_admin=1 OR is_moderator=1)`,[row.assigned_to]);
-        if (!active) {
-          const first = await database.get('SELECT assigned_to FROM booking_disputes WHERE booking_id=$1 AND round=1', [booking_id]);
-          await database.run('UPDATE booking_disputes SET assigned_to=NULL WHERE id=$1',[row.case_id]);
-          await assign(row, row.case_id, row.round === 2 ? first.assigned_to : null);
-        }
-        if (row.overdue) {
-          const late = await database.get(`UPDATE booking_disputes SET overdue_notified_at=now()
-            WHERE id=$1 AND overdue_notified_at IS NULL RETURNING assigned_to`,[row.case_id]);
-          if (late) {
-            await notify(row, 'Review overdue. The full amount remains reserved');
-            if (late.assigned_to) await notifications.send(late.assigned_to, 'dispute_overdue',
-              'Placement decision overdue','Booking #' + row.id,'review');
-          }
+  // Bound this pass even if new bookings arrive. Page by the immutable booking
+  // ID: a decision can remove a row, and an unassignable appeal can stay forever.
+  const { last } = await database.get('SELECT max(id) AS last FROM campaign_platforms');
+  const batchSize = 100;
+  let cursor = 0;
+  while (cursor < last) {
+    const rows = await database.all(`SELECT s.booking_id ${source}
+      LEFT JOIN booking_disputes current_case ON current_case.id=s.case_id
+      LEFT JOIN booking_disputes original ON s.round=2 AND original.booking_id=b.id AND original.round=1
+      WHERE b.id > $1 AND b.id <= $2 AND b.status='approved'
+        AND c.planning_only AND c.settled_at IS NULL AND p.user_id=r.recipient_id
+        AND ((s.state='open' AND s.due_on < s.today) OR
+          (s.state IN ('appeal','disputed') AND (
+            (s.due_on < s.today AND current_case.overdue_notified_at IS NULL)
+            OR (s.assigned_to IS NOT NULL AND NOT EXISTS (SELECT FROM users u
+              WHERE u.id=s.assigned_to AND ${activeReviewer}))
+            OR (s.assigned_to IS NULL AND EXISTS (SELECT FROM users u
+              WHERE ${eligible('c.user_id','r.recipient_id','original.assigned_to')}))
+          )
+        ))
+      ORDER BY b.id LIMIT $3`, [cursor,last,batchSize]);
+    for (const row of rows) await processBooking(row.booking_id);
+    if (rows.length < batchSize) break;
+    cursor = rows.at(-1).booking_id;
+  }
+}
+
+async function processBooking(bookingId) {
+  await database.withTransaction(async () => {
+    let row;
+    try { row = await lock(null, bookingId, false); }
+    catch (err) { if (err instanceof NotFoundError) return; throw err; }
+    if (row.state === 'open' && row.overdue) {
+      await open(row, null, 'Deadline missed · ' + row.obligation + ' · ' + row.due_on + ' UTC');
+    } else if (['disputed','appeal'].includes(row.state)) {
+      const active = row.assigned_to && await database.get(
+        `SELECT u.id FROM users u WHERE u.id=$1 AND ${activeReviewer}`, [row.assigned_to]);
+      if (!active) {
+        const first = row.round === 2 && await database.get(
+          'SELECT assigned_to FROM booking_disputes WHERE booking_id=$1 AND round=1', [bookingId]);
+        if (row.assigned_to != null) await database.run('UPDATE booking_disputes SET assigned_to=NULL WHERE id=$1',[row.case_id]);
+        await assign(row, row.case_id, row.round === 2 ? first.assigned_to : null);
+      }
+      if (row.overdue) {
+        const late = await database.get(`UPDATE booking_disputes SET overdue_notified_at=now()
+          WHERE id=$1 AND overdue_notified_at IS NULL RETURNING assigned_to`,[row.case_id]);
+        if (late) {
+          await notify(row, 'Review overdue. The full amount remains reserved');
+          if (late.assigned_to) await notifications.send(late.assigned_to, 'dispute_overdue',
+            'Placement decision overdue','Booking #' + row.id,'review');
         }
       }
-    });
-  }
+    }
+  });
 }
 
 // A declined or withdrawn request also locks the draft. It needs a terminal path.
