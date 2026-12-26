@@ -77,15 +77,19 @@ function editor(caption, label, maxLength, submit) {
   return panel;
 }
 
-export function discussion(item, reload) {
-  let pending;
-  return editor('Private message to the other party', 'Send message', 1500, async body => {
-    if (pending?.body !== body) pending = { body, client_id: messageId() };
+export function discussion(item, reload, draft = {}) {
+  const form = editor('Private message to the other party', 'Send message', 1500, async body => {
+    if (draft.pending?.body !== body) draft.pending = { body, client_id: messageId() };
     await auth.fetch('/api/campaigns/requests/' + item.id + '/messages',
-      { method: 'POST', body: JSON.stringify(pending) });
-    pending = null;
+      { method: 'POST', body: JSON.stringify(draft.pending) });
+    draft.pending = null;
+    draft.text = '';
     await reload();
   });
+  const input = form.querySelector('textarea');
+  input.value = draft.text || '';
+  input.addEventListener('input', () => { draft.text = input.value; });
+  return form;
 }
 
 export function closePanel(item, refresh) {
