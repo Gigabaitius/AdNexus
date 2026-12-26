@@ -1,4 +1,5 @@
 const { database } = require('../../config/database');
+const sweepIds = require('./sweepIds');
 const notifications = require('../notification/notificationService');
 const { NotFoundError } = require('../../utils/errors');
 const { tables, visible, conflict } = require('./bookingScope');
@@ -35,17 +36,18 @@ async function record(bookingId) {
 }
 
 async function sweep() {
-  const candidates = await database.all(`SELECT booking_id FROM booking_execution x
-    WHERE delay IS NOT NULL AND NOT EXISTS (SELECT FROM booking_disputes WHERE booking_id=x.booking_id) AND NOT EXISTS (SELECT FROM booking_execution_events e
-      WHERE e.booking_id = x.booking_id AND e.original_start = x.start_date AND e.kind = x.delay)
-    ORDER BY booking_id LIMIT 100`);
-  for (const { booking_id } of candidates) {
-    await database.withTransaction(async () => {
-      if (await database.get('SELECT id FROM campaign_platforms WHERE id = $1 FOR UPDATE SKIP LOCKED', [booking_id])) {
-        await record(booking_id);
+  return sweepIds('SELECT max(id) AS last FROM campaign_platforms',
+    (cursor, last, size) => database.all(`SELECT booking_id AS id FROM booking_execution x
+      WHERE booking_id > $1 AND booking_id <= $2 AND delay IS NOT NULL
+        AND NOT EXISTS (SELECT FROM booking_disputes WHERE booking_id=x.booking_id)
+        AND NOT EXISTS (SELECT FROM booking_execution_events e
+          WHERE e.booking_id = x.booking_id AND e.original_start = x.start_date AND e.kind = x.delay)
+      ORDER BY booking_id LIMIT $3`, [cursor, last, size]),
+    ({ id }) => database.withTransaction(async () => {
+      if (await database.get('SELECT id FROM campaign_platforms WHERE id = $1 FOR UPDATE SKIP LOCKED', [id])) {
+        await record(id);
       }
-    });
-  }
+    }));
 }
 
 function actions(row, user) {

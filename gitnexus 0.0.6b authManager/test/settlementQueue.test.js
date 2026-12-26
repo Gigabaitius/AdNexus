@@ -8,7 +8,7 @@ after(stop);
 
 // Generate non-overlapping placements in one private database. The only reviewer
 // has ruled on the first 100 and cannot hear their appeals.
-async function backlog(buyer, owner, site, reviewer) {
+async function overduePlacements(buyer, owner, site) {
   const bookings = await database.all(`WITH drafts AS (
       INSERT INTO campaigns(user_id,title,objective,budget_total,currency,start_date,end_date,visibility,planning_only)
       SELECT $1,'Queue ' || i, 'traffic',100,'EUR',$4::date,$4::date + 110,'private',true
@@ -28,8 +28,11 @@ async function backlog(buyer, owner, site, reviewer) {
     SELECT r.id,t.id,r.campaign_id,$3,'approved',t.start_date,t.start_date,10,'cpm','EUR','native',$1
     FROM terms t JOIN requests r ON r.id=t.request_id RETURNING id`,[buyer,owner,site,day(-120)]);
   assert.equal(bookings.length,101);
-  const last = bookings.pop().id;
-  const ids = bookings.map(b=>b.id);
+  return bookings.map(b=>b.id).sort((a,b) => a-b);
+}
+
+async function backlog(ids, reviewer) {
+  const last = ids.pop();
   await database.run(`INSERT INTO booking_disputes(booking_id,round,reason,evidence,due_on,assigned_to,
       ruled_at,outcome,accepted_amount,fault,explanation,appeal_until)
     SELECT id,1,'Original','{}',$2,$3,now(),'fulfilled',10,'none','Reviewed',$4 FROM unnest($1::int[]) id`,
@@ -46,7 +49,13 @@ test('100 appeals without an independent reviewer cannot block the next eligible
   const owner = await market.member('Owner');
   const site = await market.publish(owner);
   const admin = await database.get("SELECT id FROM users WHERE username='DemoAdmin'");
-  const last = await backlog(buyer.id,owner.id,site.id,admin.id);
+  const ids = await overduePlacements(buyer.id,owner.id,site.id);
+  const execution = require('../backend/services/campaign/execution');
+  await execution.sweep();
+  const missed = await database.get(`SELECT count(DISTINCT booking_id)::int AS total FROM booking_execution_events
+    WHERE booking_id=ANY($1::int[]) AND kind='material_late'`,[ids]);
+  assert.equal(missed.total,101);
+  const last = await backlog(ids,admin.id);
   const status = () => database.get('SELECT assigned_to, overdue_notified_at FROM booking_disputes WHERE booking_id=$1',[last]);
   await sweep();
   assert.equal((await status()).assigned_to,admin.id);
