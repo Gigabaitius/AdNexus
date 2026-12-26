@@ -187,7 +187,7 @@ function versionHistory(result, url) {
   return history;
 }
 
-export function creativePanel(item, onApproved) {
+export function creativePanel(item, onApproved, recover) {
   const url = '/api/campaigns/bookings/' + item.id + '/creative';
   const panel = element('details', null, 'creative');
   const summary = element('summary');
@@ -219,8 +219,7 @@ export function creativePanel(item, onApproved) {
       await auth.fetch(url + path, options);
       await load(notice);
     } catch (error) {
-      if (error.status === 401) return location.replace('login.html');
-      report(error.message, true);
+      if (!await recover(error, 'creative')) report(error.message, true);
     } finally {
       controls.forEach(input => { input.disabled = false; });
       busy = false;

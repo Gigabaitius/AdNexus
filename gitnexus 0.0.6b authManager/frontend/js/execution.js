@@ -17,7 +17,7 @@ const actions = {
   unreachable: 'Record temporary outage'
 };
 
-export function executionPanel(item, open, refresh, reviewer = false) {
+export function executionPanel(item, open, refresh, reviewer = false, recover) {
   const panel = element('details', null, 'execution');
   const url = '/api/campaigns/execution/' + (reviewer ? 'reviews/' : '') + item.id;
   const summary = element('summary', 'Placement checks and problems');
@@ -43,7 +43,7 @@ export function executionPanel(item, open, refresh, reviewer = false) {
           box.append(element('p', 'Use Request a change to agree on new dates or cancellation. The budget stays reserved until approval.'));
         }
       }
-      if (result.check_due) box.append(element('p', 'Advertiser check by ' + result.check_due +
+      if (!result.frozen && result.check_due) box.append(element('p', 'Advertiser check by ' + result.check_due +
         ' UTC. Compare the placement, text and destination with the approved ad. If the service is down, try again later.'));
       if (result.kind === 'escalated') box.append(element('p', 'An independent reviewer can assess the issue. Dates and budget remain unchanged.'));
       if (result.actions.length && page === 1) {
@@ -64,7 +64,7 @@ export function executionPanel(item, open, refresh, reviewer = false) {
             }) });
             await refresh('Placement update saved');
           } catch (error) {
-            message.textContent = error.message;
+            if (!await recover?.(error, 'execution')) message.textContent = error.message;
             send.disabled = false;
           }
         });

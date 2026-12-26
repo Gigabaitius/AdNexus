@@ -2,7 +2,7 @@ const { database } = require('../../config/database');
 const sweepIds = require('./sweepIds');
 const notifications = require('../notification/notificationService');
 const { NotFoundError, ValidationError } = require('../../utils/errors');
-const { tables, visible, conflict, today } = require('./bookingScope');
+const { tables, visible, conflict, today, reviewPending } = require('./bookingScope');
 
 const rowFields = `s.booking_id, s.state, s.obligation, s.case_id, s.round, s.agreed_price, s.currency,
   s.accepted_amount, s.response_days, s.correction_days, s.dispute_days,
@@ -124,6 +124,7 @@ async function rule(user, id, input) {
 async function read(user, id, reviewer = false) {
   const access = reviewer ? 's.assigned_to=$1 AND $1 NOT IN (c.user_id,r.recipient_id)' : visible;
   const data = await database.get(`SELECT ${rowFields}, c.title, p.name,
+    (s.state='open' AND s.today <= s.dispute_until) AS can_open,
     coalesce((SELECT json_agg(json_build_object('id',d.id,'round',d.round,'reason',d.reason,
       'opened_at',d.opened_at,'opened_by',CASE WHEN d.opened_by IS NULL THEN 'system'
         WHEN d.opened_by=c.user_id THEN 'advertiser' ELSE 'publisher' END,
@@ -156,7 +157,7 @@ async function sweep() {
       LEFT JOIN booking_disputes original ON s.round=2 AND original.booking_id=b.id AND original.round=1
       WHERE b.id > $1 AND b.id <= $2 AND b.status='approved'
         AND c.planning_only AND c.settled_at IS NULL AND p.user_id=r.recipient_id
-        AND ((s.state='open' AND s.due_on < s.today) OR
+        AND (${reviewPending} OR
           (s.state IN ('appeal','disputed') AND (
             (s.due_on < s.today AND current_case.overdue_notified_at IS NULL)
             OR (s.assigned_to IS NOT NULL AND NOT EXISTS (SELECT FROM users u

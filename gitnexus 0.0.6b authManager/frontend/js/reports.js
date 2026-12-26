@@ -118,6 +118,6 @@ function render(content, result, send) {
   if (publisher && ['ready', 'changes_requested'].includes(state)) content.append(reportForm(result, send));
 }
 
-export function reportPanel(item, direct, onChange) {
-  return reviewPanel(item, direct, onChange, { kind: 'report', title: 'Performance report', labels, render, submission });
+export function reportPanel(item, direct, onChange, recover) {
+  return reviewPanel(item, direct, onChange, { kind: 'report', title: 'Performance report', labels, render, submission, recover });
 }

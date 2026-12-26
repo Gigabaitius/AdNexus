@@ -103,6 +103,6 @@ function render(content, result, send) {
   }
 }
 
-export function publicationPanel(item, direct, onChange) {
-  return reviewPanel(item, direct, onChange, { kind: 'publication', title: 'Publication', labels, render, submission });
+export function publicationPanel(item, direct, onChange, recover) {
+  return reviewPanel(item, direct, onChange, { kind: 'publication', title: 'Publication', labels, render, submission, recover });
 }

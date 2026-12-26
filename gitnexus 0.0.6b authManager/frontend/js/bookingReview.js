@@ -78,7 +78,7 @@ function history(result, url, submission) {
 }
 
 export function reviewPanel(item, direct, onChange, options) {
-  const { kind, title, labels, submission, render } = options;
+  const { kind, title, labels, submission, render, recover } = options;
   const statusKey = kind + '_status';
   const url = '/api/campaigns/bookings/' + item.id + '/' + kind;
   const panel = element('details', null, kind);
@@ -114,8 +114,7 @@ export function reviewPanel(item, direct, onChange, options) {
       await auth.fetch(url + suffix, { method: 'POST', body: JSON.stringify(body) });
       await reload(notice);
     } catch (error) {
-      if (error.status === 401) return location.replace('login.html');
-      report(error.message, true);
+      if (!await recover(error, kind)) report(error.message, true);
     } finally {
       controls.forEach(node => { node.disabled = false; });
       busy = false;
@@ -139,7 +138,7 @@ export function reviewPanel(item, direct, onChange, options) {
       report(notice);
       if (state !== item[statusKey]) {
         item[statusKey] = state;
-        onChange(state, notice);
+        onChange(state, notice, result);
       }
     } catch (error) {
       if (version !== generation) return;

@@ -1,7 +1,7 @@
 const { database } = require('../../config/database');
 const notifications = require('../notification/notificationService');
 const { NotFoundError } = require('../../utils/errors');
-const { tables, visible, conflict, lockParticipant } = require('./bookingScope');
+const { tables, visible, conflict, lockParticipant, settlementTiming } = require('./bookingScope');
 const publication = require('./publicationScope');
 const { state, join } = require('./reportScope');
 const metrics = require('./reportMetrics');
@@ -12,7 +12,7 @@ const publicationId = "CASE WHEN proof.status = 'confirmed' THEN proof.id END";
 async function list(userId, bookingId, page) {
   const limit = 10;
   // The target comes from the terms both parties accepted, not the current listing.
-  const row = await database.get(`SELECT ${state} AS report_status, b.agreed_price, b.currency,
+  const row = await database.get(`SELECT ${state} AS report_status, ${settlementTiming}, b.agreed_price, b.currency,
       to_char(b.end_date+1,'YYYY-MM-DD') AS report_from, ${publicationId} AS publication_id,
       CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END AS role,
       r.pricing_model, r.metric, (SELECT volume FROM placement_proposals WHERE id = b.proposal_id) AS volume,

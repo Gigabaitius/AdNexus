@@ -16,6 +16,17 @@ const deadlines = {
   correct_report: 'Publisher corrects report', missing_proof: 'Independent review if placement remains unresolved',
   moderator: 'Reviewer decision', appeal: 'Last day to appeal'
 };
+export function deadlineNotice(item) {
+  if (item.review_pending) {
+    return 'Deadline passed on ' + item.settlement_due +
+      ' UTC. Awaiting independent review. The full amount stays reserved. Check Settlement and disputes.';
+  }
+  if (item.settlement_status === 'open' && item.obligation !== 'missing_proof' && item.settlement_due) {
+    return deadlines[item.obligation] + ' by ' + item.settlement_due + ' UTC.';
+  }
+  return '';
+}
+
 const money = (amount, currency) => Number(amount).toFixed(2) + ' ' + currency;
 
 function facts(record) {
@@ -80,7 +91,7 @@ function formFor(data, reviewer, save) {
       fault.value = outcome.value === 'fulfilled' ? 'none' : 'unknown';
     });
     form.append(element('p', data.round === 1 ? 'A different reviewer must decide an appeal.' : 'This decision is final.'));
-  } else if (data.state === 'open') {
+  } else if (data.can_open) {
     action = 'open';
     title = 'Open dispute';
     form.append(element('p','Opening a dispute freezes changes and final acceptance. The full amount remains reserved.'));
@@ -108,7 +119,7 @@ function formFor(data, reviewer, save) {
   return form;
 }
 
-export function settlementPanel(item, refresh, reviewer = false) {
+export function settlementPanel(item, refresh, reviewer = false, recover) {
   const panel = element('details',null,'settlement');
   const summary = element('summary');
   const content = element('div');
@@ -132,13 +143,15 @@ export function settlementPanel(item, refresh, reviewer = false) {
       if (data.accepted_amount != null) content.append(element('strong','Final amount · ' + money(data.accepted_amount,data.currency)));
       if (data.due_on) content.append(element('p',deadlines[data.obligation] + ' · ' + (data.obligation === 'missing_proof' ? 'after ' : '') + data.due_on + ' UTC' +
         (data.overdue ? ' · Overdue' : ''),'notes'));
-      if (data.dispute_until) content.append(element('p','Manual dispute deadline · ' + data.dispute_until + ' UTC. Final acceptance or automatic review ends this window earlier.'));
+      if (data.can_open) content.append(element('p','Manual dispute deadline · ' + data.dispute_until + ' UTC. Final acceptance or automatic review ends this window earlier.'));
       history(data,content);
       const form = formFor(data,reviewer,async body => {
         try {
           await auth.fetch(url,{ method:'POST', body: JSON.stringify(body) });
           await refresh('Settlement updated');
-        } catch (error) { message.textContent = error.message; }
+        } catch (error) {
+          if (!await recover?.(error, 'settlement')) message.textContent = error.message;
+        }
       });
       if (form) content.append(form);
     } catch (error) { message.textContent = error.message; }

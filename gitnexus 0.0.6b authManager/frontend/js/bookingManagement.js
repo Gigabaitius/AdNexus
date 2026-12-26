@@ -1,5 +1,6 @@
 import { feedbackPanel } from './reputation.js';
-import { settlementPanel } from './settlement.js';
+import { bookingRecovery } from './bookingRecovery.js';
+import { settlementPanel, deadlineNotice } from './settlement.js';
 import { executionPanel } from './execution.js';
 import { objectSummary } from './adObjects.js';
 import { obligations } from './negotiation.js';
@@ -100,6 +101,8 @@ function pendingPanel(item, send) {
 
 function card(item, refresh, params, target) {
   const article = element('article', null, 'listing reservation');
+  const recover = bookingRecovery(article, item.id, (current, section) =>
+    card(current, refresh, params, section));
   const top = element('div', null, 'row');
   top.append(element('h3', item.title), element('span', labels[item.status], 'badge ' + item.status));
   const facts = [item.platform_name, item.ad_format];
@@ -109,6 +112,14 @@ function card(item, refresh, params, target) {
   article.append(element('div', 'Booking #' + item.id + ' · ' + item.role, 'booking-ref'), top,
     element('p', facts.join(' · ')), summary);
   article.append(obligations(item));
+  const deadline = element('p', null, 'notes booking-deadline');
+  deadline.setAttribute('role', 'status');
+  function showDeadline(current) {
+    deadline.textContent = deadlineNotice(current);
+    deadline.hidden = !deadline.textContent;
+  }
+  showDeadline(item);
+  article.append(deadline);
   if (item.ad_object) article.append(objectSummary(item.ad_object));
   if (item.access_lost) article.append(element('p', 'Publisher reported loss of access. This booking requires review.', 'notes'));
   else if (!item.published && item.editable) article.append(element('p', 'Rescheduling unavailable while new orders are closed.'));
@@ -129,8 +140,7 @@ function card(item, refresh, params, target) {
       await auth.fetch(base + '/' + item.id + '/' + action, { method: 'POST', body: JSON.stringify(body) });
       await refresh(action === 'changes' ? 'Change requested' : 'Change ' + body.decision);
     } catch (error) {
-      if (error.status === 401) return location.replace('login.html');
-      message.textContent = error.message;
+      if (!await recover(error, 'change')) message.textContent = error.message;
     } finally {
       controls.forEach(control => { control.disabled = false; });
       busy = false;
@@ -140,21 +150,26 @@ function card(item, refresh, params, target) {
   if (item.pending) article.append(pendingPanel(item, send));
   else if (item.editable) article.append(changeForm(item, send));
   if (target === 'change' && item.editable && !item.pending) article.querySelector('.change-form').open = true;
-  const execution = executionPanel(item, target === 'execution', refresh);
+  const execution = executionPanel(item, target === 'execution', refresh, false, recover);
   article.append(execution);
-  const settlement = settlementPanel(item, refresh);
-  if (params.has('id') && ['appealable','disputed','appeal'].includes(item.settlement_status)) settlement.panel.open = true;
+  const settlement = settlementPanel(item, refresh, false, recover);
+  if (target === 'settlement' || item.review_pending ||
+      ((target || params.has('id')) && ['appealable','disputed','appeal'].includes(item.settlement_status))) {
+    settlement.panel.open = true;
+  }
   const direct = params.has('id') && !target;
   const reviewingReport = ['submitted', 'changes_requested', 'confirmed'].includes(item.report_status);
-  const report = reportPanel(item, direct, (state, notice) => {
+  const report = reportPanel(item, direct, (state, notice, current) => {
+    showDeadline(current);
     if (state === 'confirmed') return refresh(notice);
     if (params.has('report') && params.get('report') !== state) refresh(notice);
-  });
-  const publication = publicationPanel(item, direct && !reviewingReport, (state, notice) => {
+  }, recover);
+  const publication = publicationPanel(item, direct && !reviewingReport, (state, notice, current) => {
+    showDeadline(current);
     if (params.has('publication') && params.get('publication') !== state) return refresh(notice);
     if (state === 'confirmed') report.reload();
-  });
-  const creative = creativePanel(item, publication.reload);
+  }, recover);
+  const creative = creativePanel(item, publication.reload, recover);
   const panels = { creative, publication: publication.panel, report: report.panel };
   if (panels[target]) panels[target].open = true;
   article.append(message, creative, publication.panel, report.panel, settlement.panel,
@@ -187,7 +202,7 @@ export function setupBookings() {
       if (version !== generation) return;
       if (!result.data.length && number > 1) return load(number - 1, notice);
       page = number;
-      const refresh = text => load(page, text);
+      const refresh = text => { if (version === generation) return load(page, text); };
       list.append(...result.data.map(row => card(row, refresh, params, target)));
       if (target && !byId('bookings').hidden) {
         const panel = list.querySelector(target === 'change' ? '.pending-change, .change-form' : '.' + target);

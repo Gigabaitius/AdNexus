@@ -137,7 +137,7 @@ export function mountDashboard(user) {
   document.querySelector('#sections a[href="#review"]').hidden = !(user.is_admin || user.is_moderator);
   const links = [...document.querySelectorAll('#sections a:not([hidden])')];
   function selectSection() {
-    const booking = location.hash.match(/^#bookings\/([1-9]\d{0,9})(?:\/(change|creative|publication|report|execution))?$/);
+    const booking = location.hash.match(/^#bookings\/([1-9]\d{0,9})(?:\/(change|creative|publication|report|execution|settlement))?$/);
     const request = location.hash.match(/^(#requests(?:-sent)?)(?:\/([1-9]\d{0,9}))?$/);
     const hash = booking ? '#bookings' : request ? '#requests' : location.hash;
     const fromCalendar = booking && !byId('calendar').hidden;

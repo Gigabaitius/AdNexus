@@ -2,7 +2,7 @@ const { database } = require('../../config/database');
 const sweepIds = require('./sweepIds');
 const notifications = require('../notification/notificationService');
 const { NotFoundError } = require('../../utils/errors');
-const { tables, visible, conflict } = require('./bookingScope');
+const { tables, visible, conflict, reviewPending } = require('./bookingScope');
 
 const labels = {
   material_late: 'Advertiser material missing at deadline',
@@ -64,7 +64,7 @@ function actions(row, user) {
 async function read(user, id, page = 1, reviewer = false) {
   const limit = 10;
   const row = await database.get(`SELECT b.id AS booking_id, c.user_id AS advertiser, r.recipient_id AS publisher,
-      b.status, EXISTS (SELECT FROM booking_settlement WHERE booking_id=b.id AND state <> 'open') AS frozen, x.kind, x.actor_id, x.previous_id, x.publication_id, x.delay,
+      b.status, EXISTS (SELECT FROM booking_settlement s WHERE s.booking_id=b.id AND (s.state <> 'open' OR ${reviewPending})) AS frozen, x.kind, x.actor_id, x.previous_id, x.publication_id, x.delay,
       to_char(b.start_date,'YYYY-MM-DD') AS start_date, to_char(b.end_date,'YYYY-MM-DD') AS end_date,
       to_char(x.check_due,'YYYY-MM-DD') AS check_due, x.check_due <= x.today AS check_now,
       (SELECT count(*)::int FROM booking_execution_events WHERE booking_id = b.id) AS total,
@@ -113,7 +113,7 @@ async function queue(user, page) {
     ${tables} JOIN booking_execution x ON x.booking_id = b.id
     JOIN placement_proposals t ON t.id = b.proposal_id
     LEFT JOIN booking_publications proof ON proof.id = x.publication_id
-    WHERE x.kind = 'escalated' AND EXISTS (SELECT FROM booking_settlement WHERE booking_id=b.id AND state='open') AND $1 NOT IN (c.user_id,r.recipient_id)
+    WHERE x.kind = 'escalated' AND EXISTS (SELECT FROM booking_settlement s WHERE s.booking_id=b.id AND s.state='open' AND NOT ${reviewPending}) AND $1 NOT IN (c.user_id,r.recipient_id)
     ORDER BY x.last_at, b.id LIMIT $2 OFFSET $3`, [user, limit, (page - 1) * limit]);
   const total = rows[0]?.total || 0;
   return { data: rows, pagination: { page, total, limit, totalPages: Math.ceil(total / limit) } };

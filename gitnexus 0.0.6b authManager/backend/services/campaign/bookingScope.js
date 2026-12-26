@@ -7,7 +7,14 @@ const conflict = message => new AppError(message, 409);
 const undisputed = 'NOT EXISTS (SELECT FROM booking_disputes dispute WHERE dispute.booking_id=b.id)';
 // A ruling still open to appeal holds both the dates and the full price.
 const failed = "EXISTS (SELECT FROM booking_settlement final WHERE final.booking_id=b.id AND final.state='failed')";
-const canChange = `${undisputed} AND b.status = 'approved' AND (b.start_date > ${today} OR (
+// The deadline is inclusive in UTC. The gap before the next worker sweep
+// must not expose actions that the write-side settlement check already rejects.
+const reviewPending = "(s.state='open' AND s.due_on < s.today)";
+// The card and either review panel must identify the same next actor and cutoff.
+const settlementTiming = `s.state AS settlement_status, ${reviewPending} AS review_pending,
+  s.obligation, to_char(s.due_on,'YYYY-MM-DD') AS settlement_due`;
+const settlementLocked = `(s.case_id IS NOT NULL OR ${reviewPending})`;
+const canChange = `NOT ${settlementLocked} AND b.status = 'approved' AND (b.start_date > ${today} OR (
     NOT EXISTS (SELECT FROM booking_creatives bc WHERE bc.booking_id = b.id AND bc.status = 'approved')
     AND NOT EXISTS (SELECT FROM booking_publications bp WHERE bp.booking_id = b.id)))
   AND b.payment_status = 'pending' AND b.paid_amount = 0 AND b.actual_start_date IS NULL`;
@@ -30,8 +37,7 @@ const creativeOpen = `${undisputed} AND b.status = 'approved' AND b.start_date >
   AND b.actual_start_date IS NULL AND p.deleted_at IS NULL AND c.deleted_at IS NULL`;
 
 async function ensureUndisputed(id) {
-  if (await database.get(`SELECT 1 FROM booking_settlement WHERE booking_id=$1 AND
-      (case_id IS NOT NULL OR (state='open' AND due_on < today))`, [id])) {
+  if (await database.get(`SELECT 1 FROM booking_settlement s WHERE booking_id=$1 AND ${settlementLocked}`, [id])) {
     throw conflict('Placement locked for settlement. Refresh the booking.');
   }
 }
@@ -47,4 +53,4 @@ async function lockParticipant(userId, bookingId, role) {
   return row;
 }
 
-module.exports = { failed, undisputed, ensureUndisputed, lockParticipant, today, tables, visible, canChange, bookingState, creativeOpen, conflict };
+module.exports = { failed, reviewPending, settlementLocked, settlementTiming, ensureUndisputed, lockParticipant, today, tables, visible, canChange, bookingState, creativeOpen, conflict };

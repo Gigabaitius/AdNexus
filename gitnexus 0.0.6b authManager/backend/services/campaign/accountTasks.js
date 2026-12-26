@@ -1,6 +1,6 @@
 const { database } = require('../../config/database');
 const { available, requestTables } = require('./requestScope');
-const { tables, visible, today, creativeOpen, canChange } = require('./bookingScope');
+const { tables, visible, today, creativeOpen, canChange, reviewPending } = require('./bookingScope');
 const publication = require('./publicationScope');
 const reports = require('./reportScope');
 
@@ -22,7 +22,7 @@ const requests = `SELECT r.id AS request_id, NULL::int AS booking_id, c.title, p
 const bookings = `SELECT r.id AS request_id, b.id AS booking_id, c.title, p.name AS platform_name,
     ${participantRole} AS role, b.start_date, b.end_date, x.check_due, s.due_on AS settlement_due, b.start_date - coalesce(terms.material_days, 1) AS material_due,
     CASE
-      WHEN s.state <> 'open' THEN NULL
+      WHEN s.state <> 'open' OR ${reviewPending} THEN NULL
       WHEN ch.status = 'pending' AND (${canChange}) THEN
         CASE WHEN ch.author_id <> $1 THEN 'change_' || ch.kind END
       WHEN x.kind IN ('issue','reply') AND x.actor_id <> $1 THEN 'publication_respond'

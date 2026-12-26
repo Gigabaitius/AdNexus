@@ -6,7 +6,7 @@ const objects = require('./adObject');
 const offer = require('../../models/platform/publicOffer');
 const { NotFoundError, ValidationError } = require('../../utils/errors');
 
-const { tables, visible, canChange, bookingState, conflict } = require('./bookingScope');
+const { tables, visible, canChange, bookingState, conflict, settlementTiming } = require('./bookingScope');
 const publication = require('./publicationScope');
 const reports = require('./reportScope');
 
@@ -35,14 +35,14 @@ async function list(userId, { page, id, role, status, creative, publication: pub
       b.ad_format, b.agreed_price, b.currency, r.pricing_model, r.metric,
       EXISTS (SELECT FROM reputation_outcomes ro WHERE ro.booking_id=b.id AND ro.reviewable
         AND ro.same_listing) AS feedback_enabled,
-      s.state AS settlement_status, s.accepted_amount, to_char(s.due_on,'YYYY-MM-DD') AS settlement_due,
+      ${settlementTiming}, s.accepted_amount,
       t.response_days, t.correction_days, t.dispute_days, t.volume, t.platform_url, t.allow_reference, t.position_name,
       x.delay, x.kind AS execution_status, to_char(x.check_due, 'YYYY-MM-DD') AS check_due, t.proof_method, t.acceptance, t.material_days,
       to_char(b.start_date - coalesce(t.material_days, 1), 'YYYY-MM-DD') AS material_due, ${effectiveState} AS status, (${canChange}) AS editable,
       (${offer.tradable} AND c.deleted_at IS NULL) AS published, p.access_lost,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
       to_char(b.start_date, 'YYYY-MM-DD') AS start_date, to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
-      b.end_date - b.start_date + 1 AS duration, ch.id AS latest_id,
+      b.end_date - b.start_date + 1 AS duration, ch.id AS latest_id, ch.status AS latest_change_status,
       CASE WHEN ch.status = 'pending' AND (${canChange}) THEN json_build_object(
         'id', ch.id, 'kind', ch.kind, 'mine', ch.author_id = $1, 'note', ch.note,
         'start_date', ch.start_date, 'end_date', ch.end_date) END AS pending,
@@ -61,7 +61,7 @@ async function booking(userId, id, lock = false) {
       to_char(b.start_date, 'YYYY-MM-DD') AS start_date, to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
       b.end_date - b.start_date + 1 AS duration
-    ${tables} JOIN placement_proposals t ON t.id = b.proposal_id WHERE ${visible} AND b.id = $2
+    ${tables} JOIN placement_proposals t ON t.id = b.proposal_id JOIN booking_settlement s ON s.booking_id=b.id WHERE ${visible} AND b.id = $2
     ${lock ? 'FOR UPDATE OF c, p, b FOR SHARE OF pm' : ''}`, [userId, id]);
   if (!row) throw new NotFoundError('Booking not found');
   if (lock) await require('./bookingScope').ensureUndisputed(id);

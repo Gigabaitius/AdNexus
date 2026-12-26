@@ -1,16 +1,16 @@
 const { database } = require('../../config/database');
 const notifications = require('../notification/notificationService');
 const { NotFoundError, ValidationError } = require('../../utils/errors');
-const { tables, visible, conflict, lockParticipant } = require('./bookingScope');
+const { tables, visible, conflict, lockParticipant, settlementTiming } = require('./bookingScope');
 const { joins, state } = require('./publicationScope');
 
 const approvedVersion = "CASE WHEN ad.status = 'approved' THEN ad.version END";
-const scope = `${tables} ${joins} WHERE ${visible} AND b.id = $2`;
+const scope = `${tables} ${joins} JOIN booking_settlement s ON s.booking_id=b.id WHERE ${visible} AND b.id = $2`;
 
 async function list(userId, bookingId, page) {
   const limit = 10;
   // Read eligibility and the journal in one snapshot, including on an empty page.
-  const row = await database.get(`SELECT ${state} AS publication_status, ${approvedVersion} AS creative_version,
+  const row = await database.get(`SELECT ${state} AS publication_status, ${settlementTiming}, ${approvedVersion} AS creative_version,
       CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END AS role,
       coalesce((SELECT platform_url FROM placement_proposals WHERE id=b.proposal_id), p.url) AS platform_url, (SELECT allow_reference FROM placement_proposals WHERE id=b.proposal_id) AS allow_reference, to_char(b.start_date, 'YYYY-MM-DD') AS start_date,
       to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
@@ -30,7 +30,7 @@ async function lock(userId, bookingId, role) {
   const values = [userId, bookingId];
   // A concurrent submission or review may have committed while we waited.
   const latest = await database.get(`SELECT ${state} AS status, ${approvedVersion} AS creative_version,
-      proof.id AS latest_id, (SELECT due_on < today FROM booking_settlement WHERE booking_id=b.id) AS overdue,
+      proof.id AS latest_id, s.due_on < s.today AS overdue,
       coalesce((SELECT platform_url FROM placement_proposals WHERE id=b.proposal_id), p.url) AS platform_url,
       (SELECT allow_reference FROM placement_proposals WHERE id=b.proposal_id) AS allow_reference ${scope}`, values);
   if (!latest) throw new NotFoundError('Booking not found');
