@@ -1,3 +1,4 @@
+import { periodHint, changedTerms } from './availability.js';
 import { obligations } from './negotiation.js';
 import auth from './authManager.js';
 import { button, element, periodDays } from './listing.js';
@@ -5,7 +6,7 @@ import { calendar } from './calendar.js';
 
 const units = { cpm: 'Impressions', cpc: 'Clicks', cpa: 'Actions' };
 
-function offerForm(item, send) {
+function offerForm(item, send, recheck) {
   const offer = item.proposal;
   const form = element('form');
   const fields = element('div', null, 'fields');
@@ -49,7 +50,9 @@ function offerForm(item, send) {
     price.placeholder = 'Use rate';
     if (start.value && lead.valueAsNumber > 0 && lead.valueAsNumber <= 90) {
       const due = new Date(Date.parse(start.value) - lead.valueAsNumber * 86400000).toISOString().slice(0, 10);
-      expires.max = due < item.negotiate_until ? due : item.negotiate_until;
+      const limit = Math.max(lead.valueAsNumber, item.availability.advance_days || 1);
+      const latest = new Date(Date.parse(start.value) - limit * 86400000).toISOString().slice(0, 10);
+      expires.max = latest < item.negotiate_until ? latest : item.negotiate_until;
       cutoff.textContent = 'Materials due by ' + due + ' UTC. Leave expiry blank for the latest permitted reply date.';
     } else cutoff.textContent = '';
     end.min = start.value || dates.min;
@@ -84,8 +87,20 @@ function offerForm(item, send) {
     update();
   }
 
+  const use = button('Use available dates', () => {
+    const { slot } = item.availability;
+    if (!slot) return;
+    start.value = slot.start_date;
+    end.value = slot.end_date;
+    start.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const check = button('Find available dates', () => {
+    if (lead.reportValidity()) recheck(lead.valueAsNumber);
+  });
+  const tools = element('div', null, 'listing-actions');
+  tools.append(use, check);
   const submit = element('button', offer ? 'Send revised offer' : 'Send offer', 'primary');
-  form.append(calendar(item.platform_id, { start: item.start_date, end: item.end_date, pick, range: { start, end } }),
+  form.append(tools, calendar(item.platform_id, { start: item.start_date, end: item.end_date, pick, range: { start, end } }),
     fields, cutoff, estimate, element('p', 'Leave the total blank to use the calculated price. Dates remain open until confirmed.'));
   const actions = element('div', null, 'listing-actions');
   actions.append(submit);
@@ -99,11 +114,17 @@ function offerForm(item, send) {
       acceptance: acceptance.value.trim(), valid_until: expires.value || undefined,
       volume: volume?.valueAsNumber, agreed_price: price.value ? price.valueAsNumber : undefined });
   });
-  update();
-  return form;
+  function sync() {
+    use.hidden = !item.availability.slot || lead.valueAsNumber !== item.checkedLead;
+    update();
+  }
+  lead.addEventListener('input', sync);
+  sync();
+  return {form, sync, lead};
+
 }
 
-export function bookingPanel(item, refresh) {
+export function bookingPanel(item, refresh, incoming) {
   const panel = element('div', null, 'booking');
   const status = element('p', null, 'error');
   status.setAttribute('role', 'status');
@@ -119,11 +140,13 @@ export function bookingPanel(item, refresh) {
       await refresh();
     } catch (error) {
       status.textContent = error.message;
+      if ([400,409].includes(error.status)) await recheck(controls.lead.valueAsNumber, true);
     } finally {
       buttons.forEach(b => { b.disabled = false; });
     }
   }
 
+  let confirm;
   if (offer) {
     const heading = item.booking_id ? 'Booking #' + item.booking_id : offer.mine ? 'Your offer' : 'Received offer';
     const unit = units[item.metric ?? item.pricing_model];
@@ -144,12 +167,54 @@ export function bookingPanel(item, refresh) {
     else if (offer.mine) panel.append(element('p', 'Waiting for the other party to confirm or revise.'));
     else {
       const row = element('div', null, 'listing-actions');
-      row.append(button('Confirm booking', () => send('book', { proposal_id: offer.id }), 'primary'));
+      confirm = button('Confirm booking', () => send('book', { proposal_id: offer.id }), 'primary');
+      row.append(confirm);
       panel.append(row);
     }
   }
+  const hint = element('p');
+  const limits = element('p', null, 'metrics');
+  const warning = element('p', null, 'error');
+  hint.setAttribute('role','status');
+  item.checkedLead = offer?.material_days || 1;
+  const controls = offerForm(item, send, recheck);
   const editor = element('details');
-  editor.append(element('summary', offer ? 'Revise terms' : 'Propose dates and price'), offerForm(item, send));
-  panel.append(editor, status);
+  editor.append(element('summary', offer ? 'Revise terms' : 'Propose dates and price'), controls.form);
+  panel.append(limits, hint, warning, editor, status);
+  function show() {
+    const option = item.availability;
+    limits.textContent = option.reason === 'unavailable' ? '' :
+      'Current limits · Maximum ' + option.maximum_days + (option.maximum_days === 1 ? ' day' : ' days') +
+      ' · Advance notice ' + option.advance_days + (option.advance_days === 1 ? ' day' : ' days') +
+      ' · Minimum ' + option.minimum_budget + ' ' + option.currency;
+    hint.textContent = periodHint(option);
+    warning.textContent = changedTerms(option);
+    if (confirm) confirm.hidden = Boolean(warning.textContent);
+    controls.sync();
+  }
+  let sequence = 0;
+  async function recheck(days, preserveError = false) {
+    const version = ++sequence;
+    if (!preserveError) status.textContent = '';
+    hint.textContent = 'Checking available dates…';
+    const query = new URLSearchParams({box: incoming ? 'incoming' : 'sent', id:item.id, material_days:days});
+    try {
+      const {data} = await auth.fetch('/api/campaigns/requests?' + query);
+      if (version !== sequence) return;
+      const latest = data[0];
+      if (!latest?.availability || latest.proposal?.id !== offer?.id || latest.proposal?.expired !== offer?.expired) {
+        if (confirm) confirm.hidden = true;
+        hint.textContent = 'Request changed. Copy any edits you need, then refresh requests to review the latest terms.';
+        return;
+      }
+      item.availability = latest.availability;
+      item.checkedLead = days;
+      show();
+      if (preserveError) editor.open = true;
+    } catch (error) {
+      if (version === sequence) hint.textContent = 'Could not check dates. Try again.';
+    }
+  }
+  show();
   return panel;
 }

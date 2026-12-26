@@ -59,10 +59,13 @@ async function validateTerms(row, terms, checkBudget) {
   if (terms.start_date < row.first || terms.end_date > row.last) {
     throw new ValidationError('Dates must be within the campaign');
   }
-  const { count, minimum } = await calendar.check(row.platform_id, terms.start_date, terms.end_date);
+  const { count, minimum, currency } = await calendar.check(row.platform_id, terms.start_date, terms.end_date);
   const calculated = calculate(row, count, terms.volume);
   const price = terms.agreed_price ?? calculated;
-  if (Number(price) < minimum) throw new ValidationError('Price is below the platform minimum');
+  if (minimum > 0 && currency !== row.currency) {
+    throw conflict('The platform minimum is in another currency. Ask the owner to review it or start a new campaign.');
+  }
+  if (Number(price) < minimum) throw new ValidationError('Price is below the platform minimum of ' + minimum + ' ' + currency + '. Revise the total.');
   if (checkBudget) {
     const { fits } = await database.get(`SELECT $2::numeric <= budget_remaining AS fits
       FROM campaign_budget_summary WHERE campaign_id = $1`, [row.campaign_id, price]);
