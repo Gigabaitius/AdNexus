@@ -16,7 +16,7 @@ const base = '/api/campaigns/bookings';
 const dates = row => row.start_date + ' — ' + row.end_date;
 const units = { cpm: 'impressions', cpc: 'clicks', cpa: 'actions' };
 const labels = { confirmed: 'Confirmed', pending: 'Change pending', ongoing: 'In progress',
-  past: 'Past', cancelled: 'Cancelled' };
+  past: 'Past', cancelled: 'Cancelled', failed: 'Not fulfilled' };
 
 function field(text, control) {
   const label = element('label', text);

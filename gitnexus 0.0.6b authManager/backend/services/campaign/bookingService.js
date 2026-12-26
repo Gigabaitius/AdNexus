@@ -108,6 +108,7 @@ async function book(userId, requestId, proposalId) {
       if (latest.expired) throw conflict('Offer expired. Propose new dates or terms.');
       if (latest.author_id === userId) throw conflict('The other party must confirm your offer');
       await validateTerms(row, latest, true);
+      await calendar.releaseFailed(row.platform_id,latest.start_date,latest.end_date);
       const details = JSON.stringify({ unit_price: row.unit_price, period: row.price_period, metric: row.metric,
         metric_rate: row.metric_rate, volume: latest.volume, calculated_total: latest.calculated_total });
       const result = await database.get(`INSERT INTO campaign_platforms

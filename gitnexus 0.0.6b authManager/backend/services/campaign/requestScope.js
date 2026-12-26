@@ -4,7 +4,8 @@ const { today } = require('./bookingScope');
 // Pending requests cannot be accepted after the offer disappears or the campaign ends.
 const current = `r.closed_at IS NULL AND w.last_day >= ${today} AND c.deleted_at IS NULL AND c.end_date >= ${today}
   AND p.user_id = r.recipient_id`;
-const withdrawable = `${current} AND ${offer.published}`;
+// Unpublishing stops acceptance, but the sender still controls a pending request.
+const withdrawable = current;
 const available = `${current} AND EXISTS (SELECT 1 FROM campaign_ad_objects obj
     WHERE obj.campaign_id = c.id AND obj.version = r.object_version AND obj.status = 'approved')
   AND EXISTS (SELECT 1 FROM users buyer WHERE buyer.id = c.user_id AND buyer.email_verified AND buyer.status = 'active')

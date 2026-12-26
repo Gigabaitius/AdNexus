@@ -1,8 +1,10 @@
+const { availableParallelism } = require('node:os');
 const { defineConfig } = require('@playwright/test');
 
 module.exports = defineConfig({
   testDir: './e2e',
-  workers: 2,
+  // On two CPUs Chromium shares the machine with the API and PostgreSQL.
+  workers: availableParallelism() <= 2 ? 1 : 2,
   use: {
     browserName: 'chromium',
     launchOptions: { executablePath: process.env.CHROMIUM_PATH || undefined },

@@ -40,7 +40,7 @@
             <option value="email_newsletter">Newsletters</option><option value="mobile_app">Mobile apps</option>
             <option value="podcast">Podcasts</option><option value="other">Other</option>
           </select>
-          <button class="primary">Search</button>
+          <button class="primary" type="submit" disabled>Search</button>
           <details class="filter-panel">
             <summary>More filters</summary>
             <div class="filter-grid">
@@ -65,8 +65,8 @@
                 <option value="price:ASC">Lowest unit price</option><option value="published_at:DESC">Newest listings</option>
               </select></label>
               <p>All listed platforms have verified ownership.</p>
-              <button type="button" class="secondary" id="clear-filters">Reset filters</button>
-              <button class="primary">Apply filters</button>
+              <button type="button" class="secondary" id="clear-filters" disabled>Reset filters</button>
+              <button class="primary" type="submit" disabled>Apply filters</button>
             </div>
           </details>
         </form>

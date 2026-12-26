@@ -1,5 +1,5 @@
 const { database } = require('../../config/database');
-const { today, tables, visible, canChange, bookingState } = require('./bookingScope');
+const { failed, today, tables, visible, canChange, bookingState } = require('./bookingScope');
 
 // A pending change holds the original dates until approved. Never expose the
 // platform's other customers, blocked days or the contents of the negotiation.
@@ -7,7 +7,7 @@ function selection(userId, { month, day, role, platform_id }) {
   const period = month || day?.slice(0, 7) || new Date().toISOString().slice(0, 7);
   const [year, number] = period.split('-').map(Number);
   const last = new Date(Date.UTC(year, number, 0)).toISOString().slice(0, 10);
-  const scope = [visible, "b.status NOT IN ('cancelled', 'rejected')"];
+  const scope = [visible, `NOT ${failed}`, "b.status NOT IN ('cancelled', 'rejected')"];
   if (role) scope.push(role === 'advertiser' ? 'c.user_id = $1' : 'r.recipient_id = $1');
   const participant = scope.join(' AND ');
   const source = `${tables}

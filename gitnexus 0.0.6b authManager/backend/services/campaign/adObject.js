@@ -16,9 +16,10 @@ const latest = `(SELECT to_jsonb(o) - 'evidence' - 'reviewed_by' FROM campaign_a
 
 async function submit(user, id, input) {
   return database.withTransaction(async () => {
-    const draft = await database.get(`SELECT id FROM campaigns WHERE id = $1 AND user_id = $2
+    const draft = await database.get(`SELECT id, settled_at FROM campaigns WHERE id = $1 AND user_id = $2
       AND planning_only AND deleted_at IS NULL AND status = 'draft' FOR UPDATE`, [id, user]);
     if (!draft) throw new NotFoundError('Campaign not found');
+    if (draft.settled_at) throw conflict('Campaign is closed');
     await requireVerified(user);
     const previous = await database.get(`SELECT version, status FROM campaign_ad_objects
       WHERE campaign_id = $1 ORDER BY version DESC LIMIT 1`, [id]);
@@ -50,7 +51,7 @@ const due = `(o.status = 'pending' OR (o.status = 'unavailable' AND o.retry_at <
 async function queue(user, page) {
   const limit = 10;
   const source = `FROM campaign_ad_objects o JOIN campaigns c ON c.id = o.campaign_id
-    JOIN users u ON u.id = c.user_id WHERE c.user_id <> $1 AND c.deleted_at IS NULL AND ${due}`;
+    JOIN users u ON u.id = c.user_id WHERE c.user_id <> $1 AND c.deleted_at IS NULL AND c.settled_at IS NULL AND ${due}`;
   const { total } = await database.get(`SELECT count(*)::int AS total ${source}`, [user]);
   const data = await database.all(`SELECT o.*, c.title, u.username,
     ARRAY(SELECT p.url FROM platforms p JOIN current_platform_verification cv ON cv.platform_id = p.id
@@ -70,9 +71,10 @@ async function queue(user, page) {
 
 async function decide(user, id, { version, decision, comment }) {
   return database.withTransaction(async () => {
-    const draft = await database.get(`SELECT user_id, title FROM campaigns WHERE id = $1
+    const draft = await database.get(`SELECT user_id, title, settled_at FROM campaigns WHERE id = $1
       AND planning_only AND deleted_at IS NULL FOR UPDATE`, [id]);
     if (!draft) throw new NotFoundError('Campaign not found');
+    if (draft.settled_at) throw conflict('Campaign is closed');
     if (draft.user_id === user) throw new AuthorizationError('Another moderator must check your object');
     const result = await database.get(`UPDATE campaign_ad_objects o SET status = $3, reviewed_by = $4,
       reviewed_at = now(), comment = $5,

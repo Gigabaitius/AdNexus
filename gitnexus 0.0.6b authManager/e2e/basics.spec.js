@@ -131,3 +131,27 @@ test('owner edits draft, moderator approves but guest cannot order without owner
   await expect(page.locator('#results h3')).toHaveCount(0);
   await fits(page);
 });
+
+test('typing and pressing Enter during catalog startup preserves the filter without a page reload',async ({page})=>{
+  const requested = Promise.withResolvers();
+  const ready = Promise.withResolvers();
+  await page.route('**/js/catalog.js',async route=>{
+    requested.resolve();
+    await ready.promise;
+    await route.continue();
+  });
+  const documents = [];
+  page.on('request',req=>{ if (req.resourceType()==='document') documents.push(req.url()); });
+  const term = unique('EarlySearch');
+  const search = page.getByRole('searchbox');
+  try {
+    await page.goto('/pages/index.html',{waitUntil:'domcontentloaded'});
+    await requested.promise;
+    await search.fill(term);
+    await search.press('Enter');
+  } finally { ready.resolve(); }
+  await expect(page.locator('#results')).toContainText('No matching platforms');
+  await expect(search).toHaveValue(term);
+  expect(documents).toHaveLength(1);
+  await expect(page.getByRole('button',{name:'Search',exact:true})).toBeEnabled();
+});

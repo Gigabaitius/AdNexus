@@ -80,7 +80,8 @@ export function mountCatalog(user) {
 
   async function search(page) {
     current?.abort();
-    current = new AbortController();
+    const request = new AbortController();
+    current = request;
     if (!page) {
       page = 1;
       filters = new URLSearchParams(new FormData(form));
@@ -95,8 +96,9 @@ export function mountCatalog(user) {
     list.replaceChildren();
     message.textContent = 'Searching…';
     try {
-      const response = await fetch('/api/platforms/search?' + params, { signal: current.signal });
+      const response = await fetch('/api/platforms/search?' + params, { signal: request.signal });
       const { data, pagination, error } = await response.json();
+      if (request !== current) return;
       if (!response.ok) throw new Error(response.status === 400 ? error : 'Could not load platforms. Please try again.');
       message.textContent = pagination.total + (pagination.total === 1 ? ' platform' : ' platforms');
       list.replaceChildren(...data.map(card));
@@ -104,7 +106,7 @@ export function mountCatalog(user) {
       paginate(list, pagination, search);
       updateSelection();
     } catch (error) {
-      if (error.name === 'AbortError') return;
+      if (request !== current || error.name === 'AbortError') return;
       list.replaceChildren();
       message.textContent = error.message;
     }
@@ -118,6 +120,9 @@ export function mountCatalog(user) {
     form.reset();
     search();
   });
+  // The form is visible before authentication and this module finish loading.
+  // Read any early input in the first search and prevent native form navigation.
+  for (const control of form.querySelectorAll('button')) control.disabled = false;
   updateSelection();
   search();
 }

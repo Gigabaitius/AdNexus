@@ -16,7 +16,8 @@ async function list(userId, { page, id, role, status, creative, publication: pub
   const conditions = [visible];
   if (id) conditions.push('b.id = ' + bind(id));
   if (role) conditions.push(role === 'advertiser' ? 'c.user_id = $1' : 'r.recipient_id = $1');
-  if (status) conditions.push(bookingState + ' = ' + bind(status));
+  const effectiveState = `CASE WHEN s.state='failed' THEN 'failed' ELSE ${bookingState} END`;
+  if (status) conditions.push(effectiveState + ' = ' + bind(status));
   if (creative) conditions.push("coalesce(ad.status, 'empty') = " + bind(creative));
   if (publicationStatus) conditions.push(publication.state + ' = ' + bind(publicationStatus));
   if (report) conditions.push(reports.state + ' = ' + bind(report));
@@ -37,7 +38,7 @@ async function list(userId, { page, id, role, status, creative, publication: pub
       s.state AS settlement_status, s.accepted_amount, to_char(s.due_on,'YYYY-MM-DD') AS settlement_due,
       t.response_days, t.correction_days, t.dispute_days, t.volume, t.platform_url, t.allow_reference, t.position_name,
       x.delay, x.kind AS execution_status, to_char(x.check_due, 'YYYY-MM-DD') AS check_due, t.proof_method, t.acceptance, t.material_days,
-      to_char(b.start_date - coalesce(t.material_days, 1), 'YYYY-MM-DD') AS material_due, ${bookingState} AS status, (${canChange}) AS editable,
+      to_char(b.start_date - coalesce(t.material_days, 1), 'YYYY-MM-DD') AS material_due, ${effectiveState} AS status, (${canChange}) AS editable,
       (${offer.tradable} AND c.deleted_at IS NULL) AS published, p.access_lost,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
       to_char(b.start_date, 'YYYY-MM-DD') AS start_date, to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
@@ -134,6 +135,7 @@ async function decide(userId, id, { change_id, decision }) {
           await database.run("UPDATE campaign_platforms SET status = 'cancelled' WHERE id = $1", [id]);
         } else {
           const end = await checkMove(row, change.start_date);
+          await calendar.releaseFailed(row.platform_id,change.start_date,end);
           await database.run('UPDATE campaign_platforms SET start_date = $2, end_date = $3 WHERE id = $1',
             [id, change.start_date, end]);
         }

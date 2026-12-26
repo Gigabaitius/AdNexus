@@ -1,0 +1,120 @@
+// Run separately from npm test. Requires pg_dump and pg_restore on PATH.
+// The source and destination are disposable databases created by this check.
+const assert = require('node:assert/strict');
+const { execFileSync, fork } = require('node:child_process');
+const { once } = require('node:events');
+const { Client } = require('pg');
+const { marketplace, password } = require('./marketplace');
+
+const pathFor = id => 'campaigns/bookings/'+id+'/creative';
+async function attachment(origin,id,token) {
+  const {api} = marketplace(origin);
+  const ad = (await api(pathFor(id),token)).data[0];
+  const response = await fetch(origin+'/api/'+pathFor(id)+'/files/'+ad.files[0].id,
+    {headers:{Authorization:'Bearer '+token}});
+  assert.equal(response.status,200);
+  return Buffer.from(await response.arrayBuffer()).toString('base64');
+}
+
+async function prepare(origin,db) {
+  const { reserve } = require('./reservations');
+  const { setWindow } = require('./publications');
+  const market = marketplace(origin);
+  const buyer = await market.member('Brand');
+  const host = await market.member('Publisher');
+  const site = await market.publish(host);
+  const active = await reserve(market.api,buyer,host,site,10,3);
+  const late = await reserve(market.api,buyer,host,site,20,3);
+  const buffer = await require('sharp')({create:{width:120,height:60,channels:3,background:'#274e81'}}).png().toBuffer();
+  const body = new FormData();
+  const ad = {revision:0,action:'submit',headline:'Travel',body:'City walks',cta:'Join',
+    landing_url:'https://example.com/guide',media:'replace'};
+  for (const [key,value] of Object.entries(ad)) body.append(key,value);
+  body.append('files',new Blob([buffer],{type:'image/png'}),'poster.png');
+  const saved = await fetch(origin+'/api/'+pathFor(active.id),{
+    method:'PUT',body,headers:{Authorization:'Bearer '+buyer.token}
+  });
+  assert.equal(saved.status,200);
+  await setWindow(db,late,-11,-10);
+  return {buyer:buyer.username,host:host.username,active,late,bytes:await attachment(origin,active.id,buyer.token)};
+}
+
+// A new Node process opens only the restored database. No original pool or in-memory state.
+async function resume({buyer,host,active,late,bytes}) {
+  assert.equal(process.env.NODE_ENV,'test');
+  assert.match(process.env.DB_NAME,/^adnexus_test_[0-9a-f]{20}_restored$/);
+  const {database} = require('../backend/config/database');
+  const {startServer} = require('../backend/server');
+  const deadlines = require('../backend/services/campaign/deadlines');
+  let server;
+  try {
+    server = await startServer(0,'127.0.0.1');
+    const origin = 'http://127.0.0.1:'+server.address().port;
+    const {api} = marketplace(origin);
+    await deadlines.run();
+    await deadlines.run();
+    const login = async usernameOrEmail => (await api('users/login',null,{usernameOrEmail,password})).accessToken;
+    const owner = await login(host);
+    const advertiser = await login(buyer);
+    assert.equal(await attachment(origin,active.id,owner),bytes);
+    const answer = () => api(pathFor(active.id)+'/review',owner,{revision:1,decision:'approved'});
+    assert.equal((await answer()).status,200);
+    assert.equal((await answer()).status,409);
+    const states = await api('campaigns/bookings?id='+active.id,advertiser);
+    assert.equal(states.data[0].creative_status,'approved');
+    const record = (await api('campaigns/settlement/'+late.id,advertiser)).data;
+    assert.equal(record.state,'disputed');
+    assert.equal(record.cases.length,1);
+    assert.equal(record.cases[0].opened_by,'system');
+    const notices = await database.all("SELECT user_id FROM notifications WHERE type='booking_dispute'");
+    assert.equal(notices.length,2);
+    assert.equal(new Set(notices.map(row=>row.user_id)).size,2);
+    const campaigns = (await api('campaigns/drafts',advertiser)).data;
+    assert.equal(campaigns.length,2);
+    for (const item of campaigns) assert.equal(item.budget_remaining,'59.75');
+    console.log('Verified attachment bytes, logins, continued approval, budgets, one dispute and two notices after restart.');
+  } finally {
+    if (server) await new Promise(resolve=>server.close(resolve));
+    await database.close();
+  }
+}
+
+async function check() {
+  const app = require('./app');
+  const source = process.env.DB_NAME;
+  assert.match(source,/^adnexus_test_[0-9a-f]{20}$/);
+  const target = source+'_restored';
+  const options = app.database.pool.options;
+  const admin = new Client({host:options.host,port:options.port,user:options.user,
+    password:options.password,database:'postgres',ssl:options.ssl});
+  const env = {...process.env,PGHOST:options.host,PGPORT:String(options.port),PGUSER:options.user,
+    PGPASSWORD:options.password||'',PGSSLMODE:options.ssl?'require':'disable'};
+  let created = false;
+  await admin.connect();
+  try {
+    const fixture = await prepare(await app.start(),app.database);
+    const dump = execFileSync('pg_dump',['-w','-Fc','-d',source],{env,maxBuffer:32*1024*1024});
+    await admin.query('CREATE DATABASE '+target+' TEMPLATE template0');
+    created = true;
+    execFileSync('pg_restore',['-w','--no-owner','--no-acl','--single-transaction','-d',target],{env,input:dump});
+    const child = fork(__filename,[],{env:{...process.env,DB_NAME:target}});
+    const exit = once(child,'exit');
+    child.send(fixture);
+    const [code] = await exit;
+    assert.equal(code,0,'Recovery check failed');
+  } finally {
+    try {
+      if (created) await admin.query('DROP DATABASE '+target);
+    } finally {
+      await admin.end();
+      await app.stop();
+    }
+  }
+}
+
+function fail(error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}
+if (process.send) process.once('message',fixture=>resume(fixture).catch(fail));
+else check().catch(fail);

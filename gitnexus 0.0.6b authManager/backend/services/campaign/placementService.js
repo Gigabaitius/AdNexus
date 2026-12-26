@@ -7,7 +7,7 @@ const notifications = require('../notification/notificationService');
 const offer = require('../../models/platform/publicOffer');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
 
-const { today } = require('./bookingScope');
+const { today, failed } = require('./bookingScope');
 const { available, withdrawable, requestTables } = require('./requestScope');
 const draftFields = `id, draft_version, title, description, objective, budget_total, currency, status,
   to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date`;
@@ -71,7 +71,8 @@ async function editDraft(userId, draftId, draft) {
 
 async function send(userId, { campaignId, draft_version, object_version, platforms, message }) {
   return database.withTransaction(async () => {
-    const draft = await database.get(`SELECT title, draft_version, currency, budget_total, end_date < ${today} AS expired
+    const draft = await database.get(`SELECT title, draft_version, currency, budget_total, end_date < ${today} AS expired,
+        to_char(start_date,'YYYY-MM-DD') AS first, to_char(end_date,'YYYY-MM-DD') AS last
       FROM campaigns WHERE ${ownDraft} AND id = $2 FOR UPDATE`, [userId, campaignId]);
     if (!draft) throw new NotFoundError('Campaign not found');
     if (draft.draft_version !== draft_version) throw conflict('Campaign changed. Reload before sending.');
@@ -82,9 +83,10 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
     const selected = new Map(platforms.map(item => [item.id, item]));
     const rows = await database.all(`SELECT p.id, p.user_id, p.name, ${offer.formatList} AS formats,
         pp.pricing_model, pp.currency, pp.minimum_budget, ${offer.rate} AS rate,
-        ${offer.period} AS price_period, ${offer.metric} AS metric, ${offer.metricRate} AS metric_rate
-      ${offer.joins} WHERE ${offer.tradable} AND p.id = ANY($1::int[])
-      ORDER BY p.id FOR SHARE OF p, pm, pp, af`, [[...selected.keys()]]);
+        ${offer.period} AS price_period, ${offer.metric} AS metric, ${offer.metricRate} AS metric_rate,
+        ${offer.bookingWindow}
+      ${offer.joins} JOIN platform_availability av ON av.platform_id=p.id WHERE ${offer.tradable} AND p.id = ANY($1::int[])
+      ORDER BY p.id FOR SHARE OF p, pm, pp, af, av`, [[...selected.keys()]]);
     if (rows.length !== platforms.length) throw conflict('A selected platform is no longer available');
     await offer.lockEligible([...selected.keys()]);
 
@@ -100,6 +102,11 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
           row.price_period !== (expected.period ?? null) || row.metric !== (expected.metric ?? null) ||
           Number(row.metric_rate) !== (expected.metricRate ?? 0)) {
         throw conflict('Terms changed for ' + row.name + '. Reload the page to review them.');
+      }
+      const start = draft.first > row.earliest_start ? draft.first : row.earliest_start;
+      const days = (Date.parse(draft.last) - Date.parse(start)) / 86400000 + 1;
+      if (row.required_days > Math.min(days,row.maximum_days)) {
+        throw conflict('No full booking period fits for ' + row.name + '. Check campaign dates and lead time.');
       }
       const result = await database.get(`INSERT INTO placement_requests
         (campaign_id, platform_id, recipient_id, ad_format, pricing_model, unit_price, currency, message,
@@ -137,6 +144,7 @@ async function list(userId, { box, page, id }) {
     r.closed_at IS NULL AND b.id IS NULL AND w.last_day >= ${today} AND r.status = 'accepted' AS can_close,
     (SELECT count(*)::int FROM placement_messages m WHERE m.request_id = r.id) AS message_count,
     CASE WHEN b.status = 'cancelled' THEN 'cancelled'
+      WHEN b.id IS NOT NULL AND ${failed} THEN 'failed'
       WHEN b.id IS NOT NULL THEN 'booked'
       WHEN r.closed_at IS NOT NULL THEN 'closed'
       WHEN r.status IN ('accepted','pending') AND (${available}) IS NOT TRUE THEN 'unavailable'
@@ -147,6 +155,8 @@ async function list(userId, { box, page, id }) {
       THEN 'Legacy request without a reviewed object. Start a new campaign to proceed.'
       WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND (u.status <> 'active' OR NOT u.email_verified)
       THEN 'Advertiser must restore account access and verify email.'
+      WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND (${withdrawable}) AND (${offer.published}) IS NOT TRUE
+      THEN 'Listing no longer published.'
       WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND (${withdrawable}) AND NOT ${offer.tradable}
       THEN CASE WHEN p.access_lost THEN 'Access lost. Independent review required.'
         WHEN p.orders_paused THEN 'New orders paused. Wait for the owner to resume.'

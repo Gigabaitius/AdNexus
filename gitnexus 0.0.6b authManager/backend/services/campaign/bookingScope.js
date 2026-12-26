@@ -5,6 +5,8 @@ const { database } = require('../../config/database');
 const today = "(now() AT TIME ZONE 'UTC')::date";
 const conflict = message => new AppError(message, 409);
 const undisputed = 'NOT EXISTS (SELECT FROM booking_disputes dispute WHERE dispute.booking_id=b.id)';
+// A ruling still open to appeal holds both the dates and the full price.
+const failed = "EXISTS (SELECT FROM booking_settlement final WHERE final.booking_id=b.id AND final.state='failed')";
 const canChange = `${undisputed} AND b.status = 'approved' AND (b.start_date > ${today} OR (
     NOT EXISTS (SELECT FROM booking_creatives bc WHERE bc.booking_id = b.id AND bc.status = 'approved')
     AND NOT EXISTS (SELECT FROM booking_publications bp WHERE bp.booking_id = b.id)))
@@ -45,4 +47,4 @@ async function lockParticipant(userId, bookingId, role) {
   return row;
 }
 
-module.exports = { undisputed, ensureUndisputed, lockParticipant, today, tables, visible, canChange, bookingState, creativeOpen, conflict };
+module.exports = { failed, undisputed, ensureUndisputed, lockParticipant, today, tables, visible, canChange, bookingState, creativeOpen, conflict };

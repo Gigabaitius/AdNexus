@@ -147,6 +147,11 @@ function problem(item, draft, user) {
   if (!draft) return '';
   if (draft.requested.includes(item.id)) return 'Already requested for this campaign.';
   if (item.pricing.currency !== draft.currency) return 'Select a campaign in ' + item.pricing.currency + '.';
+  const first = draft.start_date > item.earliest_start ? draft.start_date : item.earliest_start;
+  const days = (Date.parse(draft.end_date) - Date.parse(first)) / 86400000 + 1;
+  if (item.required_days > Math.min(days, item.maximum_days)) {
+    return 'No full booking period fits. Needs ' + item.required_days + ' days starting on or after ' + first + ' UTC.';
+  }
   if (item.pricing.minimum_budget > Number(draft.budget_total)) return 'Minimum budget is ' + item.pricing.minimum_budget + ' ' + draft.currency;
   return '';
 }
@@ -185,7 +190,7 @@ export function setupCampaigns(user) {
       const remaining = draft.budget_remaining ?? draft.budget_total;
       brief.append(element('p', 'Booked ' + booked + ' ' + draft.currency + ' · Remaining ' + remaining + ' ' + draft.currency, 'budget'));
       if (draft.settled_at) brief.append(element('strong', 'Campaign closed'));
-      if (draft.placements?.length) brief.append(campaignOutcomes(draft, load));
+      if (draft.placements?.length || draft.can_close) brief.append(campaignOutcomes(draft, load));
       if (draft.results) brief.append(campaignResults(draft.results));
       if (draft.description) brief.append(element('p', draft.description));
       if (draft.expired) brief.append(element('p', 'Campaign dates have passed. Create a new campaign.'));

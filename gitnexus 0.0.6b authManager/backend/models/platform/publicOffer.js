@@ -30,6 +30,14 @@ const rate = `CASE pp.pricing_model
     WHEN 'monthly' THEN pp.price_flat_monthly END END
 END`;
 
+// A first request must allow at least one full billing period, respecting lead time.
+// Specific blocked dates and competing bookings are checked when terms are proposed.
+const intervalDays = `CASE ${period} WHEN 'weekly' THEN 7 WHEN 'monthly' THEN 30 ELSE 1 END`;
+const bookingWindow = `
+  to_char((now() AT TIME ZONE 'UTC')::date + greatest(av.advance_booking_days,1), 'YYYY-MM-DD') AS earliest_start,
+  ceil(greatest(pp.minimum_duration_days,1)::numeric / (${intervalDays}))::int * (${intervalDays}) AS required_days,
+  least(av.max_booking_duration_days,366) AS maximum_days`;
+
 const joins = `FROM platforms p
   JOIN platform_moderation pm ON pm.platform_id = p.id
   JOIN platform_pricing pp ON pp.platform_id = p.id
@@ -53,4 +61,4 @@ async function lockEligible(ids) {
   if (rows.length !== ids.length) throw new AppError('Platform unavailable. Check ownership and order intake.', 409);
 }
 
-module.exports = { tradable, lockEligible, periodDays, fixedFields, metrics, priceFields, formats, formatList, rate, period, metric, metricRate, joins, published };
+module.exports = { bookingWindow, tradable, lockEligible, periodDays, fixedFields, metrics, priceFields, formats, formatList, rate, period, metric, metricRate, joins, published };
