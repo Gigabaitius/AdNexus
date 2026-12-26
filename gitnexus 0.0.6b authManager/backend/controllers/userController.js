@@ -141,6 +141,18 @@ class UserController {
         return res.status(HTTP_STATUS.FORBIDDEN).json({ error: 'Insufficient permissions' });
       }
 
+      if (updates.email) {
+        if (req.user.id !== userId) return res.status(403).json({ error: 'Change only your own email.' });
+        if (Object.keys(updates).length !== 2) return res.status(400).json({ error: 'Change your email separately.' });
+        const status = await accountAccess.requestEmailChange(userId, updates);
+        if (status === 'incorrect') return res.status(400).json({ error: 'Incorrect current password.' });
+        if (status === 'unchanged') return res.status(400).json({ error: 'Enter a different email address.' });
+        if (status === 'taken') return res.status(409).json({ error: 'Email unavailable.' });
+        if (status === 'limited') return res.status(429).json({ error: 'Email limit reached. Try again in an hour.' });
+        if (status !== 'sent') return res.status(503).json({ error: 'Delivery failed. Your email has not changed.' });
+        return res.status(202).json({ success: true, confirmationRequired: true });
+      }
+
       const updatedUser = await UserService.updateUser(userId, updates);
       res.json({
         message: 'User updated successfully',

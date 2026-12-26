@@ -8,6 +8,7 @@
     "migrate": "node backend/migrations/migrationRunner.js",
     "test:e2e": "playwright test",
     "test:recovery": "node testing/recovery.js",
+    "test:pilot": "node --test --test-concurrency=2 test/access.test.js test/settlement.test.js test/workflow.test.js test/workflowLimits.test.js && npm run test:recovery && playwright test --workers=1 access.spec.js pilot.spec.js",
     "test:all": "npm test && npm run test:e2e"
   },
   "keywords": [],
