@@ -18,6 +18,9 @@ export function obligations(terms) {
 }
 
 export function nextStep(item) {
+  if (item.availability?.conflicts.length) {
+    return element('p', 'Review the changed conditions before ' + item.negotiate_until + ' UTC.', 'notes');
+  }
   if (item.close_reason) return element('p', 'Closed without booking · ' + item.close_reason, 'notes');
   if (!['pending','accepted'].includes(item.status)) return document.createDocumentFragment();
   const offer = item.proposal;

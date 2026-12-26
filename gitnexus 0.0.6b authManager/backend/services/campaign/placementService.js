@@ -1,3 +1,4 @@
+const calendar = require('../platform/calendarService');
 const negotiation = require('./negotiation');
 const objects = require('./adObject');
 const { requireVerified } = require('../user/accountAccess');
@@ -69,6 +70,16 @@ async function editDraft(userId, draftId, draft) {
   });
 }
 
+async function preview(userId, draftId, { platforms, draft_version }) {
+  const draft = await database.get(`SELECT draft_version, to_char(start_date,'YYYY-MM-DD') AS start_date,
+      to_char(end_date,'YYYY-MM-DD') AS end_date
+    FROM campaigns WHERE ${ownDraft} AND id=$2`, [userId, draftId]);
+  if (!draft) throw new NotFoundError('Campaign not found');
+  if (draft_version && draft_version !== draft.draft_version) throw conflict('Campaign changed. Reload before sending.');
+  const options = await calendar.suggestions(platforms.map(platform_id => ({...draft, platform_id})));
+  return options.map((item, i) => ({id: platforms[i], ...item}));
+}
+
 async function send(userId, { campaignId, draft_version, object_version, platforms, message }) {
   return database.withTransaction(async () => {
     const draft = await database.get(`SELECT title, draft_version, currency, budget_total, end_date < ${today} AS expired,
@@ -83,15 +94,18 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
     const selected = new Map(platforms.map(item => [item.id, item]));
     const rows = await database.all(`SELECT p.id, p.user_id, p.name, ${offer.formatList} AS formats,
         pp.pricing_model, pp.currency, pp.minimum_budget, ${offer.rate} AS rate,
-        ${offer.period} AS price_period, ${offer.metric} AS metric, ${offer.metricRate} AS metric_rate,
-        ${offer.bookingWindow}
+        ${offer.period} AS price_period, ${offer.metric} AS metric, ${offer.metricRate} AS metric_rate
       ${offer.joins} JOIN platform_availability av ON av.platform_id=p.id WHERE ${offer.tradable} AND p.id = ANY($1::int[])
       ORDER BY p.id FOR SHARE OF p, pm, pp, af, av`, [[...selected.keys()]]);
     if (rows.length !== platforms.length) throw conflict('A selected platform is no longer available');
     await offer.lockEligible([...selected.keys()]);
 
+    // Read occupancy after the platform locks. A concurrent block or booking
+    // may have completed while this transaction was waiting.
+    const options = await calendar.suggestions(rows.map(row => ({platform_id: row.id,
+      start_date: draft.first, end_date: draft.last, price_period: row.price_period})));
     const requests = [];
-    for (const row of rows) {
+    for (const [i, row] of rows.entries()) {
       const expected = selected.get(row.id);
       if (row.user_id === userId) throw new ValidationError('You cannot request your own platform');
       if (row.currency !== draft.currency || Number(draft.budget_total) < Number(row.minimum_budget)) {
@@ -103,10 +117,11 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
           Number(row.metric_rate) !== (expected.metricRate ?? 0)) {
         throw conflict('Terms changed for ' + row.name + '. Reload the page to review them.');
       }
-      const start = draft.first > row.earliest_start ? draft.first : row.earliest_start;
-      const days = (Date.parse(draft.last) - Date.parse(start)) / 86400000 + 1;
-      if (row.required_days > Math.min(days,row.maximum_days)) {
-        throw conflict('No full booking period fits for ' + row.name + '. Check campaign dates and lead time.');
+      if (!options[i].slot) {
+        const { required_days, reason } = options[i];
+        if (reason === 'unavailable') throw conflict('Platform unavailable. Refresh your selection.');
+        throw conflict('No period of ' + required_days + ' consecutive days is available for ' + row.name +
+          '. Check dates or remove this platform. No requests sent.');
       }
       const result = await database.get(`INSERT INTO placement_requests
         (campaign_id, platform_id, recipient_id, ad_format, pricing_model, unit_price, currency, message,
@@ -125,7 +140,7 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
   });
 }
 
-async function list(userId, { box, page, id }) {
+async function list(userId, { box, page, id, material_days }) {
   await negotiation.expire(userId);
   const limit = 10;
   const participant = box === 'incoming' ? 'r.recipient_id = $1 AND p.user_id = $1' : 'c.user_id = $1';
@@ -176,6 +191,9 @@ async function list(userId, { box, page, id }) {
     LEFT JOIN campaign_platforms b ON b.placement_request_id = r.id
     WHERE ${filter} ORDER BY r.id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
   [...values, limit, (page - 1) * limit]);
+  const open = data.filter(row => row.status === 'accepted');
+  const options = await calendar.suggestions(open, material_days);
+  open.forEach((row, i) => { row.availability = options[i]; });
   if (box === 'incoming') await require('./reputation').attachAdvertisers(data);
   return { data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 }
@@ -214,4 +232,4 @@ async function withdraw(userId, requestId) {
   });
 }
 
-module.exports = { createDraft, editDraft, listDrafts, send, list, decide, withdraw };
+module.exports = { preview, createDraft, editDraft, listDrafts, send, list, decide, withdraw };
