@@ -125,6 +125,7 @@ export function mountDashboard(user) {
   document.querySelector('.avatar').textContent = user.username.slice(0, 2).toUpperCase();
   profileEditor(user);
   accountAccess(user);
+  emailChange(user);
   byId('reload-sessions').addEventListener('click', sessions);
 
   const showCalendar = setupPlacementCalendar();
@@ -218,5 +219,49 @@ function accountAccess(user) {
       location.replace('login.html');
     } catch (error) { fail(status, error); }
     finally { button.disabled = false; }
+  });
+}
+
+function emailChange(user) {
+  const form = byId('change-email');
+  const { currentPassword, code } = form.elements;
+  const toggle = byId('email-switch');
+  const submit = form.querySelector('[type=submit]');
+  const message = byId('change-email-result');
+  function mode(confirming) {
+    code.value = currentPassword.value = '';
+    currentPassword.parentElement.hidden = currentPassword.disabled = confirming;
+    code.parentElement.hidden = code.disabled = !confirming;
+    toggle.textContent = confirming ? 'Request another code' : 'I have a code';
+    submit.textContent = confirming ? 'Confirm new email' : 'Send code';
+    report(message, confirming ? 'Enter the latest code sent to the new address. It expires in 30 minutes.' : '');
+    if (confirming && form.elements.email.value) code.focus();
+    else form.elements.email.focus();
+  }
+  toggle.addEventListener('click', () => mode(code.disabled));
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const requesting = code.disabled;
+    const body = JSON.stringify(Object.fromEntries(new FormData(form)));
+    toggle.disabled = submit.disabled = true;
+    form.elements.email.readOnly = true;
+    report(message, requesting ? 'Sending…' : 'Confirming…');
+    try {
+      if (requesting) {
+        const response = await auth.fetch('/api/users/' + user.id, { method: 'PUT', body });
+        if (response.confirmationRequired) mode(true);
+      } else {
+        await auth.fetch('/api/users/confirm-email-change', { method: 'POST', body });
+        form.reset();
+        auth.endSession();
+        sessionStorage.setItem('adnexus.emailChanged', '1');
+        location.replace('login.html');
+      }
+    } catch (error) { fail(message, error); }
+    finally {
+      currentPassword.value = '';
+      toggle.disabled = submit.disabled = form.elements.email.readOnly = false;
+    }
   });
 }

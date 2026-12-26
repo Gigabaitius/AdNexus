@@ -49,6 +49,10 @@ async function resume({buyer,host,active,late,bytes}) {
   let server;
   try {
     server = await startServer(0,'127.0.0.1');
+    const { runMigrations } = require('../backend/migrations/migrationRunner');
+    await runMigrations();
+    const migration = await database.all("SELECT id FROM migrations WHERE filename='015_email_change.sql'");
+    assert.equal(migration.length,1);
     const origin = 'http://127.0.0.1:'+server.address().port;
     const {api} = marketplace(origin);
     await deadlines.run();
@@ -93,6 +97,18 @@ async function check() {
   await admin.connect();
   try {
     const fixture = await prepare(await app.start(),app.database);
+    // Reproduce the 014 verification constraint in the disposable source only.
+    // Keep the two live fixtures and their actual attachments through the upgrade.
+    await app.database.withTransaction(async () => {
+      const current = await app.database.get('SELECT current_database() AS name');
+      assert.equal(current.name,source);
+      await app.database.run(`ALTER TABLE user_verification_tokens
+        DROP CONSTRAINT user_verification_tokens_type_check,
+        ADD CONSTRAINT user_verification_tokens_type_check
+          CHECK (type IN ('email','phone','password_reset','api_activation'))`);
+      const removed = await app.database.run("DELETE FROM migrations WHERE filename='015_email_change.sql'");
+      assert.equal(removed.changes,1);
+    });
     const dump = execFileSync('pg_dump',['-w','-Fc','-d',source],{env,maxBuffer:32*1024*1024});
     await admin.query('CREATE DATABASE '+target+' TEMPLATE template0');
     created = true;

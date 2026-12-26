@@ -23,6 +23,12 @@ if (form) {
     form.before(info);
   }
   if (fromCatalog) document.querySelector('.panel a[href="register.html"], .panel a[href="login.html"]').search = '?platform=' + id;
+  if (form.dataset.auth === 'login' && sessionStorage.getItem('adnexus.emailChanged')) {
+    sessionStorage.removeItem('adnexus.emailChanged');
+    const info = document.createElement('p');
+    info.textContent = 'Email changed. Log in with your new email or username.';
+    form.before(info);
+  }
   const submit = form.querySelector('button');
   form.addEventListener('submit', async event => {
     event.preventDefault();

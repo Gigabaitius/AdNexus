@@ -50,4 +50,11 @@ async function deliver(to, subject, text) {
   await transport.sendMail(message);
 }
 
-module.exports = { send, deadline };
+function changeCode(to, code) {
+  return deliver(to, 'Confirm your new email address', [
+    'Enter this code in your AdNexus profile within 30 minutes.', '', code, '',
+    'If you did not request this change, ignore this email. Do not share the code.'
+  ].join('\n'));
+}
+
+module.exports = { send, deadline, changeCode };

@@ -256,3 +256,33 @@ test('released balance can fund another booking but closing a campaign prevents 
   assert.equal(fresh.status,404);
   assert.equal((await campaign(item)).budget_remaining,'45.00');
 });
+
+test('revoking the assigned appeal reviewer keeps the reserve until a new independent reviewer acts', async t => {
+  const item = await create();
+  const first = await dispute(item);
+  assert.equal((await rule(item, first.data.id)).status, 200);
+  const former = await market.member('Former');
+  const next = await market.member('Replacement');
+  const grant = (user, value) => database.run('UPDATE users SET is_moderator=$2 WHERE id=$1', [user.id, value]);
+  t.after(async () => { for (const user of [former, next, buyer, host]) await grant(user, 0); });
+  await grant(former, 1);
+  const appeal = await dispute(item, 'appeal', first.data.id, host);
+  const id = appeal.data.id;
+  const assigned = async () => (await database.get('SELECT assigned_to FROM booking_disputes WHERE id=$1', [id])).assigned_to;
+  assert.equal(await assigned(), former.id);
+  await grant(former, 0);
+  await grant(buyer, 1);
+  await grant(host, 1);
+  assert.equal((await rule(item, id, {}, former.token)).status, 403);
+  await sweep();
+  assert.equal(await assigned(), null);
+  assert.equal((await rule(item, id)).status, 404);
+  assert.equal((await campaign(item)).budget_remaining, '59.75');
+  await grant(next, 1);
+  await Promise.all([sweep(), sweep()]);
+  assert.equal(await assigned(), next.id);
+  assert.equal((await rule(item, id, {amount: 19.25}, next.token)).status, 200);
+  const result = await details(item);
+  assert.deepEqual(result.cases.map(c => c.amount), [12.35, 19.25]);
+  assert.equal((await campaign(item)).budget_remaining, '80.75');
+});

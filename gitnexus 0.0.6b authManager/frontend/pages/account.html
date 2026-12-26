@@ -100,6 +100,22 @@
               <button class="primary" type="submit">Save changes</button>
             </div>
           </form>
+          <details id="email-settings">
+            <summary>Change email</summary>
+            <p>Your current address stays active until you confirm the new one. Confirmation signs you out on all devices.</p>
+            <form method="post" id="change-email">
+              <div class="fields">
+                <label>New email address<input type="email" name="email" autocomplete="email" maxlength="255" required></label>
+                <label>Password for email change<input type="password" name="currentPassword" autocomplete="current-password" required></label>
+                <label hidden>Confirmation code<input name="code" autocomplete="one-time-code" maxlength="16" minlength="16" required disabled></label>
+              </div>
+              <div class="actions">
+                <button class="secondary" type="button" id="email-switch">I have a code</button>
+                <button class="primary" type="submit">Send code</button>
+              </div>
+              <p role="status" id="change-email-result"></p>
+            </form>
+          </details>
           <details id="password-settings">
             <summary>Change password</summary>
             <p>Use at least 8 characters with uppercase and lowercase letters, a number and a symbol (@$!%*?&amp;). You will be signed out on all devices.</p>
