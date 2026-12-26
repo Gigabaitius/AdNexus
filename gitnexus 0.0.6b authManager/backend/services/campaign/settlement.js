@@ -1,4 +1,5 @@
 const { database } = require('../../config/database');
+const sweepIds = require('./sweepIds');
 const notifications = require('../notification/notificationService');
 const { NotFoundError, ValidationError } = require('../../utils/errors');
 const { tables, visible, conflict, today } = require('./bookingScope');
@@ -149,13 +150,8 @@ async function queue(user, page) {
 }
 
 async function sweep() {
-  // Bound this pass even if new bookings arrive. Page by the immutable booking
-  // ID: a decision can remove a row, and an unassignable appeal can stay forever.
-  const { last } = await database.get('SELECT max(id) AS last FROM campaign_platforms');
-  const batchSize = 100;
-  let cursor = 0;
-  while (cursor < last) {
-    const rows = await database.all(`SELECT s.booking_id ${source}
+  return sweepIds('SELECT max(id) AS last FROM campaign_platforms',
+    (cursor, last, size) => database.all(`SELECT s.booking_id AS id ${source}
       LEFT JOIN booking_disputes current_case ON current_case.id=s.case_id
       LEFT JOIN booking_disputes original ON s.round=2 AND original.booking_id=b.id AND original.round=1
       WHERE b.id > $1 AND b.id <= $2 AND b.status='approved'
@@ -169,11 +165,8 @@ async function sweep() {
               WHERE ${eligible('c.user_id','r.recipient_id','original.assigned_to')}))
           )
         ))
-      ORDER BY b.id LIMIT $3`, [cursor,last,batchSize]);
-    for (const row of rows) await processBooking(row.booking_id);
-    if (rows.length < batchSize) break;
-    cursor = rows.at(-1).booking_id;
-  }
+      ORDER BY b.id LIMIT $3`, [cursor, last, size]),
+    row => processBooking(row.id));
 }
 
 async function processBooking(bookingId) {

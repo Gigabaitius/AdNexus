@@ -1,4 +1,5 @@
 const { database } = require('../../config/database');
+const sweepIds = require('./sweepIds');
 const notifications = require('../notification/notificationService');
 const { today, conflict } = require('./bookingScope');
 const { NotFoundError } = require('../../utils/errors');
@@ -64,22 +65,21 @@ async function close(user, id, { proposal_id, reason }) {
 
 // The periodic worker and an inbox refresh can race. Only the lock holder notifies.
 async function expire(participant = null) {
-  const candidates = await database.all(`SELECT r.id, c.user_id
+  return sweepIds('SELECT max(id) AS last FROM placement_requests',
+    (cursor, last, size) => database.all(`SELECT r.id, c.user_id
     FROM placement_requests r JOIN campaigns c ON c.id = r.campaign_id
     JOIN platforms p ON p.id = r.platform_id AND p.user_id = r.recipient_id
     JOIN negotiation_windows w ON w.request_id = r.id
-    WHERE r.status IN ('accepted','pending') AND r.closed_at IS NULL AND c.planning_only
+    WHERE r.id > $2 AND r.id <= $3 AND r.status IN ('accepted','pending') AND r.closed_at IS NULL AND c.planning_only
       AND ($1::int IS NULL OR $1 IN (r.recipient_id, c.user_id)) AND w.last_day < ${today}
       AND NOT EXISTS (SELECT FROM campaign_platforms WHERE placement_request_id = r.id)
-    ORDER BY r.id LIMIT 100`, [participant]);
-  for (const item of candidates) {
-    await database.withTransaction(async () => {
+    ORDER BY r.id LIMIT $4`, [participant, cursor, last, size]),
+    item => database.withTransaction(async () => {
       const row = await lock(item.user_id, item.id);
       if (row.expired && !row.booked && !row.closed_at && ['pending','accepted'].includes(row.status)) {
         await finish(row, null, deadlineReason);
       }
-    });
-  }
+    }));
 }
 
 module.exports = { message, close, expire };

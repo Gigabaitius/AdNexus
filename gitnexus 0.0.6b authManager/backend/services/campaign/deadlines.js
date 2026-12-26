@@ -24,53 +24,88 @@ const subjects = {
   publication_submit: 'Submit the publication link before the booking ends'
 };
 
-// Claim one current task per email. Never hold a transaction open across SMTP.
-// A failed or interrupted delivery is eligible for retry after the lease expires.
-async function claim() {
-  return database.get(`WITH next AS (
+// Take only task keys, never a batch of potentially stale addresses. The
+// dashboard can change while another participant's mail is in flight.
+async function sendReminders() {
+  const size = 50;
+  const { last } = await database.get('SELECT max(id) AS last FROM placement_requests');
+  if (!last) return;
+  let cursor = ['-infinity', 0, 0];
+  for (;;) {
+    const rows = await database.all(`SELECT d.request_id, d.user_id, d.action, d.revision,
+        to_char(d.due_on, 'YYYY-MM-DD') AS due
+      FROM (${reminders}) d
+      LEFT JOIN placement_reminders m USING (request_id, user_id, action, revision, due_on)
+      WHERE m.sent_at IS NULL AND (m.retry_at IS NULL OR m.retry_at <= now())
+        AND (d.due_on, d.request_id, d.user_id) > ($1::date, $2::int, $3::int)
+        AND d.request_id <= $4
+      ORDER BY d.due_on, d.request_id, d.user_id LIMIT $5`, [...cursor, last, size]);
+    for (const task of rows) await sendReminder(task);
+    if (rows.length < size) return;
+    const tail = rows.at(-1);
+    cursor = [tail.due, tail.request_id, tail.user_id];
+  }
+}
+
+// Re-read the current action and verified address as part of the claim. Two
+// workers can see the same page, but only one can acquire each five-minute lease.
+async function sendReminder(task) {
+  const key = [task.request_id, task.user_id, task.action, task.revision, task.due];
+  const row = await database.get(`WITH next AS (
     SELECT d.* FROM (${reminders}) d
-    LEFT JOIN placement_reminders m USING (request_id, user_id, action, revision, due_on)
-    WHERE m.sent_at IS NULL AND (m.retry_at IS NULL OR m.retry_at <= now())
-    ORDER BY d.due_on, d.request_id, d.user_id LIMIT 1
+    WHERE d.request_id=$1 AND d.user_id=$2 AND d.action=$3 AND d.revision=$4 AND d.due_on=$5
   ), claimed AS (
     INSERT INTO placement_reminders AS m (request_id, user_id, action, revision, due_on, retry_at)
       SELECT request_id, user_id, action, revision, due_on, now() + interval '5 minutes' FROM next
     ON CONFLICT (request_id, user_id, action, revision, due_on) DO UPDATE SET retry_at = excluded.retry_at
       WHERE m.sent_at IS NULL AND m.retry_at <= now()
-    RETURNING request_id
-  ) SELECT next.*, to_char(due_on, 'YYYY-MM-DD') AS due FROM next JOIN claimed USING (request_id)`);
-}
+    RETURNING retry_at::text AS lease
+  ) SELECT next.email, next.booking_id, next.role, claimed.lease FROM next CROSS JOIN claimed`, key);
+  if (!row) return;
+  const link = row.booking_id ? 'bookings/' + row.booking_id :
+    (row.role === 'advertiser' ? 'requests-sent/' : 'requests/') + task.request_id;
+  try {
+    await mail.deadline(row.email, subjects[task.action], task.due, link, key);
+  } catch {
+    logger.warn('Placement deadline email unavailable', { requestId: task.request_id });
+    return;
+  }
 
-async function run() {
-  await expire();
-  await require('./execution').sweep();
-  await require('./settlement').sweep();
-  if (!['smtp', 'file'].includes(process.env.MAIL_MODE)) return;
-  for (let count = 0; count < 50; count++) {
-    const row = await claim();
-    if (!row) return;
-    const link = row.booking_id ? 'bookings/' + row.booking_id :
-      (row.role === 'advertiser' ? 'requests-sent/' : 'requests/') + row.request_id;
-    try {
-      await mail.deadline(row.email, subjects[row.action], row.due, link);
-    } catch {
-      logger.warn('Placement deadline email unavailable', { requestId: row.request_id });
-      continue;
-    }
-    await database.run(`UPDATE placement_reminders SET sent_at = now()
-      WHERE request_id = $1 AND user_id = $2 AND action = $3 AND revision = $4 AND due_on = $5`,
-    [row.request_id, row.user_id, row.action, row.revision, row.due]);
+  // SMTP accepted the message. Retry just the receipt on a lost DB connection.
+  // Keep the full timestamp precision so a late worker cannot overwrite a newer lease.
+  const record = () => database.run(`UPDATE placement_reminders SET sent_at = now()
+    WHERE request_id=$1 AND user_id=$2 AND action=$3 AND revision=$4 AND due_on=$5
+      AND retry_at=$6 AND sent_at IS NULL`, [...key, row.lease]);
+  try { await record(); }
+  catch (error) {
+    logger.warn('Retrying deadline receipt', { requestId: task.request_id, code: error.code });
+    await record();
   }
 }
 
+// A slow SMTP relay must not hold up the next minute's decisions. Each server
+// has one sweep and one delivery loop at most. Other servers share the DB leases.
+async function run(state = {}) {
+  if (state.checking) return;
+  state.checking = true;
+  try {
+    await expire();
+    await require('./execution').sweep();
+    await require('./settlement').sweep();
+  } finally {
+    state.checking = false;
+  }
+  if (state.sending || !['smtp', 'file'].includes(process.env.MAIL_MODE)) return;
+  state.sending = true;
+  try { await sendReminders(); }
+  finally { state.sending = false; }
+}
+
 function start(server) {
-  let running = false;
+  const state = {};
   async function tick() {
-    if (running) return;
-    running = true;
-    try { await run(); }
+    try { await run(state); }
     catch (error) { logger.warn('Placement deadline check failed', { code: error.code }); }
-    finally { running = false; }
   }
   const timer = setInterval(tick, 60000);
   timer.unref();
