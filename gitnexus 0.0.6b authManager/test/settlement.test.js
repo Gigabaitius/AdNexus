@@ -263,7 +263,11 @@ test('revoking the assigned appeal reviewer keeps the reserve until a new indepe
   assert.equal((await rule(item, first.data.id)).status, 200);
   const former = await market.member('Former');
   const next = await market.member('Replacement');
-  const grant = (user, value) => database.run('UPDATE users SET is_moderator=$2 WHERE id=$1', [user.id, value]);
+  async function grant(user, value) {
+    const path = 'users/' + user.id + (value ? '/promote' : '/revoke');
+    const result = await api(path, admin, { role: 'moderator' });
+    assert.equal(result.status, 200, result.error);
+  }
   t.after(async () => { for (const user of [former, next, buyer, host]) await grant(user, 0); });
   await grant(former, 1);
   const appeal = await dispute(item, 'appeal', first.data.id, host);
