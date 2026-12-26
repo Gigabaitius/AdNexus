@@ -30,6 +30,10 @@ exports.draft = Joi.object({
 });
 
 exports.draftId = Joi.object({ draftId: id });
+exports.availability = Joi.object({
+  platforms: Joi.array().items(id).min(1).max(20).unique().required(),
+  draft_version: id.optional()
+});
 exports.edit = exports.draft.keys({ draft_version: id });
 exports.send = Joi.object({
   object_version: id,
@@ -123,6 +127,7 @@ exports.calendar = exports.month.keys({
 exports.block = Joi.object({ day: date, blocked: Joi.boolean().strict().required() });
 exports.decision = Joi.object({ status: Joi.string().valid('accepted', 'declined').required() });
 exports.inbox = Joi.object({
+  material_days: Joi.number().integer().min(1).max(90),
   id: id.optional(),
   box: Joi.string().valid('incoming', 'sent').required(),
   page

@@ -74,6 +74,11 @@ router.get('/drafts/:draftId/results.csv', ...resultFilters, async (req, res) =>
 router.get('/drafts', async (req, res) => {
   res.json({ success: true, data: await placements.listDrafts(req.user.id) });
 });
+router.post('/drafts/:draftId/availability', validate(schema.draftId, 'params'), validate(schema.availability),
+  async (req, res) => {
+    const data = await placements.preview(req.user.id, req.params.draftId, req.body);
+    res.set('Cache-Control', 'private, no-store').json({ success: true, data });
+  });
 router.post('/drafts', validate(schema.draft), async (req, res) => {
   res.status(201).json({ success: true, data: await placements.createDraft(req.user.id, req.body) });
 });

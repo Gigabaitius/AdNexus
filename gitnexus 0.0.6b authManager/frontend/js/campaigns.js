@@ -1,3 +1,4 @@
+import { periodHint } from './availability.js';
 import { objectSummary, objectEditor } from './adObjects.js';
 import { nextStep, closePanel } from './negotiation.js';
 import auth from './authManager.js';
@@ -56,7 +57,7 @@ function requestCard(item, incoming, decide, refresh) {
       button('Accept', () => decide(item.id, 'accepted'), 'primary'));
     card.append(row);
   }
-  if (item.status === 'accepted' || item.booking_id) card.append(bookingPanel(item, refresh));
+  if (item.status === 'accepted' || item.booking_id) card.append(bookingPanel(item, refresh, incoming));
   card.append(historyPanel(item.id, item));
   if (item.can_close) card.append(closePanel(item, refresh));
   return card;
@@ -147,11 +148,6 @@ function problem(item, draft, user) {
   if (!draft) return '';
   if (draft.requested.includes(item.id)) return 'Already requested for this campaign.';
   if (item.pricing.currency !== draft.currency) return 'Select a campaign in ' + item.pricing.currency + '.';
-  const first = draft.start_date > item.earliest_start ? draft.start_date : item.earliest_start;
-  const days = (Date.parse(draft.end_date) - Date.parse(first)) / 86400000 + 1;
-  if (item.required_days > Math.min(days, item.maximum_days)) {
-    return 'No full booking period fits. Needs ' + item.required_days + ' days starting on or after ' + first + ' UTC.';
-  }
   if (item.pricing.minimum_budget > Number(draft.budget_total)) return 'Minimum budget is ' + item.pricing.minimum_budget + ' ' + draft.currency;
   return '';
 }
@@ -170,9 +166,37 @@ export function setupCampaigns(user) {
   let catalog = new Map();
   let busy = false;
 
+  let generation = 0;
+  async function checkPeriods(draft, hints, blocked, version) {
+    try {
+      const { data } = await post('drafts/' + draft.id + '/availability', {
+        platforms: [...hints.keys()], draft_version: draft.draft_version
+      });
+      if (version !== generation) return;
+      for (const option of data) {
+        const hint = hints.get(option.id);
+        const reason = option.currency && option.currency !== draft.currency
+          ? 'Currency changed. Refresh the selection.'
+          : option.minimum_budget > Number(draft.budget_total)
+            ? 'Minimum budget is ' + option.minimum_budget + ' ' + option.currency : '';
+        const valid = option.slot && !reason;
+        if (!valid) blocked = true;
+        hint.className = valid ? 'notes' : 'issue';
+        hint.textContent = reason || periodHint(option);
+      }
+      byId('send').disabled = blocked || data.length !== hints.size;
+    } catch (error) {
+      if (version !== generation) return;
+      for (const hint of hints.values()) hint.textContent = 'Could not check dates. Try again.';
+      fail('send-status', error);
+    }
+  }
+
   const current = () => campaigns.find(item => item.id === Number(picker.value));
 
   function render() {
+    const version = ++generation;
+    const hints = new Map();
     const draft = editor.hidden ? current() : null;
     byId('new-campaign').hidden = !editor.hidden;
     byId('cancel-campaign').hidden = !campaigns.length;
@@ -223,12 +247,19 @@ export function setupCampaigns(user) {
         formats.set(id, select.value);
         select.addEventListener('change', () => formats.set(id, select.value));
         label.append(select);
+        if (draft && !draft.settled_at && !draft.expired) {
+          const hint = element('p', 'Checking available dates…', 'notes');
+          hint.setAttribute('role', 'status');
+          hints.set(id, hint);
+          card.append(hint);
+        }
         card.append(label);
       }
       chosen.append(card);
     }
     byId('send-panel').hidden = !draft || !!draft.settled_at || !ids.size;
-    byId('send').disabled = blocked || !draft || !ids.size;
+    byId('send').disabled = true;
+    if (hints.size) checkPeriods(draft, hints, blocked, version);
     byId('send').textContent = ids.size === 1 ? 'Send request' : 'Send ' + ids.size + ' requests';
   }
 
@@ -256,6 +287,7 @@ export function setupCampaigns(user) {
       const result = await action();
       status(statusId, result);
     } catch (error) {
+      if (statusId === 'send-status' && error.status === 409) render();
       fail(statusId, error);
     } finally {
       panel.inert = false;
@@ -279,6 +311,10 @@ export function setupCampaigns(user) {
     });
   }
 
+  byId('recheck-dates').addEventListener('click', () => {
+    status('send-status');
+    load();
+  });
   editor.addEventListener('input', () => status('campaign-status'));
   picker.addEventListener('change', () => {
     rememberCampaign(user, picker.value);
