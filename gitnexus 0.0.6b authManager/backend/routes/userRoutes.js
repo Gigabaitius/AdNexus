@@ -21,7 +21,7 @@ const {
   paginationSchema,
   loginSchema,
   forgotPasswordSchema,
-  resetPasswordSchema, verifyEmailSchema, changePasswordSchema,
+  resetPasswordSchema, verifyEmailSchema, confirmEmailChangeSchema, changePasswordSchema,
   twoFactorSchema,
   createApiKeySchema
 } = require('../validation/userSchemas');
@@ -89,6 +89,7 @@ router.post('/:id/revoke', requireAdmin, validate(revokeRoleSchema), UserControl
 router.get('/:id/stats', UserController.getUserStats);
 
 router.post('/:id/verify-email/send', limit(20), AuthController.sendVerificationEmail);
+router.post('/confirm-email-change', attempts(), validate(confirmEmailChangeSchema), AuthController.confirmEmailChange);
 router.post('/change-password', attempts(), validate(changePasswordSchema), AuthController.changePassword);
 
 // Two-factor authentication routes (not realised yet)

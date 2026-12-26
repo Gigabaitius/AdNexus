@@ -112,8 +112,10 @@ test('expired, suspended and changed-address accounts cannot use old mail links'
   const save = body => market.api('users/' + member.id, member.token, body, 'PUT');
   const email = unique('New') + '@example.com';
   assert.equal((await save({ email })).status, 400);
-  assert.equal((await save({ email, currentPassword: password })).message, 'User updated successfully');
-  assert.equal((await login(email)).user.email_verified, false);
+  assert.equal((await save({ email, currentPassword: password })).status, 202);
+  assert.equal((await login(email)).status, 401);
+  assert.equal((await confirmChange(member, email, codeFor(email))).status, 200);
+  assert.equal((await login(email)).user.email_verified, true);
   assert.equal((await reset(previous)).status, 400);
 });
 
@@ -171,6 +173,105 @@ test('an expired refresh session ends access without affecting a new login', asy
   assert.equal((await login(user.username)).status, 200);
 });
 
+const changeEmail = (user, email, currentPassword = password) =>
+  market.api('users/' + user.id, user.token, { email, currentPassword }, 'PUT');
+const confirmChange = (user, email, code) => post('confirm-email-change', { email, code }, user.token);
+const codeFor = email => mailbox.letters.findLast(letter => letter.to === email)?.text.match(/\b[A-F0-9]{16}\b/)?.[0];
+
+test('a failed delivery, typo and delayed code leave the old verified contact and booking intact', async t => {
+  const buyer = await market.member('Buyer');
+  const owner = await market.member('Owner');
+  const site = await market.publish(owner);
+  const booking = await require('../testing/reservations').reserve(market.api, buyer, owner, site);
+  const before = buyer.username + '@example.com';
+  const email = unique('Correct') + '@example.com';
+  const typo = unique('Typo') + '@example.com';
+  assert.equal((await changeEmail(buyer, email, 'wrong')).status, 400);
+  assert.equal(codeFor(email), undefined);
+  mailbox.reject = true;
+  t.after(() => { mailbox.reject = false; });
+  assert.equal((await changeEmail(buyer, email)).status, 503);
+  mailbox.reject = false;
+  assert.equal((await changeEmail(buyer, before)).status, 400);
+  assert.equal((await changeEmail(buyer, owner.username + '@example.com')).status, 409);
+  assert.equal((await changeEmail(buyer, typo)).status, 202);
+  const stale = codeFor(typo);
+  assert.ok(stale);
+  const next = await changeEmail(buyer, email);
+  assert.equal(next.status, 202);
+  const code = codeFor(email);
+  assert.ok(code && !JSON.stringify(next).includes(code));
+  assert.equal((await confirmChange(buyer, typo, stale)).status, 400);
+  assert.equal((await confirmChange(buyer, typo, code)).status, 400);
+  assert.equal((await confirmChange(owner, email, code)).status, 400);
+  const me = await market.api('users/me', buyer.token);
+  assert.equal(me.email, before);
+  assert.equal(me.email_verified, true);
+  const second = await login(before);
+  const results = await Promise.all([confirmChange(buyer, email, code), confirmChange(buyer, email, code)]);
+  assert.equal(results.filter(r => r.status === 200).length, 1);
+  assert.ok(results.every(r => [200,400,401].includes(r.status)));
+  assert.equal((await market.api('users/me', second.accessToken)).status, 401);
+  assert.equal((await market.api('users/me', buyer.token)).status, 401);
+  assert.equal((await login(before)).status, 401);
+  const restored = await login(email);
+  assert.equal(restored.user.id, buyer.id);
+  assert.equal(restored.user.email_verified, true);
+  const row = (await market.api('campaigns/bookings?id=' + booking.id, restored.accessToken)).data[0];
+  assert.equal(row.status, 'confirmed');
+  assert.equal(row.budget_remaining, '59.75');
+});
+
+test('expired codes, password recovery and the hourly limit preserve the original address', async () => {
+  const member = await market.member('Member');
+  const before = member.username + '@example.com';
+  const email = unique('New') + '@example.com';
+  assert.equal((await changeEmail(member,email)).status, 202);
+  await database.run("UPDATE user_verification_tokens SET expires_at=now() AT TIME ZONE 'UTC' WHERE user_id=$1 AND type='email_change'", [member.id]);
+  assert.equal((await confirmChange(member,email,codeFor(email))).status, 400);
+  assert.equal((await changeEmail(member,email)).status, 202);
+  const old = codeFor(email);
+  assert.equal((await reset(await recovery(before))).status, 200);
+  member.token = (await login(before, changed)).accessToken;
+  assert.equal((await confirmChange(member,email,old)).status, 400);
+  for (let i=0; i<3; i++) assert.equal((await changeEmail(member,email,changed)).status, 202);
+  const latest = codeFor(email);
+  assert.equal((await changeEmail(member,email,changed)).status, 429);
+  assert.equal((await confirmChange(member,email,latest)).status, 200);
+});
+
+test('two members confirming one address keep one owner and a usable account for the other', async () => {
+  const members = [await market.member('First'), await market.member('Second')];
+  const email = unique('Shared') + '@example.com';
+  const codes = [];
+  for (const member of members) {
+    assert.equal((await changeEmail(member,email)).status,202);
+    codes.push(codeFor(email));
+  }
+  const results = await Promise.all(members.map((member,i) => confirmChange(member,email,codes[i])));
+  assert.deepEqual(results.map(r => r.status).sort(),[200,409]);
+  const loser = results.findIndex(r => r.status === 409);
+  const me = await market.api('users/me',members[loser].token);
+  assert.equal(me.email,members[loser].username + '@example.com');
+  assert.equal(me.email_verified,true);
+  assert.equal((await login(email)).user.id,members[1-loser].id);
+});
+
+test('email confirmation rolls back the address and code when session closure fails', async t => {
+  const service = require('../backend/services/user/accountAccess');
+  const sessions = require('../backend/models/user/userRefreshTokenModel');
+  const user = await market.member('Rollback');
+  const email = unique('Retry') + '@example.com';
+  assert.equal((await changeEmail(user,email)).status,202);
+  const code = codeFor(email);
+  const fail = t.mock.method(sessions, 'revokeAllUserTokens', async () => { throw new Error('test interruption'); });
+  await assert.rejects(service.confirmEmailChange(user.id,{email,code}), /test interruption/);
+  fail.mock.restore();
+  assert.equal((await market.api('users/me',user.token)).email, user.username + '@example.com');
+  assert.equal((await confirmChange(user,email,code)).status,200);
+});
+
+// Run last because this deliberately exhausts the shared verification limit.
 test('throttling repeated failed confirmations leaves the login endpoint available', async () => {
   const user = await signup();
   const token = user.id + '.' + 'a'.repeat(64);
