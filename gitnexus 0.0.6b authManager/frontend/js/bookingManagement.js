@@ -111,7 +111,8 @@ function card(item, refresh, params, target) {
   summary.append(element('strong', dates(item)), element('strong', item.agreed_price + ' ' + item.currency));
   article.append(element('div', 'Booking #' + item.id + ' · ' + item.role, 'booking-ref'), top,
     element('p', facts.join(' · ')), summary);
-  article.append(obligations(item));
+  let terms = obligations(item);
+  article.append(terms);
   const deadline = element('p', null, 'notes booking-deadline');
   deadline.setAttribute('role', 'status');
   function showDeadline(current) {
@@ -169,7 +170,13 @@ function card(item, refresh, params, target) {
     if (params.has('publication') && params.get('publication') !== state) return refresh(notice);
     if (state === 'confirmed') report.reload();
   }, recover);
-  const creative = creativePanel(item, publication.reload, recover);
+  const creative = creativePanel(item, state => {
+    item.creative_status = state;
+    const updated = obligations(item);
+    terms.replaceWith(updated);
+    terms = updated;
+    if (state === 'approved') publication.reload();
+  }, recover);
   const panels = { creative, publication: publication.panel, report: report.panel };
   if (panels[target]) panels[target].open = true;
   article.append(message, creative, publication.panel, report.panel, settlement.panel,

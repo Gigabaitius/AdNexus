@@ -4,7 +4,8 @@ import { button, element } from './listing.js';
 export function obligations(terms) {
   const box = element('div', null, 'obligations');
   if (!terms.position_name) return box;
-  const late = terms.status === 'confirmed' && ['empty', 'draft', 'changes_requested'].includes(terms.creative_status)
+  const late = terms.status === 'confirmed' && terms.settlement_status === 'open' && !terms.review_pending
+    && ['empty', 'draft', 'changes_requested'].includes(terms.creative_status)
     && terms.material_due < new Date().toISOString().slice(0, 10);
   if (late) box.append(element('p', 'Material deadline missed. Send the ad before placement starts or agree on a date change.', 'notes'));
   if (terms.platform_url) box.append(element('p', 'Platform · ' + terms.platform_url));

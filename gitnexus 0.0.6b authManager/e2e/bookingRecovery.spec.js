@@ -170,3 +170,24 @@ test('opening a dispute after the other party shows the existing case and retain
   expect(outcome.data.cases[0].statements).toHaveLength(0);
   await fits(page);
 });
+
+test('late material can still be sent before placement and immediately transfers review to the owner', async ({page,baseURL}) => {
+  const {db,market,buyer,owner,api} = await pair(baseURL);
+  const item = await reserve(api,buyer,owner,await market.publish(owner),5,3,'native',{materialDays:3});
+  await setWindow(db,item,1,3);
+  const card = await open(page,buyer,item,'creative');
+  const late = card.getByText(/Material deadline missed/);
+  await expect(late).toBeVisible();
+  await card.getByLabel('Headline').fill('Walking guide');
+  await card.getByLabel('Ad text').fill('Explore the historic centre.');
+  await card.getByText('Save ad draft').click();
+  await expect(card.locator('.creative .ad-state')).toHaveText('Private draft');
+  await expect(late).toBeVisible();
+  await card.getByText('Send for review').click();
+  await expect(card.locator('.creative .ad-state')).toHaveText('In review');
+  await expect(late).toHaveCount(0);
+  const tasks = async user => (await api('campaigns/tasks',user.token)).data.map(t => t.action);
+  expect(await tasks(buyer)).toEqual([]);
+  expect(await tasks(owner)).toEqual(['creative_review']);
+  await fits(page);
+});
