@@ -28,10 +28,11 @@ function fail(id, error) {
   byId(id).scrollIntoView({ block: 'nearest' });
 }
 
-function requestCard(item, incoming, decide, refresh) {
+function requestCard(item, incoming, refresh, isCurrent, draft = {}) {
   const card = element('article', null, 'listing');
   const top = element('div', null, 'row');
-  top.append(element('h3', item.title), element('span', item.status, 'badge ' + item.status));
+  const badge = element('span', item.status, 'badge ' + item.status);
+  top.append(element('h3', item.title), badge);
   card.append(top, element('p', item.platform_name + ' · ' + dates(item), 'metrics'),
     element('p', terms(item)));
   if (item.ad_object) card.append(objectSummary(item.ad_object));
@@ -40,11 +41,66 @@ function requestCard(item, incoming, decide, refresh) {
   if (item.message) card.append(element('p', item.message, 'notes'));
   card.append(nextStep(item));
   if (item.unavailable_reason) card.append(element('p', item.unavailable_reason, 'notes'));
+  // Only refresh the affected card. A competing decision, or a lost response
+  // after committing, must never cause us to submit the decision a second time.
+  async function decide(row, value) {
+    row.replaceChildren(element('p', 'Checking request…'));
+    let confirmed = false;
+    const valid = () => card.isConnected && isCurrent();
+    function reenter() {
+      const section = incoming ? '#requests/' : '#requests-sent/';
+      sessionStorage.setItem('adnexus.resume', section + item.id);
+      location.replace('login.html');
+    }
+    const path = 'requests/' + item.id;
+    try {
+      if (value === 'withdrawn') await post(path + '/withdraw', {});
+      else await post(path, { status: value });
+      confirmed = true;
+    } catch (error) {
+      if (!valid()) return;
+      if (error.status === 401) return reenter();
+      // Even if the POST response was lost, read the current decision first.
+    }
+    if (valid()) await readStatus();
+
+    async function readStatus() {
+      row.replaceChildren(element('p', 'Checking request…'));
+      const query = new URLSearchParams({box: incoming ? 'incoming' : 'sent', id:item.id});
+      let current;
+      try {
+        const { data } = await auth.fetch(base + 'requests?' + query);
+        current = data[0];
+      } catch (error) {
+        if (!valid()) return;
+        if (error.status === 401) return reenter();
+        badge.textContent = 'Status unknown';
+        badge.className = 'badge';
+        row.replaceChildren(element('p', 'Could not check the current status.', 'error'),
+          button('Retry update', readStatus));
+        return;
+      }
+      if (!valid()) return;
+      if (!current) {
+        card.replaceChildren(element('p','Request not found.'));
+        return;
+      }
+      const updated = requestCard(current, incoming, refresh, isCurrent, draft);
+      card.replaceWith(updated);
+      const pending = current.status === 'pending';
+      const note = pending ? 'No decision recorded. The request is still pending. Try again.' :
+        confirmed && value === current.status ? 'Request ' + value :
+        'The current request status is ' + current.status + '.';
+      status('request-status', note, pending);
+      if (!confirmed) updated.firstElementChild.after(element('p', note, pending ? 'error' : 'notes'));
+    }
+  }
+
   if (!incoming && item.can_withdraw) {
     const row = element('div', null, 'listing-actions');
     const withdraw = button('Withdraw request', () => {
       const cancel = button('Keep request', () => row.replaceChildren(withdraw));
-      const confirm = button('Confirm withdrawal', () => decide(item.id, 'withdrawn'), 'secondary danger');
+      const confirm = button('Confirm withdrawal', () => decide(row, 'withdrawn'), 'secondary danger');
       row.replaceChildren(element('p', 'You cannot resend this request for the same campaign.'), cancel, confirm);
       cancel.focus();
     });
@@ -53,12 +109,12 @@ function requestCard(item, incoming, decide, refresh) {
   }
   if (incoming && item.status === 'pending') {
     const row = element('div', null, 'listing-actions');
-    row.append(button('Decline', () => decide(item.id, 'declined')),
-      button('Accept', () => decide(item.id, 'accepted'), 'primary'));
+    row.append(button('Decline', () => decide(row, 'declined')),
+      button('Accept', () => decide(row, 'accepted'), 'primary'));
     card.append(row);
   }
   if (item.status === 'accepted' || item.booking_id) card.append(bookingPanel(item, refresh, incoming));
-  card.append(historyPanel(item.id, item));
+  card.append(historyPanel(item.id, item, draft));
   if (item.can_close) card.append(closePanel(item, refresh));
   return card;
 }
@@ -71,35 +127,27 @@ function setupInbox() {
   let requestId;
   let generation = 0;
 
-  async function load(page = 1, decision) {
+  async function load(page = 1) {
     const version = ++generation;
     const controls = document.querySelectorAll('#requests button');
     for (const control of controls) control.disabled = true;
     for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.box === box));
     status('request-status', 'Loading…');
     try {
-      if (decision) {
-        const path = 'requests/' + decision.id;
-        if (decision.value === 'withdrawn') await post(path + '/withdraw', {});
-        else await post(path, { status: decision.value });
-        if (version !== generation) return;
-        notice = 'Request ' + decision.value;
-      }
       const query = new URLSearchParams({ box, page });
       if (requestId) query.set('id', requestId);
       const result = await auth.fetch(base + 'requests?' + query);
       if (version !== generation) return;
-      const decide = (id, value) => load(page, { id, value });
-      list.replaceChildren(...result.data.map(item => requestCard(item, box === 'incoming', decide, () => {
-        if (version === generation) return load(page);
-      })));
+      const isCurrent = () => version === generation;
+      const refresh = () => { if (isCurrent()) return load(page); };
+      list.replaceChildren(...result.data.map(item => requestCard(item, box === 'incoming', refresh, isCurrent)));
       if (!result.data.length) {
         list.append(element('p', requestId ? 'Request not found.' : 'No ' + box + ' requests yet.', 'empty'));
       }
       if (requestId && result.data[0]?.status === 'accepted' && !result.data[0].proposal) {
         list.querySelector('.booking details').open = true;
       }
-      if (requestId && !decision && !byId('requests').hidden) {
+      if (requestId && !byId('requests').hidden) {
         const heading = list.querySelector('h3');
         if (heading) {
           heading.tabIndex = -1;
