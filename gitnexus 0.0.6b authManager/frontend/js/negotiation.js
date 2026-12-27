@@ -4,10 +4,14 @@ import { button, element } from './listing.js';
 export function obligations(terms) {
   const box = element('div', null, 'obligations');
   if (!terms.position_name) return box;
-  const late = terms.status === 'confirmed' && terms.settlement_status === 'open' && !terms.review_pending
+  const late = !terms.access_lost && terms.status === 'confirmed' && terms.settlement_status === 'open' && !terms.review_pending
     && ['empty', 'draft', 'changes_requested'].includes(terms.creative_status)
     && terms.material_due < new Date().toISOString().slice(0, 10);
-  if (late) box.append(element('p', 'Material deadline missed. Send the ad before placement starts or agree on a date change.', 'notes'));
+  if (late) {
+    const next = terms.role === 'publisher' ? 'Waiting for the advertiser to send the ad.' : 'Send the ad before placement starts.';
+    box.append(element('p', 'Material deadline missed. ' + next +
+      (terms.can_reschedule ? ' You can agree on new dates.' : ''), 'notes'));
+  }
   if (terms.platform_url) box.append(element('p', 'Platform · ' + terms.platform_url));
   box.append(element('strong', terms.position_name),
     element('p', 'Advertiser sends materials by ' + terms.material_due + ' UTC · ' + terms.material_days + (terms.material_days === 1 ? ' day' : ' days') + ' before placement'),

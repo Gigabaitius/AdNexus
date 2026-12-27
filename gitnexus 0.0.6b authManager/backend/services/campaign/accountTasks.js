@@ -3,6 +3,7 @@ const { available, requestTables } = require('./requestScope');
 const { tables, visible, today, creativeOpen, canChange, reviewPending } = require('./bookingScope');
 const publication = require('./publicationScope');
 const reports = require('./reportScope');
+const changes = require('./changeWindow');
 
 const participantRole = "CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END";
 
@@ -20,14 +21,21 @@ const requests = `SELECT r.id AS request_id, NULL::int AS booking_id, c.title, p
 // Use the same visibility, locks and effective states as the corresponding forms.
 // A pending change blocks ad work for both parties until a decision is made.
 const bookings = `SELECT r.id AS request_id, b.id AS booking_id, c.title, p.name AS platform_name,
-    ${participantRole} AS role, b.start_date, b.end_date, x.check_due, s.due_on AS settlement_due, b.start_date - coalesce(terms.material_days, 1) AS material_due,
+    ${participantRole} AS role, b.start_date, b.end_date, x.check_due, s.due_on AS settlement_due, b.start_date - coalesce(t.material_days, 1) AS material_due,
+    window_rules.respond_by, change_window.due_on AS change_due,
     CASE
       WHEN s.state <> 'open' OR ${reviewPending} THEN NULL
       WHEN ch.status = 'pending' AND (${canChange}) THEN
-        CASE WHEN ch.author_id <> $1 THEN 'change_' || ch.kind END
+        CASE WHEN move.blocked_reason IS NOT NULL THEN
+          CASE WHEN ch.author_id=$1 THEN 'change_withdraw' ELSE 'change_decline' END
+          WHEN ch.author_id <> $1 THEN 'change_' || ch.kind END
       WHEN x.kind IN ('issue','reply') AND x.actor_id <> $1 THEN 'publication_respond'
+      WHEN p.access_lost AND coalesce(proof.status,'') NOT IN ('submitted','confirmed')
+        AND coalesce(x.kind,'') NOT IN ('issue','reply','escalated') THEN
+        CASE WHEN (${canChange}) THEN 'change_access' ELSE 'publication_access' END
       WHEN x.delay IN ('material_late','review_late','change_pending') AND b.start_date <= ${today}
-        AND x.kind IS DISTINCT FROM 'escalated' AND (${canChange}) THEN 'change_recover'
+        AND x.kind IS DISTINCT FROM 'escalated' AND (${canChange}) THEN
+        CASE WHEN change_window.can_reschedule THEN 'change_recover' ELSE 'change_cancel_only' END
       WHEN x.delay = 'proof_late' AND coalesce(x.kind,'') NOT IN ('escalated','assessment','issue','reply','resolved') THEN 'publication_missing'
       WHEN c.user_id = $1 AND x.check_due <= ${today}
         AND coalesce(x.kind,'') NOT IN ('issue','reply','escalated') THEN 'publication_check'
@@ -48,7 +56,7 @@ const bookings = `SELECT r.id AS request_id, b.id AS booking_id, c.title, p.name
       WHEN states.publication = 'submitted' THEN 'publication_review'
       WHEN states.report = 'submitted' THEN 'report_review'
     END AS action
-  ${tables} JOIN booking_execution x ON x.booking_id = b.id JOIN placement_proposals terms ON terms.id = b.proposal_id ${publication.joins} ${reports.join}
+  ${tables} JOIN booking_execution x ON x.booking_id = b.id JOIN placement_proposals t ON t.id = b.proposal_id ${publication.joins} ${reports.join} ${changes.joins}
   CROSS JOIN LATERAL (
     SELECT ${publication.state} AS publication, ${reports.state} AS report
   ) states
@@ -67,9 +75,11 @@ const actions = `WITH requests AS (${requests}), bookings AS (${bookings}),
       UNION ALL
       SELECT request_id, booking_id, title, platform_name, role, action,
         CASE WHEN action = 'publication_check' THEN check_due
-          WHEN action = 'change_recover' OR (action LIKE 'change_%' AND start_date <= ${today}) THEN NULL
+          WHEN action IN ('change_reschedule','change_cancel') THEN change_due
+          WHEN action IN ('change_recover','change_cancel_only','publication_access') THEN settlement_due
+          WHEN action IN ('change_access','change_withdraw','change_decline') THEN respond_by
           WHEN action IN ('creative_prepare','creative_finish','creative_revise') THEN material_due
-          WHEN split_part(action, '_', 1) IN ('change','creative') THEN start_date - 1
+          WHEN action = 'creative_review' THEN start_date - 1
           WHEN action = 'publication_submit' THEN end_date
           WHEN action IN ('publication_review','publication_revise','report_review','report_revise','report_submit') THEN settlement_due END
       FROM bookings WHERE action IS NOT NULL

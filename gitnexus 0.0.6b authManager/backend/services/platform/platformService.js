@@ -430,6 +430,7 @@ class PlatformService {
       }
       if (action === 'report_loss') {
         if (row.access_lost) throw new BusinessError('Loss already reported');
+        await database.run('INSERT INTO platform_access_interruptions(platform_id) VALUES ($1)', [platformId]);
         await database.run(`UPDATE platform_verification SET verification_status = 'failed',
           ownership_verified = false, verification_code = NULL, challenge_id = NULL, expires_at = NULL,
           proof_submitted_at = NULL, proof_expires_at = NULL, verification_level = 0, renewal_method = NULL,

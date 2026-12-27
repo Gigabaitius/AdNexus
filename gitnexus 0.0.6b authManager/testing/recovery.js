@@ -52,9 +52,10 @@ async function resume({buyer,host,active,late,bytes}) {
     const { runMigrations } = require('../backend/migrations/migrationRunner');
     await runMigrations();
     const migrations = await database.all(`SELECT filename FROM migrations
-      WHERE filename IN ('015_email_change.sql','016_dispute_assignments.sql') ORDER BY filename`);
-    assert.deepEqual(migrations.map(row=>row.filename),['015_email_change.sql','016_dispute_assignments.sql']);
+      WHERE filename IN ('015_email_change.sql','016_dispute_assignments.sql','017_platform_access_interruptions.sql') ORDER BY filename`);
+    assert.deepEqual(migrations.map(row=>row.filename),['015_email_change.sql','016_dispute_assignments.sql','017_platform_access_interruptions.sql']);
     assert.equal((await database.all('SELECT id FROM dispute_assignments')).length,0);
+    assert.deepEqual(await database.all('SELECT on_time_material FROM placement_facts'),[]);
     const origin = 'http://127.0.0.1:'+server.address().port;
     const {api} = marketplace(origin);
     await deadlines.run();
@@ -109,11 +110,13 @@ async function check() {
         ADD CONSTRAINT user_verification_tokens_type_check
           CHECK (type IN ('email','phone','password_reset','api_activation'))`);
       const removed = await app.database.run(`DELETE FROM migrations
-        WHERE filename IN ('015_email_change.sql','016_dispute_assignments.sql')`);
-      assert.equal(removed.changes,2);
+        WHERE filename IN ('015_email_change.sql','016_dispute_assignments.sql','017_platform_access_interruptions.sql')`);
+      assert.equal(removed.changes,3);
     });
-    // Exclude the new journal and its sequence to simulate a pre-016 backup.
-    const dump = execFileSync('pg_dump',['-w','-Fc','--exclude-table=public.dispute_assignments*','-d',source],{env,maxBuffer:32*1024*1024});
+    // Omit both new journals, their sequences and the dependent view rebuilt by 017.
+    const dump = execFileSync('pg_dump',['-w','-Fc','--exclude-table=public.dispute_assignments*',
+      '--exclude-table=public.platform_access_interruptions*','--exclude-table=public.placement_facts',
+      '-d',source],{env,maxBuffer:32*1024*1024});
     await admin.query('CREATE DATABASE '+target+' TEMPLATE template0');
     created = true;
     execFileSync('pg_restore',['-w','--no-owner','--no-acl','--single-transaction','-d',target],{env,input:dump});

@@ -33,7 +33,7 @@ const tables = `FROM campaign_platforms b
 const visible = `c.planning_only AND p.user_id = r.recipient_id
   AND $1 IN (c.user_id, r.recipient_id)`;
 
-const creativeOpen = `${undisputed} AND b.status = 'approved' AND b.start_date > ${today}
+const creativeOpen = `${undisputed} AND NOT p.access_lost AND b.status = 'approved' AND b.start_date > ${today}
   AND b.actual_start_date IS NULL AND p.deleted_at IS NULL AND c.deleted_at IS NULL`;
 
 async function ensureUndisputed(id) {

@@ -8,7 +8,7 @@ const media = require('./creativeMedia');
 async function context(userId, id, action) {
   // Lock the same booking as a move or cancellation. Recheck after multipart parsing.
   const row = await database.get(`SELECT b.id, b.ad_format, ${objects.snapshot} AS ad_object, c.title, p.name, c.user_id AS advertiser,
-      r.recipient_id AS publisher, (${creativeOpen}) AS open
+      r.recipient_id AS publisher, p.access_lost, (${creativeOpen}) AS open
     ${tables} WHERE ${visible} AND b.id = $2
     ${action ? 'FOR UPDATE OF c, p, b' : ''}`, [userId, id]);
   if (!row) throw new NotFoundError('Booking not found');
@@ -16,7 +16,8 @@ async function context(userId, id, action) {
   if (action && action !== row.role) throw new AuthorizationError('This action belongs to the other party');
   if (action) await require('./bookingScope').ensureUndisputed(id);
   const change = await database.get(`SELECT 1 FROM booking_changes WHERE booking_id = $1 AND status = 'pending'`, [id]);
-  row.locked = !row.open ? 'Creative editing is closed for this booking.'
+  row.locked = row.access_lost ? 'The publisher reported lost access. Ad work is paused until independent verification.'
+    : !row.open ? 'Creative editing is closed for this booking.'
     : change ? 'Resolve the pending booking change before editing or reviewing the ad.' : null;
   if (action && row.locked) throw conflict(row.locked);
   return row;

@@ -87,7 +87,7 @@ test('an unresolved change cannot be approved or advertised once independent rev
   const change = await api(path+'/changes',buyer.token,{kind:'cancel',previous_id:null});
   assert.equal(change.status,201);
   await setWindow(database,item,-11,-7);
-  assert.deepEqual(await tasks(host),[['change_cancel',null]]);
+  assert.deepEqual(await tasks(host),[['change_cancel',day(0)]]);
   await setWindow(database,item,-11,-8);
   assert.equal((await api(path+'/decision',host.token,{change_id:change.data.id,decision:'approved'})).status,409);
   assert.deepEqual(await tasks(host),[]);

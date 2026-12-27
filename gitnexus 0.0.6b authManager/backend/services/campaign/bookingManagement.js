@@ -8,6 +8,7 @@ const { NotFoundError, ValidationError } = require('../../utils/errors');
 
 const { tables, visible, canChange, bookingState, conflict, settlementTiming } = require('./bookingScope');
 const publication = require('./publicationScope');
+const changes = require('./changeWindow');
 const reports = require('./reportScope');
 
 async function list(userId, { page, id, role, status, creative, publication: publicationStatus, report, from, to }) {
@@ -24,7 +25,7 @@ async function list(userId, { page, id, role, status, creative, publication: pub
   if (from) conditions.push('b.end_date >= ' + bind(from));
   if (to) conditions.push('b.start_date <= ' + bind(to));
   const source = `${tables} JOIN placement_proposals t ON t.id = b.proposal_id
-    JOIN booking_execution x ON x.booking_id = b.id ${publication.joins} ${reports.join}
+    JOIN booking_execution x ON x.booking_id = b.id ${publication.joins} ${reports.join} ${changes.joins}
     WHERE ${conditions.join(' AND ')}`;
   const limit = 10;
   const { total } = await database.get(`SELECT count(*)::int AS total ${source}`, values);
@@ -39,13 +40,18 @@ async function list(userId, { page, id, role, status, creative, publication: pub
       t.response_days, t.correction_days, t.dispute_days, t.volume, t.platform_url, t.allow_reference, t.position_name,
       x.delay, x.kind AS execution_status, to_char(x.check_due, 'YYYY-MM-DD') AS check_due, t.proof_method, t.acceptance, t.material_days,
       to_char(b.start_date - coalesce(t.material_days, 1), 'YYYY-MM-DD') AS material_due, ${effectiveState} AS status, (${canChange}) AS editable,
-      (${offer.tradable} AND c.deleted_at IS NULL) AS published, p.access_lost,
+      window_rules.published, p.access_lost,
+      ((${canChange}) AND change_window.can_reschedule) AS can_reschedule,
+      to_char(move.first_start,'YYYY-MM-DD') AS move_from,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
       to_char(b.start_date, 'YYYY-MM-DD') AS start_date, to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
-      b.end_date - b.start_date + 1 AS duration, ch.id AS latest_id, ch.status AS latest_change_status,
+      b.end_date - b.start_date + 1 AS duration, ch.id AS latest_id,
+      CASE WHEN ch.status='pending' AND s.state='open' AND b.start_date<=s.today AND ad.status='approved'
+        THEN 'expired' ELSE ch.status END AS latest_change_status,
       CASE WHEN ch.status = 'pending' AND (${canChange}) THEN json_build_object(
         'id', ch.id, 'kind', ch.kind, 'mine', ch.author_id = $1, 'note', ch.note,
-        'start_date', ch.start_date, 'end_date', ch.end_date) END AS pending,
+        'start_date', ch.start_date, 'end_date', ch.end_date,
+        'blocked_reason',move.blocked_reason,'due_on',change_window.due_on) END AS pending,
       CASE WHEN c.user_id = $1 THEN (SELECT budget_remaining FROM campaign_budget_summary
         WHERE campaign_id = c.id) END AS budget_remaining
     ${source}

@@ -8,6 +8,11 @@ const labels = {
   terms_review: 'Review proposed terms',
   terms_revise: 'Suggest new dates',
   change_recover: 'Agree on new dates or cancellation',
+  change_cancel_only: 'Review cancellation options',
+  change_access: 'Review booking after loss of platform access',
+  publication_access: 'Review placement after loss of platform access',
+  change_decline: 'Review blocked date change',
+  change_withdraw: 'Review your blocked date change',
   publication_check: 'Recheck live placement',
   publication_respond: 'Respond to placement problem',
   publication_missing: 'Review missing publication evidence',
@@ -41,7 +46,8 @@ function task(item, today) {
   const link = element('a', null, 'task-link');
   const buyer = item.role === 'advertiser';
   const folder = buyer ? '#requests-sent/' : '#requests/';
-  const stage = ['publication_respond', 'publication_missing', 'publication_check'].includes(item.action) ? 'execution' : item.stage;
+  const stage = item.action === 'publication_access' ? 'settlement' :
+    ['publication_respond', 'publication_missing', 'publication_check'].includes(item.action) ? 'execution' : item.stage;
   link.href = item.booking_id ? '#bookings/' + item.booking_id + '/' + stage : folder + item.request_id;
   const ref = item.booking_id ? 'Booking #' + item.booking_id : 'Request #' + item.request_id;
   const meta = element('span', null, 'task-meta');

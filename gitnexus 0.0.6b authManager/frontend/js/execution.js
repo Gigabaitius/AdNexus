@@ -40,7 +40,9 @@ export function executionPanel(item, open, refresh, reviewer = false, recover) {
       if (result.delay) {
         box.append(element('p', labels[result.delay], 'notes'));
         if (item.editable && !item.pending) {
-          box.append(element('p', 'Use Request a change to agree on new dates or cancellation. The budget stays reserved until approval.'));
+          box.append(element('p',item.can_reschedule
+            ? 'Use Request a change to agree on new dates or cancellation. A move keeps the budget reserved.'
+            : 'Use Request a change to agree on cancellation. The budget stays reserved until approval.'));
         }
       }
       if (!result.frozen && result.check_due) box.append(element('p', 'Advertiser check by ' + result.check_due +
