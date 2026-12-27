@@ -398,7 +398,21 @@
           <h3 class="proof-title">Advertising objects</h3>
           <p>Check the destination in an isolated browser. Do not sign in or download anything. Confirm client authority independently.</p>
           <p role="status" id="object-review-status"></p><div id="object-queue"></div>
+          <div id="assignment-queue" hidden>
+            <h3 class="proof-title">Disputes needing attention</h3>
+            <p>Cases you participate in are excluded. An overdue case may also be waiting for a reviewer.</p>
+            <label>Filter dispute assignments
+              <select>
+                <option value="all">All flagged cases</option>
+                <option value="unassigned">Without an active reviewer</option>
+                <option value="overdue">Overdue</option>
+              </select>
+            </label>
+            <p role="status" tabindex="-1"></p>
+            <div class="assignment-list"></div>
+          </div>
           <h3 class="proof-title">Settlement disputes</h3>
+          <p role="status" id="dispute-update"></p>
           <div id="dispute-queue"></div>
           <h3 class="proof-title">Placement reviews</h3>
           <div id="feedback-queue"></div>

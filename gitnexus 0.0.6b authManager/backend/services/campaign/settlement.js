@@ -1,5 +1,7 @@
 const { database } = require('../../config/database');
 const sweepIds = require('./sweepIds');
+const assignments = require('./disputeAssignments');
+const { activeReviewer, eligible, assign } = assignments;
 const notifications = require('../notification/notificationService');
 const { NotFoundError, ValidationError } = require('../../utils/errors');
 const { tables, visible, conflict, today, reviewPending } = require('./bookingScope');
@@ -33,18 +35,11 @@ async function notify(row, title) {
   }
 }
 
-const activeReviewer = "u.status='active' AND (u.is_moderator=1 OR u.is_admin=1)";
-const eligible = (buyer, publisher, excluded) => `${activeReviewer}
-  AND u.id NOT IN (${buyer},${publisher}) AND u.id IS DISTINCT FROM ${excluded}`;
-
-async function assign(row, caseId, exclude) {
-  const reviewer = await database.get(`SELECT u.id FROM users u WHERE ${eligible('$1','$2','$3::int')}
-    ORDER BY (SELECT count(*) FROM booking_disputes d WHERE d.assigned_to = u.id AND d.ruled_at IS NULL), u.id
-    LIMIT 1 FOR SHARE OF u`, [row.advertiser, row.publisher, exclude]);
-  if (!reviewer) return;
-  await database.run('UPDATE booking_disputes SET assigned_to = $1 WHERE id = $2', [reviewer.id, caseId]);
-  await notifications.send(reviewer.id, 'dispute_assigned', 'Placement dispute assigned',
-    'Booking #' + row.id, 'review');
+async function transfer(user, id, input) {
+  return database.withTransaction(async () => {
+    const row = await lock(user,id,false);
+    return assignments.transfer(user,row,input);
+  });
 }
 
 async function open(row, user, reason) {
@@ -68,7 +63,7 @@ async function open(row, user, reason) {
         FROM booking_changes ch WHERE booking_id=b.id))
     ${tables} JOIN placement_proposals t ON t.id=b.proposal_id WHERE b.id=$1 RETURNING id, round`,
   [row.id, round, user, reason]);
-  await assign(row, result.id, row.assigned_to);
+  await assign(row, result.id, row.assigned_to, { initial:true });
   await notify(row, !user ? 'Deadline missed. Independent review opened' :
     round === 2 ? 'Appeal opened' : 'Placement dispute opened');
   return result;
@@ -104,6 +99,16 @@ async function rule(user, id, input) {
     if (!['disputed','appeal'].includes(row.state) || row.case_id !== input.case_id) {
       throw conflict('Decision already recorded');
     }
+    // A case can return to the same person. A pre-transfer form would still
+    // have the right case and user IDs, so check the assignment as well.
+    const reviewer = await database.get(`SELECT ${assignments.revision('$2')} AS revision,
+        EXISTS (SELECT FROM dispute_assignments WHERE case_id=$2 AND previous_id=$1) AS returning
+      FROM users u WHERE u.id=$1 AND ${activeReviewer} FOR SHARE OF u`,[user,row.case_id]);
+    if (!reviewer) throw new NotFoundError('Review not found');
+    // Older clients may omit the revision on a first assignment only.
+    if ((reviewer.returning || input.revision !== undefined) && reviewer.revision !== input.revision) {
+      throw conflict('Assignment changed. Review the current case before deciding.');
+    }
     const { outcome, amount, fault, note } = input;
     const full = Number(row.agreed_price);
     if (outcome === 'fulfilled' && (!row.ended || amount !== full || fault !== 'none') ||
@@ -124,6 +129,7 @@ async function rule(user, id, input) {
 async function read(user, id, reviewer = false) {
   const access = reviewer ? 's.assigned_to=$1 AND $1 NOT IN (c.user_id,r.recipient_id)' : visible;
   const data = await database.get(`SELECT ${rowFields}, c.title, p.name,
+    ${reviewer ? assignments.revision('s.case_id') + ' AS revision,' : ''}
     (s.state='open' AND s.today <= s.dispute_until) AS can_open,
     coalesce((SELECT json_agg(json_build_object('id',d.id,'round',d.round,'reason',d.reason,
       'opened_at',d.opened_at,'opened_by',CASE WHEN d.opened_by IS NULL THEN 'system'
@@ -183,7 +189,6 @@ async function processBooking(bookingId) {
       if (!active) {
         const first = row.round === 2 && await database.get(
           'SELECT assigned_to FROM booking_disputes WHERE booking_id=$1 AND round=1', [bookingId]);
-        if (row.assigned_to != null) await database.run('UPDATE booking_disputes SET assigned_to=NULL WHERE id=$1',[row.case_id]);
         await assign(row, row.case_id, row.round === 2 ? first.assigned_to : null);
       }
       if (row.overdue) {
@@ -218,4 +223,4 @@ async function closeCampaign(user, id) {
   });
 }
 
-module.exports = { read, submit, queue, rule, sweep, closable, closeCampaign };
+module.exports = { read, submit, queue, rule, attention: assignments.attention, transfer, sweep, closable, closeCampaign };

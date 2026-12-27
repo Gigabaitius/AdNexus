@@ -51,8 +51,10 @@ async function resume({buyer,host,active,late,bytes}) {
     server = await startServer(0,'127.0.0.1');
     const { runMigrations } = require('../backend/migrations/migrationRunner');
     await runMigrations();
-    const migration = await database.all("SELECT id FROM migrations WHERE filename='015_email_change.sql'");
-    assert.equal(migration.length,1);
+    const migrations = await database.all(`SELECT filename FROM migrations
+      WHERE filename IN ('015_email_change.sql','016_dispute_assignments.sql') ORDER BY filename`);
+    assert.deepEqual(migrations.map(row=>row.filename),['015_email_change.sql','016_dispute_assignments.sql']);
+    assert.equal((await database.all('SELECT id FROM dispute_assignments')).length,0);
     const origin = 'http://127.0.0.1:'+server.address().port;
     const {api} = marketplace(origin);
     await deadlines.run();
@@ -106,10 +108,12 @@ async function check() {
         DROP CONSTRAINT user_verification_tokens_type_check,
         ADD CONSTRAINT user_verification_tokens_type_check
           CHECK (type IN ('email','phone','password_reset','api_activation'))`);
-      const removed = await app.database.run("DELETE FROM migrations WHERE filename='015_email_change.sql'");
-      assert.equal(removed.changes,1);
+      const removed = await app.database.run(`DELETE FROM migrations
+        WHERE filename IN ('015_email_change.sql','016_dispute_assignments.sql')`);
+      assert.equal(removed.changes,2);
     });
-    const dump = execFileSync('pg_dump',['-w','-Fc','-d',source],{env,maxBuffer:32*1024*1024});
+    // Exclude the new journal and its sequence to simulate a pre-016 backup.
+    const dump = execFileSync('pg_dump',['-w','-Fc','--exclude-table=public.dispute_assignments*','-d',source],{env,maxBuffer:32*1024*1024});
     await admin.query('CREATE DATABASE '+target+' TEMPLATE template0');
     created = true;
     execFileSync('pg_restore',['-w','--no-owner','--no-acl','--single-transaction','-d',target],{env,input:dump});

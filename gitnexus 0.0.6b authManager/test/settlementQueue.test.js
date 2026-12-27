@@ -1,7 +1,7 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
-const { marketplace, day } = require('../testing/marketplace');
+const { marketplace, day, password } = require('../testing/marketplace');
 const { sweep } = require('../backend/services/campaign/settlement');
 
 after(stop);
@@ -64,6 +64,18 @@ test('100 appeals without an independent reviewer cannot block the next eligible
     WHERE round=2 AND assigned_to IS NULL AND ruled_at IS NULL`);
   assert.equal((await pending()).total,100);
 
+  const token = (await market.api('users/login',null,{usernameOrEmail:'DemoAdmin',password})).accessToken;
+  const attention = query => market.api('campaigns/settlement/attention?' + query,token);
+  const page = await attention('page=11');
+  assert.deepEqual(page.counts,{total:101,unassigned:100,overdue:101});
+  assert.equal(page.pagination.totalPages,11);
+  assert.deepEqual(page.data.map(r=>r.booking_id),[last]);
+  const filtered = await attention('filter=unassigned&page=11');
+  assert.equal(filtered.pagination.totalPages,10);
+  assert.equal(filtered.pagination.total,100);
+  assert.deepEqual(filtered.data,[]);
+  assert.deepEqual(filtered.counts,page.counts);
+
   // Nothing can be assigned yet. A retry must neither settle nor warn twice.
   await sweep();
   const reserved = await database.get(`SELECT count(*)::int AS total FROM booking_settlement
@@ -73,6 +85,10 @@ test('100 appeals without an independent reviewer cannot block the next eligible
   await database.run('UPDATE users SET is_moderator=1 WHERE id=$1',[other.id]);
   await Promise.all([sweep(),sweep()]);
   assert.equal((await pending()).total,0);
+  const allLate = await attention('filter=overdue');
+  assert.deepEqual(allLate.counts,{total:101,unassigned:0,overdue:101});
+  assert.equal(allLate.data.length,10);
+  assert.equal(allLate.pagination.total,101);
   const appeals = await database.get(`SELECT count(*)::int AS total FROM booking_disputes
     WHERE round=2 AND assigned_to=$1 AND ruled_at IS NULL AND accepted_amount IS NULL`,[other.id]);
   assert.equal(appeals.total,100);

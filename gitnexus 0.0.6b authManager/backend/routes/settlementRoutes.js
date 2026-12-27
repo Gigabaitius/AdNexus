@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const Joi = require('joi');
-const { requireRole } = require('../middleware/authMiddleware');
+const { requireRole, requireAdmin } = require('../middleware/authMiddleware');
 const validate = require('../middleware/validate');
 const { plain } = require('../validation/contentFields');
 const { id } = require('../validation/bookingReviewSchemas');
@@ -10,11 +10,16 @@ const settlement = require('../services/campaign/settlement');
 const reviewer = requireRole(['admin','moderator']);
 const params = validate(bookingId, 'params');
 const note = plain(1500).required();
+const attention = history.keys({ filter: Joi.string().valid('all','unassigned','overdue').default('all') });
+const revision = Joi.number().integer().strict().min(0).max(2147483647);
+const transfer = Joi.object({
+  case_id: id.strict(), revision: revision.required()
+}).prefs({stripUnknown:false});
 const statement = Joi.object({
   case_id: id.allow(null), action: Joi.string().valid('open','statement','appeal').required(), note
 });
 const decision = Joi.object({
-  case_id: id, note, outcome: Joi.string().valid('fulfilled','partial','failed').required(),
+  case_id: id, revision, note, outcome: Joi.string().valid('fulfilled','partial','failed').required(),
   amount: Joi.number().strict().precision(2).min(0).max(99999999.99).required(),
   fault: Joi.string().valid('none','unknown','publisher','advertiser','both').required()
 });
@@ -25,6 +30,12 @@ router.use((req,res,next) => {
 });
 router.post('/campaigns/:draftId/close', validate(draftId,'params'), async (req,res) => {
   res.json({ success: true, data: await settlement.closeCampaign(req.user.id, req.params.draftId) });
+});
+router.get('/attention', requireAdmin, validate(attention,'query'), async (req,res) => {
+  res.json({ success:true, ...await settlement.attention(req.user.id,req.query) });
+});
+router.post('/attention/:bookingId', requireAdmin, params, validate(transfer), async (req,res) => {
+  res.json({ success:true, data:await settlement.transfer(req.user.id,req.params.bookingId,req.body) });
 });
 router.get('/reviews', reviewer, validate(history,'query'), async (req,res) => {
   res.json({ success: true, ...await settlement.queue(req.user.id, req.query.page) });

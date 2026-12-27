@@ -1,6 +1,7 @@
 import { calendar } from './calendar.js';
 import { loadFeedbackQueue } from './reputation.js';
 import { loadDisputes } from './settlement.js';
+import { setupAssignments } from './disputeAssignments.js';
 import { loadReviews } from './execution.js';
 import { loadObjects } from './adObjects.js';
 import auth from './authManager.js';
@@ -252,7 +253,8 @@ function loadReview(page = 1) {
   });
 }
 
-export function setupPlatforms() {
+export function setupPlatforms(admin) {
+  const attention = setupAssignments(admin, () => loadDisputes(1,attention,true));
   add.addEventListener('click', () => edit());
   byId('cancel-draft').addEventListener('click', closeEditor);
   function refreshReview() {
@@ -260,7 +262,8 @@ export function setupPlatforms() {
     loadProofQueue();
     loadObjects();
     loadReviews();
-    loadDisputes();
+    attention();
+    loadDisputes(1,attention);
     loadFeedbackQueue();
   }
   byId('review-refresh').addEventListener('click', refreshReview);

@@ -112,7 +112,7 @@ function formFor(data, reviewer, save) {
     event.preventDefault();
     if (send.disabled) return;
     send.disabled = true;
-    const values = reviewer ? { outcome: outcome.value, amount: amount.valueAsNumber, fault: fault.value } : { action };
+    const values = reviewer ? { revision: data.revision, outcome: outcome.value, amount: amount.valueAsNumber, fault: fault.value } : { action };
     try { await save({ ...values, case_id: data.case_id, note: note.value.trim() }); }
     finally { send.disabled = false; }
   });
@@ -150,6 +150,10 @@ export function settlementPanel(item, refresh, reviewer = false, recover) {
           await auth.fetch(url,{ method:'POST', body: JSON.stringify(body) });
           await refresh('Settlement updated');
         } catch (error) {
+          if (reviewer && [403,404,409].includes(error.status)) {
+            content.replaceChildren();
+            return refresh('Review changed. Check your current assignments before deciding.');
+          }
           if (!await recover?.(error, 'settlement')) message.textContent = error.message;
         }
       });
@@ -160,22 +164,43 @@ export function settlementPanel(item, refresh, reviewer = false, recover) {
   return { panel, load };
 }
 
-export async function loadDisputes(page = 1) {
+let disputeGeneration = 0;
+export async function loadDisputes(page, refreshAssignments, preserve = false) {
+  const version = ++disputeGeneration;
+  const load = number => loadDisputes(number,refreshAssignments);
+  const updated = notice => {
+    document.getElementById('dispute-update').textContent = notice;
+    refreshAssignments();
+    return loadDisputes(page,refreshAssignments,true);
+  };
   const list = document.getElementById('dispute-queue');
   try {
     const result = await auth.fetch(base + 'reviews?page=' + page);
-    if (!result.data.length && page > 1) return loadDisputes(page-1);
+    if (version !== disputeGeneration) return;
+    if (!result.data.length && page > 1) return load(page-1);
+    // Keep unsent decisions on unrelated cases when an assignment changes.
+    const drafts = new Map();
+    if (preserve) for (const card of list.querySelectorAll('article[data-case]')) {
+      if (card.querySelector('form')) drafts.set(Number(card.dataset.case),card);
+    }
     list.replaceChildren();
     for (const row of result.data) {
+      if (drafts.has(row.case_id)) {
+        list.append(drafts.get(row.case_id));
+        continue;
+      }
       const card = element('article', null, 'listing');
+      card.dataset.case = row.case_id;
       card.append(element('h4','Booking #' + row.booking_id + ' · ' + row.title + ' · ' + row.name),
         element('p','Decide by ' + row.due_on + ' UTC' + (row.overdue ? ' · Overdue' : '')),
-        settlementPanel({ ...row,id: row.booking_id }, () => loadDisputes(page), true).panel);
+        settlementPanel({ ...row,id: row.booking_id }, updated, true).panel);
       list.append(card);
     }
     if (!result.data.length) list.append(element('p','No disputes assigned to you.', 'empty'));
-    paginate(list,result.pagination,loadDisputes);
-  } catch (error) { list.textContent = error.message; }
+    paginate(list,result.pagination,load);
+  } catch (error) {
+    if (version === disputeGeneration) list.textContent = error.message;
+  }
 }
 
 export function campaignOutcomes(draft, refresh) {

@@ -130,7 +130,7 @@ export function mountDashboard(user) {
 
   const showCalendar = setupPlacementCalendar();
   const showTasks = setupTasks();
-  const showPlatforms = setupPlatforms();
+  const showPlatforms = setupPlatforms(user.is_admin);
   const showCampaigns = setupCampaigns(user);
   const showBookings = setupBookings();
   const notifications = setupNotifications();
