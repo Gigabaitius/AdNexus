@@ -1,4 +1,6 @@
 const { database } = require('../../config/database');
+const { lockCampaign } = require('./requestScope');
+const { hold } = require('./adReviewScope');
 const { today } = require('./bookingScope');
 const calendar = require('../platform/calendarService');
 const notifications = require('../notification/notificationService');
@@ -29,18 +31,20 @@ function calculate(request, days, volume) {
 async function current(userId, requestId, revision) {
   // Lock the campaign before the platform, as in request submission. Re-read totals
   // and inventory in subsequent statements after any concurrent writer commits.
+  await lockCampaign(requestId, userId);
   const row = await database.get(`SELECT r.*, c.user_id AS advertiser, c.title, p.name, p.url AS platform_url, p.reputation_version,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
       (${offer.tradable} AND r.closed_at IS NULL AND r.object_version IS NOT NULL AND c.deleted_at IS NULL AND c.settled_at IS NULL AND c.planning_only) AS available
     FROM placement_requests r JOIN campaigns c ON c.id = r.campaign_id
     JOIN platforms p ON p.id = r.platform_id JOIN platform_moderation pm ON pm.platform_id = p.id
     WHERE r.id = $1 AND r.recipient_id = p.user_id AND $2 IN (r.recipient_id, c.user_id)
-    FOR UPDATE OF c, p, r FOR SHARE OF pm`, [requestId, userId]);
+    FOR UPDATE OF p, r FOR SHARE OF pm`, [requestId, userId]);
   if (!row) throw new NotFoundError('Request not found');
   if (row.status !== 'accepted' || !row.available) throw conflict('Request is unavailable for booking');
   await offer.lockEligible([row.platform_id]);
   const authorized = await database.get(`SELECT 1 FROM users buyer
     JOIN campaign_ad_objects obj ON obj.campaign_id = $2 AND obj.version = $3
+      AND ${hold('obj.campaign_id','obj.version')} IS NULL
     WHERE buyer.id = $1 AND buyer.email_verified AND buyer.status = 'active' AND obj.status = 'approved'
     FOR SHARE OF buyer, obj`, [row.advertiser, row.campaign_id, row.object_version]);
   if (!authorized) throw conflict('Check advertiser access and object approval');

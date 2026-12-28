@@ -42,7 +42,11 @@ test('client representative corrects private proof and an independent reviewer c
   await fits(page);
   await logout();
   await review();
+  await expect(card).not.toContainText('Mandate 42');
+  await card.getByText('View private evidence').click();
   await expect(card).toContainText('Mandate 42');
+  await card.getByText('Hide evidence').click();
+  await expect(card).not.toContainText('Mandate 42');
   await expect(card).toContainText('v2');
   await expect(card).toContainText('No matching DNS proof');
   await card.getByLabel('The public page opens').check();

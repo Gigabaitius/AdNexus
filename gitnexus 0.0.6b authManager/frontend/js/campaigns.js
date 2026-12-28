@@ -1,4 +1,5 @@
 import { periodHint } from './availability.js';
+import { reportPage } from './adPageReviews.js';
 import { objectSummary, objectEditor } from './adObjects.js';
 import { nextStep, closePanel } from './negotiation.js';
 import auth from './authManager.js';
@@ -36,7 +37,8 @@ function requestCard(item, incoming, refresh, isCurrent, draft = {}) {
   card.append(top, element('p', item.platform_name + ' · ' + dates(item), 'metrics'),
     element('p', terms(item)));
   if (item.requested_url && !item.booking_id) card.append(element('p', 'Requested platform · ' + item.requested_url));
-  if (item.ad_object) card.append(objectSummary(item.ad_object));
+  if (item.ad_object) card.append(objectSummary(item.ad_object, !!item.booking_id));
+  if (incoming && item.can_report_page) card.append(reportPage(item.id, item.ad_object.version, refresh));
   if (incoming) card.append(element('p', 'From ' + item.advertiser), reputationSummary(item.advertiser_reputation,true));
   if (item.description) card.append(element('p', item.description));
   if (item.message) card.append(element('p', item.message, 'notes'));
@@ -269,7 +271,7 @@ export function setupCampaigns(user) {
       if (draft.expired) brief.append(element('p', 'Campaign dates have passed. Create a new campaign.'));
     }
     chosen.replaceChildren();
-    let blocked = !!draft?.settled_at || !!draft?.expired || draft?.ad_object?.status !== 'approved';
+    let blocked = !!draft?.settled_at || !!draft?.expired || draft?.ad_object?.status !== 'approved' || !!draft?.ad_object?.page_review;
     if (!ids.size) chosen.append(element('p', 'Choose one or more platforms in the catalog.', 'empty'));
     for (const id of ids) {
       const item = catalog.get(id);

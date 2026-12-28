@@ -3,6 +3,7 @@ import { loadFeedbackQueue } from './reputation.js';
 import { loadDisputes } from './settlement.js';
 import { setupAssignments } from './disputeAssignments.js';
 import { loadReviews } from './execution.js';
+import { loadPageReports } from './adPageReviews.js';
 import { loadObjects } from './adObjects.js';
 import auth from './authManager.js';
 import { ownershipPanel, loadProofQueue } from './ownership.js';
@@ -261,6 +262,7 @@ export function setupPlatforms(admin) {
     loadReview();
     loadProofQueue();
     loadObjects();
+    loadPageReports();
     loadReviews();
     attention();
     loadDisputes(1,attention);

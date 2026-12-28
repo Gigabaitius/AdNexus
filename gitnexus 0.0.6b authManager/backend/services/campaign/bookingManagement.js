@@ -3,6 +3,7 @@ const execution = require('./execution');
 const calendar = require('../platform/calendarService');
 const notifications = require('../notification/notificationService');
 const objects = require('./adObject');
+const { canReport } = require('./adReviewScope');
 const offer = require('../../models/platform/publicOffer');
 const { NotFoundError, ValidationError } = require('../../utils/errors');
 
@@ -29,7 +30,8 @@ async function list(userId, { page, id, role, status, creative, publication: pub
     WHERE ${conditions.join(' AND ')}`;
   const limit = 10;
   const { total } = await database.get(`SELECT count(*)::int AS total ${source}`, values);
-  const data = await database.all(`SELECT b.id, r.id AS request_id, ${objects.snapshot} AS ad_object, c.title, p.name AS platform_name,
+  const data = await database.all(`SELECT b.id, r.id AS request_id, ${objects.snapshot} AS ad_object,
+      (${canReport}) IS TRUE AS can_report_page, c.title, p.name AS platform_name,
       CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END AS role,
       coalesce(ad.status, 'empty') AS creative_status, ${publication.state} AS publication_status,
       ${reports.state} AS report_status,

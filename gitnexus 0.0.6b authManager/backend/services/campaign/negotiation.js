@@ -3,19 +3,20 @@ const sweepIds = require('./sweepIds');
 const notifications = require('../notification/notificationService');
 const { today, conflict } = require('./bookingScope');
 const { NotFoundError } = require('../../utils/errors');
-const { discussable } = require('./requestScope');
+const { discussable, lockCampaign } = require('./requestScope');
 
 const deadlineReason = 'No time remains for a placement within the campaign dates.';
 const link = (row, user) => (row.advertiser === user ? 'requests-sent/' : 'requests/') + row.id;
 
 // Re-read the booking and most recent offer after acquiring the same locks as book().
 async function lock(user, id) {
+  await lockCampaign(id, user);
   const row = await database.get(`SELECT r.id, r.status, r.closed_at, r.recipient_id, (${discussable}) AS discuss,
       c.user_id AS advertiser, c.title, p.name
     FROM placement_requests r JOIN campaigns c ON c.id = r.campaign_id
     JOIN platforms p ON p.id = r.platform_id
     WHERE r.id = $1 AND c.planning_only
-      AND (c.user_id = $2 OR (r.recipient_id = $2 AND p.user_id = $2)) FOR UPDATE OF c, p, r`, [id, user]);
+      AND (c.user_id = $2 OR (r.recipient_id = $2 AND p.user_id = $2)) FOR UPDATE OF p, r`, [id, user]);
   if (!row) throw new NotFoundError('Request not found');
   const state = await database.get(`SELECT w.proposal_id, w.last_day < ${today} AS expired,
     EXISTS (SELECT FROM campaign_platforms WHERE placement_request_id = $1) AS booked

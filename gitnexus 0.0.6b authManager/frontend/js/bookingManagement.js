@@ -2,6 +2,7 @@ import { feedbackPanel } from './reputation.js';
 import { bookingRecovery } from './bookingRecovery.js';
 import { settlementPanel, deadlineNotice } from './settlement.js';
 import { executionPanel } from './execution.js';
+import { reportPage } from './adPageReviews.js';
 import { objectSummary } from './adObjects.js';
 import { obligations } from './negotiation.js';
 import auth from './authManager.js';
@@ -132,7 +133,8 @@ function card(item, refresh, params, target) {
   }
   showDeadline(item);
   article.append(deadline);
-  if (item.ad_object) article.append(objectSummary(item.ad_object));
+  if (item.ad_object) article.append(objectSummary(item.ad_object, true));
+  if (item.can_report_page) article.append(reportPage(item.request_id, item.ad_object.version, refresh));
   if (item.settlement_status === 'open' && !item.review_pending) {
     if (item.latest_change_status === 'expired') {
       article.append(element('p','Change expired at placement start. The original dates and price apply.','notes'));

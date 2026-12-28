@@ -26,6 +26,8 @@ const path = id => 'campaigns/objects/' + id;
 const submit = (id, fields = {}, token = buyer.token) => api(path(id), token, { ...details, ...fields });
 const review = (id, fields = {}, token = admin) => api(path(id) + '/review', token, { ...approval, ...fields });
 const pending = async (id, token = admin) => (await api('campaigns/objects/pending', token)).data.find(o => o.campaign_id === id);
+const openEvidence = (id, version = 1, review_round = 1, token = admin) =>
+  api(path(id)+'/evidence',token,{version,review_round});
 const send = (campaignId, object_version = 1, platform = site) => api('campaigns/requests', buyer.token,
   { campaignId, object_version, platforms: [{ id: platform.id, format: 'native', model: 'cpm', rate: 10, currency: 'EUR' }] });
 const inbox = async id => (await api('campaigns/requests?box=incoming', owner.token)).data.find(r => r.id === id);
@@ -106,7 +108,10 @@ test('a new review cannot change an earlier request or expose private evidence',
   const first = await submit(id, { represented_by: 'client', evidence: secret });
   assert.ok(!JSON.stringify(first).includes(secret));
   const item = await pending(id);
-  assert.equal(item.evidence, secret);
+  assert.equal(item.has_evidence,true);
+  assert.ok(!JSON.stringify(item).includes(secret));
+  assert.equal((await review(id)).status,409);
+  assert.equal((await openEvidence(id)).data.evidence,secret);
   assert.equal(item.domain_verified, false);
   assert.equal((await review(id)).status, 200);
   const r1 = (await send(id)).data[0];
@@ -222,7 +227,9 @@ test('a publisher with moderator rights cannot see evidence or rule on a new ver
   assert.equal(next.status,201);
   assert.equal(await pending(id,token),undefined);
   assert.equal((await review(id,{version:2},token)).status,403);
-  assert.equal((await pending(id)).evidence,evidence);
+  assert.equal((await openEvidence(id,2,1,token)).status,403);
+  assert.equal((await pending(id)).evidence,undefined);
+  assert.equal((await openEvidence(id,2)).data.evidence,evidence);
   assert.equal((await review(id,{version:2})).status,200);
   const inbox = await api('campaigns/requests?box=incoming', token);
   assert.equal(inbox.data[0].ad_object.version,1);

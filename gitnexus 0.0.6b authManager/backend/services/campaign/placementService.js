@@ -1,6 +1,7 @@
 const calendar = require('../platform/calendarService');
 const negotiation = require('./negotiation');
 const objects = require('./adObject');
+const { canReport, requestHold } = require('./adReviewScope');
 const { requireVerified } = require('../user/accountAccess');
 const { database } = require('../../config/database');
 const { rates } = require('./reportMetrics');
@@ -9,7 +10,7 @@ const offer = require('../../models/platform/publicOffer');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
 
 const { today, failed } = require('./bookingScope');
-const { sameListing, discussable, available, withdrawable, requestTables } = require('./requestScope');
+const { lockCampaign, sameListing, discussable, available, withdrawable, requestTables } = require('./requestScope');
 const draftFields = `id, draft_version, title, description, objective, budget_total, currency, status,
   to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date`;
 const listedDraft = "user_id = $1 AND planning_only AND deleted_at IS NULL AND status = 'draft'";
@@ -152,6 +153,7 @@ async function list(userId, { box, page, id, material_days }) {
   const { total } = await database.get(`SELECT count(*)::int AS total ${requestTables} WHERE ${filter}`, values);
   const data = await database.all(`SELECT r.id, r.platform_id, r.requested_url, r.platform_version AS requested_version,
     p.reputation_version AS platform_version, p.name AS platform_name, ${objects.snapshot} AS ad_object,
+    (${canReport}) IS TRUE AS can_report_page,
     c.id AS campaign_id, c.title, c.description, c.objective, u.username AS advertiser,
     ${box === 'incoming' ? 'c.user_id AS reputation_user_id,' : ''}
     to_char(c.start_date, 'YYYY-MM-DD') AS start_date, to_char(c.end_date, 'YYYY-MM-DD') AS end_date,
@@ -174,6 +176,8 @@ async function list(userId, { box, page, id, material_days }) {
       THEN 'Platform owner changed. Withdraw the request or close negotiations. Use a new campaign for this owner.'
       WHEN b.id IS NULL AND r.status = 'pending' AND NOT (${sameListing})
       THEN 'Platform changed. The advertiser can withdraw this request and use a new campaign after verification.'
+      WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND ${requestHold} IS NOT NULL
+      THEN 'New placements paused for this advertising page. Check the review status above.'
       WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND r.object_version IS NULL
       THEN 'Legacy request without a reviewed object. Start a new campaign to proceed.'
       WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND (u.status <> 'active' OR NOT u.email_verified)
@@ -208,9 +212,10 @@ async function list(userId, { box, page, id, material_days }) {
 
 async function decide(ownerId, requestId, status) {
   return database.withTransaction(async () => {
+    await lockCampaign(requestId, ownerId);
     const request = await database.get(`SELECT r.status, p.id AS platform_id, c.user_id, c.title, p.name, (${available}) AS available
       ${requestTables} WHERE r.id = $1 AND r.recipient_id = $2 AND p.user_id = $2
-      FOR UPDATE OF r FOR SHARE OF p, pm, c`, [requestId, ownerId]);
+      FOR UPDATE OF r FOR SHARE OF p, pm`, [requestId, ownerId]);
     if (!request) throw new NotFoundError('Request not found');
     if (request.status !== 'pending' || !request.available) throw conflict('Request is no longer pending');
     await offer.lockEligible([request.platform_id]);
@@ -228,8 +233,9 @@ async function finish(requestId, status) {
 
 async function withdraw(userId, requestId) {
   return database.withTransaction(async () => {
+    await lockCampaign(requestId, userId);
     const row = await database.get(`SELECT r.status, r.recipient_id, c.title, p.name, (${withdrawable}) AS available
-      ${requestTables} WHERE r.id = $1 AND c.user_id = $2 FOR UPDATE OF r FOR SHARE OF p, pm, c`,
+      ${requestTables} WHERE r.id = $1 AND c.user_id = $2 FOR UPDATE OF r FOR SHARE OF p, pm`,
     [requestId, userId]);
     if (!row) throw new NotFoundError('Request not found');
     if (row.status !== 'pending' || !row.available) throw conflict('Request is no longer pending');

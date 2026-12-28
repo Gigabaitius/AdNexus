@@ -205,11 +205,13 @@ test('changing the platform address requires a new offer and explicit evidence t
   await market.verify(host, site.id, admin.accessToken);
   assert.equal((await book(offer.data.id)).status, 409);
   assert.equal((await propose({ previous_id: offer.data.id })).status, 409);
-  const { platform_version } = await read(host);
+  const { platform_version, can_report_page } = await read(host);
+  assert.equal(can_report_page, false);
   const next = await propose({ previous_id: offer.data.id, platform_version });
   assert.equal(next.status, 201);
   const updated = (await read(host)).proposal;
   assert.notEqual(updated.platform_url, old.platform_url);
+  assert.equal((await read(host)).can_report_page, true);
   assert.equal(updated.allow_reference, false);
   assert.equal((await book(next.data.id)).status, 201);
 });
