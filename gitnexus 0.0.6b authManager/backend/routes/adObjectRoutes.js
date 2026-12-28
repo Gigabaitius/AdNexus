@@ -32,6 +32,7 @@ const submission = Joi.object({
 });
 const decision = Joi.object({
   version: number.required(),
+  review_round: number.default(1),
   decision: Joi.string().valid('approved', 'changes_requested', 'unavailable').required(),
   comment: Joi.when('decision', {
     is: 'approved', then: Joi.string().valid('').default(''), otherwise: plain(500).required()

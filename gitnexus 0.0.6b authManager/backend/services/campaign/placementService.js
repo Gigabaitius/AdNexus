@@ -9,7 +9,7 @@ const offer = require('../../models/platform/publicOffer');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
 
 const { today, failed } = require('./bookingScope');
-const { available, withdrawable, requestTables } = require('./requestScope');
+const { sameListing, discussable, available, withdrawable, requestTables } = require('./requestScope');
 const draftFields = `id, draft_version, title, description, objective, budget_total, currency, status,
   to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date`;
 const listedDraft = "user_id = $1 AND planning_only AND deleted_at IS NULL AND status = 'draft'";
@@ -92,7 +92,7 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
     await requireVerified(userId);
     await objects.approved(campaignId, object_version);
     const selected = new Map(platforms.map(item => [item.id, item]));
-    const rows = await database.all(`SELECT p.id, p.user_id, p.name, ${offer.formatList} AS formats,
+    const rows = await database.all(`SELECT p.id, p.user_id, p.name, p.url, p.reputation_version, ${offer.formatList} AS formats,
         pp.pricing_model, pp.currency, pp.minimum_budget, ${offer.rate} AS rate,
         ${offer.period} AS price_period, ${offer.metric} AS metric, ${offer.metricRate} AS metric_rate
       ${offer.joins} JOIN platform_availability av ON av.platform_id=p.id WHERE ${offer.tradable} AND p.id = ANY($1::int[])
@@ -107,6 +107,9 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
     const requests = [];
     for (const [i, row] of rows.entries()) {
       const expected = selected.get(row.id);
+      if (expected.platform_version !== row.reputation_version) {
+        throw conflict('Platform changed. Reload the selection and check the address before sending. No requests sent.');
+      }
       if (row.user_id === userId) throw new ValidationError('You cannot request your own platform');
       if (row.currency !== draft.currency || Number(draft.budget_total) < Number(row.minimum_budget)) {
         throw new ValidationError('Check the currency and minimum budget for ' + row.name);
@@ -125,12 +128,12 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
       }
       const result = await database.get(`INSERT INTO placement_requests
         (campaign_id, platform_id, recipient_id, ad_format, pricing_model, unit_price, currency, message,
-         price_period, metric, metric_rate, object_version)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         price_period, metric, metric_rate, object_version, platform_version, requested_url)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
         ON CONFLICT (campaign_id, platform_id) DO NOTHING
         RETURNING id, platform_id, status`,
       [campaignId, row.id, row.user_id, expected.format, row.pricing_model, row.rate, row.currency, message,
-        row.price_period, row.metric, row.metric_rate, object_version]);
+        row.price_period, row.metric, row.metric_rate, object_version, row.reputation_version, row.url]);
       if (!result) throw conflict('A request already exists for ' + row.name);
       await notifications.send(row.user_id, 'placement_requested', 'New placement request',
         draft.title + ' · ' + row.name, 'requests');
@@ -147,7 +150,8 @@ async function list(userId, { box, page, id, material_days }) {
   const filter = participant + (id ? ' AND r.id = $2' : '');
   const values = id ? [userId, id] : [userId];
   const { total } = await database.get(`SELECT count(*)::int AS total ${requestTables} WHERE ${filter}`, values);
-  const data = await database.all(`SELECT r.id, r.platform_id, p.name AS platform_name, ${objects.snapshot} AS ad_object,
+  const data = await database.all(`SELECT r.id, r.platform_id, r.requested_url, r.platform_version AS requested_version,
+    p.reputation_version AS platform_version, p.name AS platform_name, ${objects.snapshot} AS ad_object,
     c.id AS campaign_id, c.title, c.description, c.objective, u.username AS advertiser,
     ${box === 'incoming' ? 'c.user_id AS reputation_user_id,' : ''}
     to_char(c.start_date, 'YYYY-MM-DD') AS start_date, to_char(c.end_date, 'YYYY-MM-DD') AS end_date,
@@ -155,7 +159,7 @@ async function list(userId, { box, page, id, material_days }) {
     r.price_period, r.metric, r.metric_rate, b.id AS booking_id,
     to_char(b.start_date, 'YYYY-MM-DD') AS booking_start, to_char(b.end_date, 'YYYY-MM-DD') AS booking_end,
     r.close_reason, to_char(w.last_day, 'YYYY-MM-DD') AS negotiate_until,
-    r.closed_at IS NULL AND b.id IS NULL AND w.last_day >= ${today} AND r.status IN ('accepted','pending') AS discuss,
+    r.closed_at IS NULL AND b.id IS NULL AND w.last_day >= ${today} AND r.status IN ('accepted','pending') AND (${discussable}) AS discuss,
     r.closed_at IS NULL AND b.id IS NULL AND w.last_day >= ${today} AND r.status = 'accepted' AS can_close,
     (SELECT count(*)::int FROM placement_messages m WHERE m.request_id = r.id) AS message_count,
     CASE WHEN b.status = 'cancelled' THEN 'cancelled'
@@ -166,6 +170,10 @@ async function list(userId, { box, page, id, material_days }) {
       ELSE r.status END AS status,
     r.status = 'pending' AND (${withdrawable}) AS can_withdraw,
     CASE WHEN r.closed_at IS NOT NULL THEN NULL
+      WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND p.user_id <> r.recipient_id
+      THEN 'Platform owner changed. Withdraw the request or close negotiations. Use a new campaign for this owner.'
+      WHEN b.id IS NULL AND r.status = 'pending' AND NOT (${sameListing})
+      THEN 'Platform changed. The advertiser can withdraw this request and use a new campaign after verification.'
       WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND r.object_version IS NULL
       THEN 'Legacy request without a reviewed object. Start a new campaign to proceed.'
       WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND (u.status <> 'active' OR NOT u.email_verified)
@@ -182,7 +190,7 @@ async function list(userId, { box, page, id, material_days }) {
     (SELECT json_build_object('id', t.id, 'mine', t.author_id = $1, 'start_date', t.start_date,
         'end_date', t.end_date, 'volume', t.volume, 'calculated_total', t.calculated_total,
         'agreed_price', t.agreed_price, 'position_name', t.position_name, 'material_days', t.material_days,
-        'platform_url', t.platform_url, 'response_days',t.response_days,
+        'platform_url', t.platform_url, 'platform_version', t.platform_version, 'response_days',t.response_days,
         'correction_days',t.correction_days,'dispute_days',t.dispute_days,'allow_reference', t.allow_reference, 'proof_method', t.proof_method, 'acceptance', t.acceptance,
         'material_due', coalesce(b.start_date, t.start_date) - coalesce(t.material_days, 1),
         'valid_until', w.offer_until, 'expired', w.offer_until < ${today})

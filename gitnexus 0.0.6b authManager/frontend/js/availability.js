@@ -16,6 +16,7 @@ export function periodHint(option) {
 export function changedTerms(option) {
   const labels = {
     dates: 'The proposed dates no longer fit. Choose new dates.',
+    listing: 'Platform details changed. Check ' + option.url + ' and send a new offer to continue.',
     address: 'Platform address changed to ' + option.url + '. Review it before sending revised terms.',
     minimum: 'Raise the offer to at least ' + option.minimum_budget + ' ' + option.currency + '.',
     currency: 'The minimum is in another currency. Ask the owner to review it or start a new campaign.',

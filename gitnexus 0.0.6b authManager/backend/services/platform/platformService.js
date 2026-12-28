@@ -311,6 +311,11 @@ class PlatformService {
     if (updates.url && updates.url !== platform.url) {
       updates.url = await resource.checkAddress(updates.url, userId, platformId);
     }
+    const changesResource = ['url', 'type'].some(key => updates[key] !== undefined && updates[key] !== platform[key]);
+    if (changesResource && await database.get(`SELECT 1 FROM campaign_platforms b WHERE b.platform_id = $1
+      AND ${resource.openBooking} LIMIT 1`, [platformId])) {
+      throw new BusinessError('Complete or cancel outstanding bookings before changing this platform address or type');
+    }
     if (updates.ad_formats && !Object.values(updates.ad_formats).some(Boolean)) {
       throw new ValidationError('Choose an ad format');
     }

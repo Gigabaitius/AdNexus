@@ -35,6 +35,7 @@ function requestCard(item, incoming, refresh, isCurrent, draft = {}) {
   top.append(element('h3', item.title), badge);
   card.append(top, element('p', item.platform_name + ' · ' + dates(item), 'metrics'),
     element('p', terms(item)));
+  if (item.requested_url && !item.booking_id) card.append(element('p', 'Requested platform · ' + item.requested_url));
   if (item.ad_object) card.append(objectSummary(item.ad_object));
   if (incoming) card.append(element('p', 'From ' + item.advertiser), reputationSummary(item.advertiser_reputation,true));
   if (item.description) card.append(element('p', item.description));
@@ -282,7 +283,8 @@ export function setupCampaigns(user) {
       });
       top.append(element('h4', item?.name || 'Platform #' + id), remove);
       card.append(top);
-      if (item) card.append(element('p', terms(item), 'metrics'), reputationSummary(item.reputation));
+      if (item) card.append(element('p', item.url),
+        element('p', 'Verified access applies to this platform only.', 'notes'), element('p', terms(item), 'metrics'), reputationSummary(item.reputation));
       const reason = problem(item, draft, user);
       if (reason) {
         blocked = true;
@@ -414,7 +416,7 @@ export function setupCampaigns(user) {
     if (byId('send').disabled) return;
     const platforms = [...ids].map(id => {
       const { model, rate, currency, period, metric, metricRate } = catalog.get(id).pricing;
-      return { id, format: formats.get(id), model, rate, currency, period, metric, metricRate };
+      return { id, platform_version: catalog.get(id).platform_version, format: formats.get(id), model, rate, currency, period, metric, metricRate };
     });
     run('send-status', async () => {
       const { data } = await post('requests', {

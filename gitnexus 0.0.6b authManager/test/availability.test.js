@@ -28,7 +28,7 @@ async function send(draft, ...sites) {
   const platforms = [];
   for (const item of sites) {
     const row = (await api('platforms/search?ids='+item.id)).data[0];
-    platforms.push({id:item.id,format:'native',...row.pricing});
+    platforms.push({id:item.id,format:'native',platform_version:row.platform_version,...row.pricing});
   }
   return api('campaigns/requests',draft.user.token,{campaignId:draft.id,object_version:1,platforms});
 }
@@ -127,7 +127,7 @@ test('open negotiations keep their weekly rate, report changed terms and permit 
   const query = 'campaigns/requests?box=sent&id='+original.id+'&material_days=16';
   const revised = (await api(query,buyer.token)).data[0].availability;
   assert.deepEqual(revised.slot,{start_date:day(16),end_date:day(29)});
-  const body = {...revised.slot,previous_id:original.proposal_id,material_days:16};
+  const body = {...revised.slot,platform_version:row.platform_version,previous_id:original.proposal_id,material_days:16};
   assert.equal((await api(path(original.id)+'/proposals',buyer.token,body)).status,400);
   const fixed = await api(path(original.id)+'/proposals',buyer.token,{...body,agreed_price:115});
   assert.equal(fixed.status,201,fixed.message);
@@ -180,4 +180,28 @@ test('minimum changes by one cent or to a different currency require review befo
   assert.equal((await book(request)).status,409);
   assert.deepEqual(await minimum(50,'EUR'),[]);
   assert.equal((await book(request)).status,201);
+});
+
+test('one replaced listing invalidates a batch from an old catalog without sending the first request',async () => {
+  const draft = await campaign(3,30);
+  const second = await market.publish(owner);
+  const platforms = [];
+  for (const {id} of [site,second]) {
+    const row = (await api('platforms/search?ids='+id)).data[0];
+    platforms.push({id,format:'native',platform_version:row.platform_version,...row.pricing});
+  }
+  const post = () => api('campaigns/requests',buyer.token,{campaignId:draft.id,object_version:1,platforms});
+  await database.run('UPDATE platforms SET url=$2 WHERE id=$1',[second.id,second.url+'/new']);
+  assert.equal((await post()).status,409);
+  const admin = await api('users/login',null,{usernameOrEmail:'DemoAdmin',password});
+  await market.verify(owner,second.id,admin.accessToken);
+  assert.equal((await post()).status,409);
+  delete platforms[1].platform_version;
+  assert.equal((await post()).status,409);
+  assert.deepEqual((await api('campaigns/drafts',buyer.token)).data[0].requested,[]);
+  assert.equal((await api('campaigns/requests?box=incoming',owner.token)).data.length,0);
+  const current = (await api('platforms/search?ids='+second.id)).data[0];
+  assert.equal(current.platform_version,2);
+  platforms[1].platform_version = current.platform_version;
+  assert.equal((await post()).data.length,2);
 });

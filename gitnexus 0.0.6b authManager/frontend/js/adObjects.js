@@ -18,7 +18,9 @@ export function objectSummary(item) {
     element('p', item.offer), link,
     element('p', (item.represented_by === 'client' ? 'Representing client ' : 'Advertiser ') + item.principal));
   if (item.reviewed_at && (!item.status || item.status === 'approved')) {
-    box.append(element('p', 'Moderator checked the page, offer and authority · ' + new Date(item.reviewed_at).toLocaleString(), 'owner-verified'));
+    box.append(element('p', 'Page and offer checked · ' + new Date(item.reviewed_at).toLocaleString(), 'owner-verified'),
+      element('p', item.represented_by === 'client' ? 'Authority to represent this client checked.' : 'Advertiser acting on its own behalf.'),
+      element('p', 'Review does not guarantee product availability or delivery.', 'notes'));
   }
   return box;
 }
@@ -77,7 +79,7 @@ function reviewCard(item, page) {
   const card = element('article', null, 'listing');
   card.append(element('h4', item.title + ' · ' + item.username), objectSummary(item));
   if (item.comment) card.append(element('p', 'Previous check · ' + item.comment, 'notes'));
-  card.append(element('p', item.domain_verified ? 'Advertiser has current DNS proof for this host.' : 'No matching DNS proof. Check authority separately.'),
+  card.append(element('p', item.domain_verified ? 'Advertiser has current DNS proof for this host. It confirms domain control only.' : 'No matching DNS proof. Check authority separately.'),
     element('p', 'Private evidence · ' + (item.evidence || 'None supplied'), 'notes'));
   const form = element('form', null, 'proof-form');
   for (const [name, text] of [['reachable', 'The public page opens at the exact final URL'],
@@ -100,7 +102,7 @@ function reviewCard(item, page) {
   form.onsubmit = event => event.preventDefault();
   async function decide(decision) {
     if (form.inert) return;
-    const data = { decision, version: item.version };
+    const data = { decision, version: item.version, review_round: item.review_round };
     if (decision === 'approved') {
       for (const key of ['reachable', 'matches', 'authorized']) {
         if (!form.elements[key].checked) {

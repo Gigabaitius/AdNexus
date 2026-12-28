@@ -11,7 +11,7 @@ const dayCount = (start, end) => (Date.parse(end) - Date.parse(start)) / dayMs +
 
 // One read for the entire selection. Keep calendar notes and booking identities private.
 async function inventory(ids, start, end, excludeBooking = null) {
-  const rows = await database.all(`SELECT p.id, p.url, pp.currency, ${offer.period} AS period,
+  const rows = await database.all(`SELECT p.id, p.url, p.reputation_version, pp.currency, ${offer.period} AS period,
       to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS today,
       av.availability_type, av.availability_schedule,
       av.advance_booking_days, av.max_booking_duration_days, av.blackout_dates, av.booked_dates,
@@ -24,7 +24,7 @@ async function inventory(ids, start, end, excludeBooking = null) {
         AND start_date <= $3 AND end_date >= $2) AS reserved
     ${offer.joins} JOIN platform_availability av ON av.platform_id = p.id
     WHERE p.id = ANY($1::int[]) AND ${offer.tradable}`, [ids, start, end, excludeBooking]);
-  return new Map(rows.map(row => [row.id, {period: row.period, currency: row.currency, ...rules(row)}]));
+  return new Map(rows.map(row => [row.id, {platform_version: row.reputation_version, period: row.period, currency: row.currency, ...rules(row)}]));
 }
 
 async function suggestions(items, materialDays) {
@@ -34,11 +34,18 @@ async function suggestions(items, materialDays) {
   const calendars = await inventory(items.map(i => i.platform_id), first, last);
   return items.map(item => {
     const calendar = calendars.get(item.platform_id);
-    if (!calendar) return {slot: null, reason: 'unavailable', conflicts: ['unavailable']};
+    if (!calendar || (item.platform_version && item.platform_version !== calendar.platform_version)) {
+      return {slot: null, reason: 'unavailable', conflicts: ['unavailable']};
+    }
     // An accepted request keeps the original billing period even if the owner edits the listing.
     const period = item.price_period === undefined ? calendar.period : item.price_period;
-    return calendar.suggest(item.start_date, item.end_date, offer.periodDays[period] || 1,
+    const option = calendar.suggest(item.start_date, item.end_date, offer.periodDays[period] || 1,
       materialDays ?? item.proposal?.material_days ?? 1, item.proposal, item.currency);
+    const previous = item.proposal ? item.proposal.platform_version : item.requested_version;
+    if (item.platform_version && previous !== item.platform_version && !option.conflicts.includes('address')) {
+      option.conflicts.push('listing');
+    }
+    return option;
   });
 }
 

@@ -41,6 +41,7 @@ exports.send = Joi.object({
   campaignId: id,
   platforms: Joi.array().items(Joi.object({
     id,
+    platform_version: id.optional().default(1),
     format: Joi.string().valid(...formats).required(),
     model: Joi.string().valid('cpm', 'cpc', 'cpa', 'flat_rate', 'hybrid').required(),
     rate: money.required(),
@@ -99,6 +100,7 @@ const { plain } = require('./contentFields');
 exports.discuss = Joi.object({ client_id: Joi.string().uuid().required(), body: plain(1500).required() });
 exports.closeNegotiation = Joi.object({ proposal_id: id.allow(null), reason: plain(500).required() });
 exports.propose = Joi.object({
+  platform_version: id.optional().default(1),
   position_name: plain(180).default('Standard placement for the selected format'),
   response_days: Joi.number().integer().min(1).max(30).default(3),
   correction_days: Joi.number().integer().min(1).max(30).default(3),

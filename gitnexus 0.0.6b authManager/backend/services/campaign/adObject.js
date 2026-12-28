@@ -11,7 +11,7 @@ const snapshot = `(SELECT json_build_object('version', a.version, 'kind', a.kind
   FROM campaign_ad_objects a WHERE a.campaign_id = r.campaign_id
   AND a.version = r.object_version AND a.status = 'approved')`;
 
-const latest = `(SELECT to_jsonb(o) - 'evidence' - 'reviewed_by' FROM campaign_ad_objects o
+const latest = `(SELECT to_jsonb(o) - 'evidence' - 'reviewed_by' - 'review_round' FROM campaign_ad_objects o
   WHERE o.campaign_id = campaigns.id ORDER BY o.version DESC LIMIT 1)`;
 
 async function submit(user, id, input) {
@@ -44,6 +44,11 @@ async function approved(id, version) {
   }
 }
 
+// The publisher of a previous request for this campaign must not review
+// the advertiser's next version or see its private evidence.
+const independent = `NOT EXISTS (SELECT FROM placement_requests r
+  WHERE r.campaign_id = c.id AND r.recipient_id = $1)`;
+
 const due = `(o.status = 'pending' OR (o.status = 'unavailable' AND o.retry_at <= now()))
   AND NOT EXISTS (SELECT 1 FROM campaign_ad_objects newer
     WHERE newer.campaign_id = o.campaign_id AND newer.version > o.version)`;
@@ -51,11 +56,11 @@ const due = `(o.status = 'pending' OR (o.status = 'unavailable' AND o.retry_at <
 async function queue(user, page) {
   const limit = 10;
   const source = `FROM campaign_ad_objects o JOIN campaigns c ON c.id = o.campaign_id
-    JOIN users u ON u.id = c.user_id WHERE c.user_id <> $1 AND c.deleted_at IS NULL AND c.settled_at IS NULL AND ${due}`;
+    JOIN users u ON u.id = c.user_id WHERE c.user_id <> $1 AND ${independent} AND c.deleted_at IS NULL AND c.settled_at IS NULL AND ${due}`;
   const { total } = await database.get(`SELECT count(*)::int AS total ${source}`, [user]);
   const data = await database.all(`SELECT o.*, c.title, u.username,
     ARRAY(SELECT p.url FROM platforms p JOIN current_platform_verification cv ON cv.platform_id = p.id
-      WHERE p.user_id = c.user_id AND p.deleted_at IS NULL AND p.type = 'website'
+      WHERE p.user_id = c.user_id AND p.deleted_at IS NULL AND NOT p.access_lost AND p.type = 'website'
         AND cv.ownership_verified AND cv.ownership_method = 'dns_record') AS verified_sites
     ${source} ORDER BY coalesce(o.retry_at, o.submitted_at), o.campaign_id LIMIT $2 OFFSET $3`,
   [user, limit, (page - 1) * limit]);
@@ -69,19 +74,21 @@ async function queue(user, page) {
   return { data, pagination: { total, page, limit, totalPages: Math.ceil(total / limit) } };
 }
 
-async function decide(user, id, { version, decision, comment }) {
+async function decide(user, id, { version, review_round, decision, comment }) {
   return database.withTransaction(async () => {
     const draft = await database.get(`SELECT user_id, title, settled_at FROM campaigns WHERE id = $1
       AND planning_only AND deleted_at IS NULL FOR UPDATE`, [id]);
     if (!draft) throw new NotFoundError('Campaign not found');
     if (draft.settled_at) throw conflict('Campaign is closed');
-    if (draft.user_id === user) throw new AuthorizationError('Another moderator must check your object');
+    // Recheck after locking the campaign, also used by request submission.
+    const allowed = await database.get(`SELECT 1 FROM campaigns c WHERE c.id = $2 AND ${independent}`, [user, id]);
+    if (draft.user_id === user || !allowed) throw new AuthorizationError('An independent moderator must check the object');
     const result = await database.get(`UPDATE campaign_ad_objects o SET status = $3, reviewed_by = $4,
-      reviewed_at = now(), comment = $5,
+      reviewed_at = now(), comment = $5, review_round = review_round + 1,
       retry_at = CASE WHEN $3 = 'unavailable' THEN now() + interval '1 hour' END
-      WHERE campaign_id = $1 AND version = $2 AND ${due}
-      RETURNING version, status, reviewed_at, retry_at`, [id, version, decision, user, comment]);
-    if (!result) throw conflict('This version is no longer awaiting review');
+      WHERE campaign_id = $1 AND version = $2 AND review_round = $6 AND ${due}
+      RETURNING version, status, reviewed_at, retry_at`, [id, version, decision, user, comment, review_round]);
+    if (!result) throw conflict('Review changed. Refresh the queue before deciding.');
     await notifications.send(draft.user_id, 'ad_object_review', 'Advertising object ' + decision.replaceAll('_', ' '),
       'Version ' + version + ' · ' + draft.title, 'campaigns');
     return result;

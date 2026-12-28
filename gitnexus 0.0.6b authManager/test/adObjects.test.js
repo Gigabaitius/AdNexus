@@ -78,8 +78,14 @@ test('a failed availability check schedules a retry, excludes early decisions an
   assert.equal((await review(id)).status, 409);
   assert.equal((await send(id)).status, 409);
   await database.run("UPDATE campaign_ad_objects SET retry_at = now() - interval '1 minute' WHERE campaign_id = $1", [id]);
-  assert.equal((await pending(id)).comment, 'Page not responding');
-  assert.equal((await review(id)).status, 200);
+  const reopened = await pending(id);
+  assert.equal(reopened.comment, 'Page not responding');
+  assert.equal(reopened.review_round, 2);
+  assert.equal((await review(id)).status, 409);
+  assert.equal((await review(id, {review_round: 2, decision: 'unavailable', comment: 'Still down'})).status, 200);
+  await database.run("UPDATE campaign_ad_objects SET retry_at = now() - interval '1 minute' WHERE campaign_id = $1", [id]);
+  assert.equal((await review(id, {review_round: 2})).status, 409);
+  assert.equal((await review(id, {review_round: (await pending(id)).review_round})).status, 200);
   assert.equal((await send(id)).status, 201);
 });
 
@@ -145,16 +151,46 @@ test('the booked version fixes the entire destination, including path and query,
   assert.equal((await decide('changes_requested')).status, 200);
 });
 
-test('a matching verified DNS host is shown as supporting evidence and never auto-approves a new object', async () => {
-  const item = await market.publish(buyer);
+test('DNS renewal only confirms the exact host and cannot replace review of an offer or a mandate', async t => {
+  const { Resolver } = require('node:dns/promises');
+  const hostname = unique('agency').toLowerCase()+'.example.org';
+  const item = await market.publish(buyer, {url:'https://'+hostname+'/'}, false);
+  const proof = 'platforms/'+item.id+'/verify';
+  const challenge = async () => (await api(proof,buyer.token,{method:'dns_record'})).data;
+  const check = ({challenge_id}) => api(proof+'/check',buyer.token,{challenge_id});
+  const expire = days => database.run(`UPDATE platform_verification SET dns_checked_at=NULL,
+    expires_at=(now() AT TIME ZONE 'UTC')+$2::int*interval '1 day' WHERE platform_id=$1`,[item.id,days]);
   const id = await campaign();
-  await submit(id);
-  assert.equal((await pending(id)).domain_verified, false);
-  await database.run("UPDATE platform_verification SET ownership_method = 'dns_record' WHERE platform_id = $1", [item.id]);
-  assert.equal((await pending(id)).domain_verified, true);
-  assert.equal((await send(id)).status, 409);
-  await database.run("UPDATE platform_verification SET expires_at = (now() AT TIME ZONE 'UTC') - interval '1 day' WHERE platform_id = $1", [item.id]);
-  assert.equal((await pending(id)).domain_verified, false);
+  const sub = await campaign();
+  await submit(id,{destination:'https://'+hostname+'/guide',represented_by:'client',evidence:'Client reference'});
+  await submit(sub,{destination:'https://shop.'+hostname+'/guide'});
+  assert.equal((await pending(id)).domain_verified,false);
+  const first = await challenge();
+  let txt = first.code;
+  t.mock.method(Resolver.prototype,'resolveTxt',async name => {
+    assert.equal(name,'_adnexus.'+hostname+'.');
+    return [[txt]];
+  });
+  assert.equal((await check(first)).status,200);
+  assert.equal((await pending(id)).domain_verified,true);
+  assert.equal((await pending(sub)).domain_verified,false);
+  assert.equal((await send(id)).status,409);
+  assert.equal((await review(id,{authorized:false})).status,400);
+  await expire(2);
+  const renewal = await challenge();
+  assert.notEqual(renewal.code,first.code);
+  assert.equal((await check(renewal)).status,400);
+  assert.equal((await pending(id)).domain_verified,true);
+  await expire(-1);
+  assert.equal((await pending(id)).domain_verified,false);
+  txt = renewal.code;
+  assert.equal((await check(renewal)).status,200);
+  assert.equal((await pending(id)).domain_verified,true);
+  assert.equal((await send(id)).status,409);
+  const loss = await api('platforms/'+item.id+'/status',buyer.token,{action:'report_loss'});
+  assert.equal(loss.status,200);
+  assert.equal((await pending(id)).domain_verified,false);
+  assert.equal((await api(proof,buyer.token,{method:'dns_record'})).status,409);
 });
 
 test('a later correction supersedes a scheduled retry and only the new review can proceed', async () => {
@@ -169,4 +205,26 @@ test('a later correction supersedes a scheduled retry and only the new review ca
   assert.equal((await review(id)).status, 409);
   assert.equal((await review(id, { version: 2 })).status, 200);
   assert.equal((await send(id, 2)).status, 201);
+});
+
+test('a publisher with moderator rights cannot see evidence or rule on a new version of their campaign', async () => {
+  const publisher = await market.member('Reviewer');
+  const listing = await market.publish(publisher);
+  await database.run('UPDATE users SET is_moderator=1 WHERE id=$1', [publisher.id]);
+  const token = (await api('users/login',null,{usernameOrEmail:publisher.username,password})).accessToken;
+  const id = await campaign();
+  await submit(id);
+  assert.ok(await pending(id, token));
+  assert.equal((await review(id)).status,200);
+  assert.equal((await send(id,1,listing)).status,201);
+  const evidence = unique('Mandate');
+  const next = await submit(id,{previous_version:1,represented_by:'client',evidence});
+  assert.equal(next.status,201);
+  assert.equal(await pending(id,token),undefined);
+  assert.equal((await review(id,{version:2},token)).status,403);
+  assert.equal((await pending(id)).evidence,evidence);
+  assert.equal((await review(id,{version:2})).status,200);
+  const inbox = await api('campaigns/requests?box=incoming', token);
+  assert.equal(inbox.data[0].ad_object.version,1);
+  assert.ok(!JSON.stringify(inbox).includes(evidence));
 });

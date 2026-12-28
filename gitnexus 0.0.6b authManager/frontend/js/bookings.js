@@ -108,7 +108,7 @@ function offerForm(item, send, recheck) {
   form.addEventListener('input', update);
   form.addEventListener('submit', event => {
     event.preventDefault();
-    send('proposals', { previous_id: offer?.id ?? null, start_date: start.value, end_date: end.value,
+    send('proposals', { platform_version: item.platform_version, previous_id: offer?.id ?? null, start_date: start.value, end_date: end.value,
       response_days: response.valueAsNumber, correction_days: correction.valueAsNumber, dispute_days: dispute.valueAsNumber,
       position_name: position.value.trim(), material_days: lead.valueAsNumber, proof_method: proof.value.trim(), allow_reference: reference.checked,
       acceptance: acceptance.value.trim(), valid_until: expires.value || undefined,
@@ -202,7 +202,8 @@ export function bookingPanel(item, refresh, incoming) {
       const {data} = await auth.fetch('/api/campaigns/requests?' + query);
       if (version !== sequence) return;
       const latest = data[0];
-      if (!latest?.availability || latest.proposal?.id !== offer?.id || latest.proposal?.expired !== offer?.expired) {
+      if (!latest?.availability || latest.platform_version !== item.platform_version ||
+          latest.proposal?.id !== offer?.id || latest.proposal?.expired !== offer?.expired) {
         if (confirm) confirm.hidden = true;
         hint.textContent = 'Request changed. Copy any edits you need, then refresh requests to review the latest terms.';
         return;

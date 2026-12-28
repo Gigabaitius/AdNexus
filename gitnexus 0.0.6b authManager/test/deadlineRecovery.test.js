@@ -4,7 +4,7 @@ const worker = (...args) => execFile(process.execPath, [require.resolve('../test
   { timeout: 30000 });
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
-const { marketplace, day } = require('../testing/marketplace');
+const { marketplace, day, password } = require('../testing/marketplace');
 const mailbox = require('../testing/mailbox');
 const deadlines = require('../backend/services/campaign/deadlines');
 
@@ -30,11 +30,21 @@ async function pending(count, end = 2) {
       SELECT id,1,'service','Tour','Private brief','https://example.com','self','Agency','',
         'approved',$5,now() FROM drafts RETURNING campaign_id
     )
-    INSERT INTO placement_requests(campaign_id,platform_id,recipient_id,ad_format,pricing_model,unit_price,currency,object_version)
-    SELECT campaign_id,$6,$7,'native','cpm',10,'EUR',1 FROM objects RETURNING id`,
-  [buyer.id,day(-5),day(end),count,reviewer,site.id,owner.id]);
+    INSERT INTO placement_requests(campaign_id,platform_id,recipient_id,ad_format,pricing_model,unit_price,currency,
+      object_version,platform_version,requested_url)
+    SELECT campaign_id,p.id,p.user_id,'native','cpm',10,'EUR',1,p.reputation_version,p.url
+    FROM objects CROSS JOIN platforms p WHERE p.id=$6 RETURNING id`,
+  [buyer.id,day(-5),day(end),count,reviewer,site.id]);
   assert.equal(rows.length,count);
   return rows.map(row => row.id).sort((a,b) => a-b);
+}
+
+// The test access token lasts one minute. Queue recovery may take longer
+// on a busy runner. Authenticate for the withdrawal being tested.
+async function buyerSession() {
+  const login = await market.api('users/login', null, {usernameOrEmail:buyer.username, password});
+  assert.equal(login.status,200);
+  return login.accessToken;
 }
 
 const messages = id => mailbox.letters.filter(m => m.text.trim().endsWith('#requests/' + id));
@@ -60,13 +70,14 @@ test('one restart closes all 101 expired requests and two workers never repeat a
 test('one pass delivers the 51st reminder and skips a request withdrawn during delivery', async t => {
   const ids = await pending(52);
   const cancelled = ids.splice(20,1)[0];
+  const token = await buyerSession();
   const mail = require('../backend/services/user/accountMail');
   const deliver = mail.deadline;
   let changed = false;
   t.mock.method(mail,'deadline',async (...args) => {
     if (!changed) {
       changed = true;
-      const response = await market.api('campaigns/requests/'+cancelled+'/withdraw',buyer.token,{});
+      const response = await market.api('campaigns/requests/'+cancelled+'/withdraw',token,{});
       assert.equal(response.status,200);
     }
     return deliver(...args);
@@ -139,7 +150,7 @@ test('connection lost during SMTP DATA retries the same message only after the l
 test('withdrawal while a process is down cancels delivery even after the lease expires', async () => {
   const [id] = await pending(1);
   await assert.rejects(worker('stop-after-claim'), {code:85});
-  assert.equal((await market.api('campaigns/requests/'+id+'/withdraw',buyer.token,{})).status,200);
+  assert.equal((await market.api('campaigns/requests/'+id+'/withdraw',await buyerSession(),{})).status,200);
   await retry(id);
   await worker();
   assert.equal(messages(id).length,0);

@@ -416,7 +416,7 @@ class PlatformModel extends BaseModel {
     // Select public fields explicitly. Do not fetch moderation notes or verification credentials.
     const data = await this.safeQuery('all', `
       SELECT p.id, p.user_id, p.name, p.type, p.url, p.description, p.status, p.primary_category,
-        p.language, p.published_at, pv.verification_status, ${offer.formatList} AS formats,
+        p.language, p.published_at, p.reputation_version AS platform_version, pv.verification_status, ${offer.formatList} AS formats,
         av.advance_booking_days, av.availability_type, af.approval_time_hours, ${offer.bookingWindow},
         json_build_object('size', COALESCE(pa.audience_size, 0), 'demographics',
           json_build_object('age', pa.demographics_age, 'gender', pa.demographics_gender,
