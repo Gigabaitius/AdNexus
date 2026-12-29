@@ -1,22 +1,16 @@
 const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
-const { marketplace, day, password } = require('../testing/marketplace');
+const { marketplace, day } = require('../testing/marketplace');
 const { prepareReservation } = require('../testing/reservations');
-const { check, once } = require('../testing/pilotChecks');
+const { login, check, once } = require('../testing/pilotChecks');
 
 let market, api, admin;
 const settlement = 'campaigns/settlement/';
-async function login(username) {
-  const result = await api('users/login',null,{usernameOrEmail:username,password});
-  assert.equal(result.status,200);
-  return result.accessToken;
-}
 
 before(async () => {
   market = marketplace(await start());
   api = market.api;
-  admin = await login('DemoAdmin');
 });
 after(stop);
 
@@ -75,6 +69,7 @@ function rejectDelivery(item,case_id,token) {
 async function provisional(item) {
   const path = settlement+item.id;
   const claim = await check(api(path,item.buyer.token,{action:'open',case_id:null,note:'Publisher withdrew'}),201);
+  admin = await login(api,'DemoAdmin');
   await check(rejectDelivery(item,claim.id,admin));
   assert.equal((await check(api(path,item.owner.token))).state,'appealable');
   return claim.id;
@@ -120,7 +115,7 @@ test('eight publishers compete for three reserves during cancellation and an app
   const reviewer = await market.member('Reviewer');
   await database.run('UPDATE users SET is_moderator=1 WHERE id=$1',[reviewer.id]);
   t.after(()=>database.run('UPDATE users SET is_moderator=0 WHERE id=$1',[reviewer.id]));
-  const independent = await login(reviewer.username);
+  const independent = await login(api,reviewer.username);
   const appeal = await once(()=>api(settlement+failed.id,failed.owner.token,
     {action:'appeal',case_id:first,note:'Please recheck the withdrawal'}),201);
   await check(rejectDelivery(failed,appeal.id,admin),404);

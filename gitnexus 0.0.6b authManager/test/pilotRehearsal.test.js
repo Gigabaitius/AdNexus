@@ -1,9 +1,9 @@
 const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
-const { marketplace, day, unique, password } = require('../testing/marketplace');
+const { marketplace, day, unique } = require('../testing/marketplace');
 const { prepareReservation } = require('../testing/reservations');
-const { check, once, rejectInvalidActions, reconcile } = require('../testing/pilotChecks');
+const { login, check, once, rejectInvalidActions, reconcile } = require('../testing/pilotChecks');
 const { details, approval } = require('../testing/adObjects');
 const { sweep } = require('../backend/services/campaign/settlement');
 
@@ -14,16 +14,9 @@ const money = cents => (cents/100).toFixed(2);
 const counts = {impressions:1200,clicks:36,conversions:4};
 const ad = {action:'submit',revision:0,headline:'Guide',body:'City walks',cta:'Visit',landing_url:'https://example.com/guide'};
 
-async function login(username) {
-  const session = await api('users/login',null,{usernameOrEmail:username,password});
-  assert.equal(session.status,200);
-  return session.accessToken;
-}
-
 before(async () => {
   market = marketplace(await start());
   api = market.api;
-  admin = await login('DemoAdmin');
   outsider = await market.member('Other');
 });
 after(stop);
@@ -43,7 +36,7 @@ function booking(offer,id) {
 
 async function campaign(compete) {
   const buyer = await market.member('Brand');
-  buyer.token = await login(buyer.username);
+  buyer.token = await login(api,buyer.username);
   const offers = [];
   const budget = price*(compete?2:3);
   const listings = [
@@ -53,7 +46,7 @@ async function campaign(compete) {
   ];
   for (const listing of listings) {
     const owner = compete || !offers.length ? await market.member('Publisher') : offers[0].owner;
-    if (compete || !offers.length) owner.token = await login(owner.username);
+    if (compete || !offers.length) owner.token = await login(api,owner.username);
     const site = await market.publish(owner,listing);
     const offer = await prepareReservation(api,buyer,owner,site,10,1,'native',{
       campaignId:offers[0]?.campaignId,budget:budget/100,volume:1000,allowReference:offers.length===1
@@ -147,6 +140,10 @@ function rehearsal(name, expected, run, {compete=false}={}) {
   test(name,async t => {
     const group = await campaign(compete);
     const [a,b,c] = group.items;
+    // Test tokens last one minute. Sign in the two returning users per group
+    // so a long run still exercises the intended role and business checks.
+    admin = await login(api,'DemoAdmin');
+    outsider.token = await login(api,outsider.username);
     await rejectInvalidActions(group,api,outsider,Number(name.slice(0,2)));
     await check(api('campaigns/drafts/'+group.id+'/results',a.owner.token),404);
     await run(a,b,c,group);
@@ -334,7 +331,7 @@ rehearsal('19–21 · appeals increase, reduce or reject the amount without doub
   [['fulfilled',price,'ruling'],['partial',15,'ruling'],failed],async (a,b,c,group) => {
     const second = await market.member('Reviewer');
     await database.run('UPDATE users SET is_moderator=1 WHERE id=$1',[second.id]);
-    const independent = await login(second.username);
+    const independent = await login(api,second.username);
     let remaining = 0;
     for (const [item,provisional,final] of [[a,800,price],[b,price,15],[c,1300,0]]) {
       await live(item);

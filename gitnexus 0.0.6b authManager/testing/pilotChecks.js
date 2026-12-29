@@ -1,6 +1,13 @@
 const assert = require('node:assert/strict');
 const { database } = require('./app');
+const { password } = require('./marketplace');
 const money = cents => (cents/100).toFixed(2);
+
+async function login(api,username) {
+  const session = await api('users/login',null,{usernameOrEmail:username,password});
+  assert.equal(session.status,200);
+  return session.accessToken;
+}
 
 async function check(request, status=200) {
   const result = await request;
@@ -99,4 +106,4 @@ async function reconcile(group, expected, api, closed=false) {
   return draft;
 }
 
-module.exports = { check, once, rejectInvalidActions, reconcile };
+module.exports = { login, check, once, rejectInvalidActions, reconcile };
