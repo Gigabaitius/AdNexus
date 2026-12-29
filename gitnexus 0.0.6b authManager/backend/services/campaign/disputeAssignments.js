@@ -3,7 +3,7 @@ const notifications = require('../notification/notificationService');
 const { NotFoundError, AuthorizationError } = require('../../utils/errors');
 const { tables, today, conflict } = require('./bookingScope');
 
-const activeReviewer = "u.status='active' AND (u.is_moderator=1 OR u.is_admin=1)";
+const { activeReviewer } = require('../user/reviewerAccess');
 const eligible = (buyer, publisher, excluded) => `${activeReviewer}
   AND u.id NOT IN (${buyer},${publisher}) AND u.id IS DISTINCT FROM ${excluded}`;
 

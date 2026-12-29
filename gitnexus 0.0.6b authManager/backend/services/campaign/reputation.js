@@ -1,7 +1,7 @@
 const { database } = require('../../config/database');
 const { NotFoundError, ValidationError, AuthorizationError } = require('../../utils/errors');
 const { today, tables, visible, conflict, lockReviewPair } = require('./bookingScope');
-const { activeReviewer } = require('./disputeAssignments');
+const { activeReviewer, lockReviewer } = require('../user/reviewerAccess');
 
 // A complaint alone cannot suppress a published review.
 const published = "released AND moderation IN ('normal','approved','reported')";
@@ -150,8 +150,7 @@ async function act(user,id,{action,revision,reason},reviewer=false) {
     if (reviewer) {
       // The HTTP role check may predate a wait on this feedback row.
       await database.get('SELECT id FROM placement_feedback WHERE id=$1 FOR UPDATE',[id]);
-      const active = await database.get(`SELECT 1 FROM users u WHERE u.id=$1 AND ${activeReviewer} FOR SHARE`,[user]);
-      if (!active) throw new AuthorizationError('Reviewer role required');
+      await lockReviewer(user);
     }
     const item = await database.get(`SELECT f.revision,f.author_id,f.moderation,
       ${pending} AS eligible, $1 IN (f.advertiser,f.publisher) AS participant,

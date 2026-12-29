@@ -9,7 +9,7 @@ const platformVerificationService = require('../services/platform/platformVerifi
 const PlatformPerformanceModel = require('../models/platform/platformPerformanceModel');
 const calendar = require('../services/platform/calendarService');
 const platformValidation = require('../validation/platformValidation');
-const { ValidationError, NotFoundError, BusinessError } = require('../utils/errors');
+const { ValidationError, NotFoundError, BusinessError, AuthorizationError } = require('../utils/errors');
 const { HTTP_STATUS, PAGINATION } = require('../constants');
 
 class PlatformController {
@@ -759,6 +759,10 @@ class PlatformController {
           success: false,
           message: error.message
         });
+      }
+
+      if (error instanceof AuthorizationError) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({ success: false, message: error.message });
       }
 
       console.error('Moderate platform error:', error);

@@ -1,3 +1,4 @@
+const { activeReviewer, lockReviewer } = require('../user/reviewerAccess');
 const { database } = require('../../config/database');
 const incidentFor = require('./placementIncident');
 const { checkChannel } = require('./publicationService');
@@ -93,7 +94,8 @@ async function read(user, id, page = 1, reviewer = false) {
       ) entry), '[]') AS data
     ${tables} JOIN booking_execution x ON x.booking_id = b.id
     LEFT JOIN booking_publications post ON post.booking_id=b.id AND post.id=x.publication_id
-    WHERE b.id = $2 AND ${reviewer ? "x.kind = 'escalated' AND $1 NOT IN (c.user_id,r.recipient_id)" : visible}`,
+    WHERE b.id = $2 AND ${reviewer ? `x.kind = 'escalated' AND $1 NOT IN (c.user_id,r.recipient_id)
+      AND EXISTS (SELECT FROM users u WHERE u.id=$1 AND ${activeReviewer})` : visible}`,
   [user, id, limit, (page - 1) * limit]);
   if (!row || (reviewer && row.frozen)) throw new NotFoundError('Booking not found');
   const { advertiser, publisher, actor_id, total, check_now, access_lost, ...result } = row;
@@ -107,6 +109,7 @@ async function post(user, id, input, reviewer = false) {
       ${tables} WHERE b.id = $2 AND ${reviewer ? '$1 NOT IN (c.user_id,r.recipient_id)' : visible}
       FOR UPDATE OF c, p, b`, [user, id]);
     if (!row) throw new NotFoundError('Booking not found');
+    if (reviewer) await lockReviewer(user);
     await require('./bookingScope').ensureUndisputed(id);
     const state = await read(user, id, 1, reviewer);
     if (!state.actions.includes(input.kind) || input.previous_id !== state.previous_id ||
@@ -140,6 +143,7 @@ async function queue(user, page) {
     JOIN placement_proposals t ON t.id = b.proposal_id
     LEFT JOIN booking_publications proof ON proof.id = x.publication_id
     WHERE x.kind = 'escalated' AND EXISTS (SELECT FROM booking_settlement s WHERE s.booking_id=b.id AND s.state='open' AND NOT ${reviewPending}) AND $1 NOT IN (c.user_id,r.recipient_id)
+      AND EXISTS (SELECT FROM users u WHERE u.id=$1 AND ${activeReviewer})
     ORDER BY x.last_at, b.id LIMIT $2 OFFSET $3`, [user, limit, (page - 1) * limit]);
   const total = rows[0]?.total || 0;
   return { data: rows, pagination: { page, total, limit, totalPages: Math.ceil(total / limit) } };

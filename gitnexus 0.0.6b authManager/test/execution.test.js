@@ -2,6 +2,7 @@ const { before, after, beforeEach, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
 const { marketplace, day, password } = require('../testing/marketplace');
+const whileBlocked = require('../testing/whileBlocked');
 const { reserve } = require('../testing/reservations');
 const { approvedBooking, setWindow } = require('../testing/publications');
 const { sweep } = require('../backend/services/campaign/execution');
@@ -201,4 +202,26 @@ test('both parties can resolve a reported problem without losing the response or
   const eventsAfter = await state(item);
   assert.deepEqual(eventsAfter.data.map(e => e.kind), ['resolved', 'reply', 'issue']);
   assert.ok(eventsAfter.data.every(e => e.publication_id === eventsAfter.publication_id));
+});
+
+test('a reviewer losing the role while waiting cannot conclude an escalation', async () => {
+  const item = await live(0, 3);
+  const reviewer = await market.member('Reviewer');
+  await database.run('UPDATE users SET is_moderator=1 WHERE id=$1', [reviewer.id]);
+  const token = (await api('users/login', null, { usernameOrEmail:reviewer.username, password })).accessToken;
+  const path = events + item.id;
+  const review = events + 'reviews/' + item.id;
+  for (const kind of ['issue','escalated']) {
+    assert.equal((await api(path, buyer.token, note(await state(item),kind))).status,201);
+  }
+  const input = note(await api(review,token),'assessment');
+  const response = await whileBlocked(database,
+    client => client.query('SELECT id FROM campaign_platforms WHERE id=$1 FOR UPDATE',[item.id]),
+    () => api(review,token,input),
+    client => client.query('UPDATE users SET is_moderator=0 WHERE id=$1',[reviewer.id]));
+  assert.equal(response.status,403);
+  const current = await api(review,moderator);
+  assert.deepEqual(current.data.map(e=>e.kind),['escalated','issue']);
+  assert.equal((await api(review,moderator,input)).status,201);
+  assert.equal((await api(review,moderator,input)).status,404);
 });
