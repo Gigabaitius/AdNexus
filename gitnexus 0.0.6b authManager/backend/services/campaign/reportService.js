@@ -1,7 +1,7 @@
 const { database } = require('../../config/database');
 const notifications = require('../notification/notificationService');
 const { NotFoundError } = require('../../utils/errors');
-const { tables, visible, conflict, lockParticipant, settlementTiming } = require('./bookingScope');
+const { tables, visible, conflict, lockParticipant, lockReviewPair, settlementTiming } = require('./bookingScope');
 const publication = require('./publicationScope');
 const { state, join } = require('./reportScope');
 const incidentFor = require('./placementIncident');
@@ -90,6 +90,7 @@ async function review(userId, bookingId, { submission_id, decision, comment, acc
         (!acceptance?.reviewed || acceptance.amount !== amount || acceptance.event_id !== eventId)) {
       throw conflict('Review the current amount and placement history before accepting this report.');
     }
+    if (decision === 'confirmed') await lockReviewPair(row);
     const result = await database.get(`UPDATE booking_reports
       SET status = $3, reviewed_by = $4, reviewed_at = clock_timestamp(), comment = $5,
         acceptance_checked=$7, acceptance_event_id=$8

@@ -42,6 +42,14 @@ async function ensureUndisputed(id) {
   }
 }
 
+// A pair may finish several bookings on different campaigns or trade roles.
+// Serialize final decisions and feedback after the booking lock, before
+// recording the time or reading the pair's history in a fresh statement.
+async function lockReviewPair({advertiser,publisher}) {
+  await database.get('SELECT pg_advisory_xact_lock($1::int,$2::int)',
+    [Math.min(advertiser,publisher),Math.max(advertiser,publisher)]);
+}
+
 async function lockParticipant(userId, bookingId, role) {
   const values = [userId, bookingId];
   const row = await database.get(`SELECT c.user_id AS advertiser, r.recipient_id AS publisher,
@@ -53,4 +61,4 @@ async function lockParticipant(userId, bookingId, role) {
   return row;
 }
 
-module.exports = { failed, reviewPending, settlementLocked, settlementTiming, ensureUndisputed, lockParticipant, today, tables, visible, canChange, bookingState, creativeOpen, conflict };
+module.exports = { failed, reviewPending, settlementLocked, settlementTiming, ensureUndisputed, lockParticipant, lockReviewPair, today, tables, visible, canChange, bookingState, creativeOpen, conflict };

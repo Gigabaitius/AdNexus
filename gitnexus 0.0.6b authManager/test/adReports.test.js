@@ -4,6 +4,7 @@ const { start, stop, database } = require('../testing/app');
 const { marketplace, day, unique, password } = require('../testing/marketplace');
 const { details, approval } = require('../testing/adObjects');
 const { requestPlacement } = require('../testing/tasks');
+const whileBlocked = require('../testing/whileBlocked');
 const { reserve } = require('../testing/reservations');
 
 let market, api, owner, buyer, site, admin, other;
@@ -190,32 +191,8 @@ test('client evidence is scoped to the current role, reviewer and retry round ev
   assert.ok(!JSON.stringify(views).includes(secret));
 });
 
-// Force an HTTP request to pass authentication, then wait on the campaign.
-// Wait for PostgreSQL to confirm the lock conflict before changing the facts.
-async function whileWaiting(id, request, update) {
-  const client = await database.pool.connect();
-  let result;
-  try {
-    await client.query('BEGIN');
-    const lock = await client.query('SELECT pg_backend_pid() AS pid FROM campaigns WHERE id=$1 FOR UPDATE',[id]);
-    result = request();
-    for (let i=0; i<200; i++) {
-      const row = await database.get(`SELECT EXISTS (SELECT FROM pg_stat_activity
-        WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))) AS blocked`,[lock.rows[0].pid]);
-      if (row.blocked) {
-        await update(client);
-        await client.query('COMMIT');
-        return await result;
-      }
-      await new Promise(resolve=>setTimeout(resolve,25));
-    }
-    assert.fail('Expected a request waiting on the campaign');
-  } finally {
-    await client.query('ROLLBACK');
-    client.release();
-    await result;
-  }
-}
+const whileWaiting = (id, request, update) => whileBlocked(database,
+  client => client.query('SELECT id FROM campaigns WHERE id=$1 FOR UPDATE',[id]), request, update);
 
 test('removing the role after authentication prevents opening evidence or approving while waiting for the campaign',async () => {
   const {campaignId} = await requestPlacement(market,buyer,site);

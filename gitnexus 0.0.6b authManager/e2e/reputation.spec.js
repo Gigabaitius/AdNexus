@@ -3,6 +3,7 @@ const { marketplace } = require('../testing/marketplace');
 const { addResult } = require('../testing/results');
 
 test('blind placement reviews, public scores and independent removal',async ({page,baseURL}) => {
+  test.setTimeout(60000);
   const market = marketplace(baseURL);
   const buyer = await market.member('Brand');
   const owner = await market.member('Host');
@@ -64,4 +65,41 @@ test('blind placement reviews, public scores and independent removal',async ({pa
   await findListing();
   await expect(summary).toContainText('Not enough data');
   await expect(summary).not.toContainText('Careful publisher');
+});
+
+test('reviewer sees repeated placements across roles and approves just one review',async ({page,baseURL}) => {
+  test.setTimeout(60000);
+  const market = marketplace(baseURL);
+  const db = require('../testing/app').database;
+  const buyer = await market.member('Brand');
+  const owner = await market.member('Host');
+  const results = {impressions:200,clicks:10,conversions:2};
+  await addResult(db,market,buyer,owner,results);
+  await addResult(db,market,owner,buyer,results);
+  const item = await addResult(db,market,buyer,owner,results);
+  const path = 'campaigns/reputation/'+item.id;
+  const comment = 'Delivered all three posts';
+  const review = await market.api(path,buyer.token,{score:4,owner_score:5,body:comment});
+  expect(review.data.own.moderation).toBe('held');
+  const answer = await market.api(path,owner.token,{score:3,body:'Provided the brief'});
+  expect(answer.data.received).toBeUndefined();
+  await login(page,'DemoAdmin');
+  await expect(page.locator('.admin-main')).toBeVisible();
+  await menu(page,'My account');
+  await page.getByRole('link',{name:'Review',exact:true}).click();
+  const queue = page.locator('#feedback-queue article');
+  const card = queue.filter({hasText:comment});
+  await expect(card).toContainText('3 placements including this one · 1 with roles reversed');
+  await expect(card).toContainText('Repeat business alone');
+  await expect(card).not.toContainText(buyer.username);
+  await expect(card).not.toContainText(owner.username);
+  await fits(page);
+  await card.getByLabel('Reason for review').fill('Comment describes the placement.');
+  await card.getByText('Approve review').click();
+  await expect(card).toHaveCount(0);
+  await expect(queue.filter({hasText:'Provided the brief'})).toHaveCount(1);
+  const received = (await market.api(path,owner.token)).data.received;
+  expect(received.body).toBe(comment);
+  expect(received.repeat).toBeUndefined();
+  expect((await market.api(path,buyer.token)).data.received).toBeUndefined();
 });

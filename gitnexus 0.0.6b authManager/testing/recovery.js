@@ -9,7 +9,7 @@ const { marketplace, password } = require('./marketplace');
 const upgrades = [
   '015_email_change.sql', '016_dispute_assignments.sql', '017_platform_access_interruptions.sql',
   '018_placement_verification.sql', '019_ad_object_reviews.sql', '020_publication_timing.sql',
-  '021_platform_capacity.sql', '022_delivery_evidence.sql'
+  '021_platform_capacity.sql', '022_delivery_evidence.sql', '023_review_order.sql'
 ];
 const pathFor = id => 'campaigns/bookings/'+id+'/creative';
 async function attachment(origin,id,token) {
@@ -59,6 +59,7 @@ async function resume({buyer,host,active,late,bytes}) {
     const migrations = await database.all(`SELECT filename FROM migrations
       WHERE filename = ANY($1::text[]) ORDER BY filename`,[upgrades]);
     assert.deepEqual(migrations.map(row=>row.filename),upgrades);
+    await database.get('SELECT final_at FROM reputation_outcomes LIMIT 0');
     const recovered = await database.all(`SELECT r.platform_version AS requested, t.platform_version AS offered,
       r.requested_url = t.platform_url AS same_url FROM campaign_platforms b
       JOIN placement_requests r ON r.id = b.placement_request_id JOIN placement_proposals t ON t.id = b.proposal_id

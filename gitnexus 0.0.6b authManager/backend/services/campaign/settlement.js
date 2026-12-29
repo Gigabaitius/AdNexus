@@ -4,7 +4,7 @@ const assignments = require('./disputeAssignments');
 const { activeReviewer, eligible, assign } = assignments;
 const notifications = require('../notification/notificationService');
 const { NotFoundError, ValidationError } = require('../../utils/errors');
-const { tables, visible, conflict, today, reviewPending } = require('./bookingScope');
+const { tables, visible, conflict, today, reviewPending, lockReviewPair } = require('./bookingScope');
 
 const rowFields = `s.booking_id, s.state, s.obligation, s.case_id, s.round, s.agreed_price, s.currency,
   s.accepted_amount, s.response_days, s.correction_days, s.dispute_days,
@@ -87,6 +87,13 @@ async function submit(user, id, input) {
     }
     if ((input.action === 'open' && row.state === 'open' && row.in_time) ||
         (input.action === 'appeal' && row.state === 'appealable')) {
+      if (input.action === 'appeal') {
+        await lockReviewPair(row);
+        // An appeal can wait on a different placement across midnight.
+        const inTime = await database.get(`SELECT 1 FROM booking_disputes
+          WHERE id=$1 AND appeal_until >= (clock_timestamp() AT TIME ZONE 'UTC')::date`,[row.case_id]);
+        if (!inTime) throw conflict('The appeal period has ended');
+      }
       return open(row, user, input.note);
     }
     throw conflict('The settlement is no longer open for this action');
@@ -170,6 +177,7 @@ async function rule(user, id, input) {
     const timing = input.publication_time;
     if (timing) await verifyPublication(row, timing);
     const delivery = await deliveryBasis(row,input);
+    if (row.round === 2) await lockReviewPair(row);
     const result = await database.get(`UPDATE booking_disputes SET ruled_at=clock_timestamp(),
         outcome=$2, accepted_amount=$3, fault=$4, explanation=$5,
         publication_id=$7, published_at=$8, publication_source=$9, delivery_basis=$10,
