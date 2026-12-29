@@ -116,10 +116,12 @@ test('report cannot inflate its agreed value, overflow counts or invert the conv
   assert.equal((await send({},buyer)).status,403);
   assert.equal((await send({proposed_amount:40.26})).status,409);
   assert.equal((await send({proposed_amount:40.24,note:'  '})).status,409);
-  const sent = await send({proposed_amount:40.24,note:'One cent discount'});
+  assert.equal((await send({proposed_amount:40.24,note:'One cent discount'})).status,409);
+  const sent = await send({proposed_amount:40.24,note:'One cent discount',source:'Agreed correction'});
   assert.equal(sent.status,201);
   assert.equal((await send({})).status,409);
-  const accept = user => api(path+'/review',user.token,{submission_id:sent.data.id,decision:'confirmed'});
+  const accept = user => api(path+'/review',user.token,{submission_id:sent.data.id,decision:'confirmed',
+    acceptance:{amount:40.24,event_id:null,reviewed:true}});
   assert.equal((await accept(owner)).status,403);
   assert.equal((await accept(buyer)).status,200);
   assert.equal((await accept(buyer)).status,409);

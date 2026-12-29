@@ -16,23 +16,32 @@ const transfer = Joi.object({
   case_id: id.strict(), revision: revision.required()
 }).prefs({stripUnknown:false});
 const statement = Joi.object({
-  publication_time: Joi.forbidden(), published_at: Joi.forbidden(),
+  delivery_basis: Joi.forbidden(), publication_time: Joi.forbidden(), published_at: Joi.forbidden(),
   case_id: id.allow(null), action: Joi.string().valid('open','statement','appeal').required(), note
 });
+const utcSecond = Joi.string().length(20).custom((value, helpers) => {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().replace('.000Z','Z') !== value) {
+    return helpers.message({ custom: 'Use a valid time in UTC (YYYY-MM-DDTHH:mm:ssZ)' });
+  }
+  return value;
+}).required();
 const publicationTime = Joi.object({
   publication_id: id.strict(),
   verified: Joi.boolean().strict().valid(true).required(),
   source: plain(500).required(),
-  published_at: Joi.string().length(20).custom((value, helpers) => {
-    const date = new Date(value);
-    if (!Number.isFinite(date.getTime()) || date.toISOString().replace('.000Z','Z') !== value) {
-      return helpers.message({ custom: 'Use a valid publication time in UTC (YYYY-MM-DDTHH:mm:ssZ)' });
-    }
-    return value;
-  }).required()
+  published_at: utcSecond
+}).prefs({stripUnknown:false});
+const deliveryBasis = Joi.object({
+  method: Joi.string().valid('records','other').required(),
+  source: plain(500).required(),
+  intervals: Joi.when('method', { is:'records',
+    then:Joi.array().items(Joi.object({from:utcSecond,until:utcSecond}).prefs({stripUnknown:false}))
+      .min(1).max(100).required(),
+    otherwise:Joi.forbidden() })
 }).prefs({stripUnknown:false});
 const decision = Joi.object({
-  publication_time: publicationTime, published_at: Joi.forbidden(),
+  delivery_basis: deliveryBasis, publication_time: publicationTime, published_at: Joi.forbidden(),
   case_id: id, revision, note, outcome: Joi.string().valid('fulfilled','partial','failed').required(),
   amount: Joi.number().strict().precision(2).min(0).max(99999999.99).required(),
   fault: Joi.string().valid('none','unknown','publisher','advertiser','both').required()

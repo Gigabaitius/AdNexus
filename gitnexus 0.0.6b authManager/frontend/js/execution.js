@@ -1,3 +1,4 @@
+import { observationLabel } from './delivery.js';
 import auth from './authManager.js';
 import { element, paginate } from './listing.js';
 import { field, timestamp } from './bookingReview.js';
@@ -14,7 +15,8 @@ const labels = {
 const actions = {
   issue: 'Report a problem', reply: 'Respond to the problem', escalated: 'Request independent review',
   resolved: 'Confirm resolution', assessment: 'Send assessment', checked: 'Confirm still live',
-  unreachable: 'Record temporary outage'
+  unreachable: 'Record temporary outage', removed: 'Report early removal',
+  republished: 'Provide new publication evidence', live_again: 'Confirm visible again'
 };
 
 export function executionPanel(item, open, refresh, reviewer = false, recover) {
@@ -52,6 +54,25 @@ export function executionPanel(item, open, refresh, reviewer = false, recover) {
         const form = element('form');
         const kind = field(form, 'Action', 'select', {});
         for (const key of result.actions) kind.add(new Option(actions[key], key));
+        const hint = element('p',null,'notes');
+        form.append(hint);
+        const link = field(form,'Replacement publication URL','input',{type:'url',maxLength:2048});
+        function describe() {
+          const publishing = kind.value === 'republished';
+          const needsLink = publishing && !!result.publication_url;
+          link.parentElement.hidden = link.disabled = !needsLink;
+          link.required = needsLink;
+          hint.textContent = ({
+            removed:'Report removal only if you have evidence. A failed connection alone is inconclusive.',
+            republished:needsLink ? 'Provide the current post link. The original stays in the journal.'
+              : 'Identify the new private post in the agreed evidence below.',
+            live_again:'Check the current post against the approved ad. This records a single observation.',
+            resolved:'Close the problem without confirming that the ad is visible.'
+          })[kind.value] || '';
+          hint.hidden = !hint.textContent;
+        }
+        kind.addEventListener('change',describe);
+        describe();
         const note = field(form, 'Details or evidence', 'textarea', { required: true, rows: 3, maxLength: 1000 });
         const send = element('button', 'Save update', 'primary');
         form.append(send);
@@ -62,7 +83,8 @@ export function executionPanel(item, open, refresh, reviewer = false, recover) {
           try {
             const { previous_id, publication_id, start_date } = result;
             await auth.fetch(url, { method: 'POST', body: JSON.stringify({
-              previous_id, publication_id, start_date, kind: kind.value, note: note.value.trim()
+              previous_id, publication_id, start_date, kind: kind.value, note: note.value.trim(),
+              replacement_url:link.disabled ? undefined : link.value.trim()
             }) });
             await refresh('Placement update saved');
           } catch (error) {
@@ -74,9 +96,10 @@ export function executionPanel(item, open, refresh, reviewer = false, recover) {
       }
       for (const event of result.data) {
         const entry = element('div', null, 'execution-entry');
-        entry.append(element('strong', labels[event.kind] + ' · ' + event.role), timestamp(event.created_at),
+        entry.append(element('strong', (observationLabel(event) || labels[event.kind]) + ' · ' + event.role), timestamp(event.created_at),
           element('p', event.original_start + ' — ' + event.original_end +
             (event.publication_id ? ' · Publication #' + event.publication_id : '')));
+        if (event.replacement_url) entry.append(element('p',event.replacement_url,'notes'));
         if (event.note) entry.append(element('p', event.note, 'notes'));
         box.append(entry);
       }

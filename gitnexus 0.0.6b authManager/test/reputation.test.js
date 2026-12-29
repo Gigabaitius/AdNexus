@@ -180,7 +180,7 @@ test('appeal does not turn a response frozen during the first dispute into a mis
   const path = 'campaigns/settlement/';
   const first = (await api(path+item.id,buyer.token,{action:'open',case_id:null,note:'Check delivery'})).data.id;
   const rule = (token,case_id) => api(path+'reviews/'+item.id,token,
-    {case_id,outcome:'partial',amount:20,fault:'advertiser',note:'Late material'});
+    {case_id,outcome:'partial',delivery_basis:{method:'other',source:'Accepted campaign metrics'},amount:20,fault:'advertiser',note:'Late material'});
   assert.equal((await rule(admin,first)).status,200);
   const appeal = await api(path+item.id,host.token,{case_id:first,action:'appeal',note:'Please recheck'});
   const second = await moderator(t,other);
@@ -240,7 +240,7 @@ test('partial ruling opens reviews only after appeal time, then counts one incom
   assert.equal(opened.status,201);
   const case_id = opened.data.id;
   const ruling = await api(path+'reviews/'+item.id,admin,
-    {case_id,outcome:'partial',amount:15,fault:'publisher',note:'Partial evidence confirmed'});
+    {case_id,outcome:'partial',delivery_basis:{method:'other',source:'Accepted campaign metrics'},amount:15,fault:'publisher',note:'Partial evidence confirmed'});
   assert.equal(ruling.status,200);
   assert.equal((await rate(item)).status,404);
   assert.deepEqual((await platform(item)).facts,{});

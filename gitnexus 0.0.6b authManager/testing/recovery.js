@@ -9,7 +9,7 @@ const { marketplace, password } = require('./marketplace');
 const upgrades = [
   '015_email_change.sql', '016_dispute_assignments.sql', '017_platform_access_interruptions.sql',
   '018_placement_verification.sql', '019_ad_object_reviews.sql', '020_publication_timing.sql',
-  '021_platform_capacity.sql'
+  '021_platform_capacity.sql', '022_delivery_evidence.sql'
 ];
 const pathFor = id => 'campaigns/bookings/'+id+'/creative';
 async function attachment(origin,id,token) {
@@ -123,6 +123,10 @@ async function check() {
           CHECK (type IN ('email','phone','password_reset','api_activation'))`);
       await app.database.run('ALTER TABLE placement_requests DROP COLUMN platform_version, DROP COLUMN requested_url');
       await app.database.run('ALTER TABLE placement_proposals DROP COLUMN platform_version');
+      await app.database.run('ALTER TABLE booking_reports DROP COLUMN acceptance_event_id, DROP COLUMN acceptance_checked');
+      await app.database.run(`ALTER TABLE booking_execution_events DROP CONSTRAINT observed_publication_event,
+        DROP COLUMN observation, DROP COLUMN replacement_url`);
+      await app.database.run('ALTER TABLE booking_disputes DROP COLUMN delivery_basis');
       await app.database.run('ALTER TABLE booking_disputes DROP COLUMN publication_id, DROP COLUMN published_at, DROP COLUMN publication_source');
       await app.database.run('ALTER TABLE campaign_ad_objects DROP COLUMN review_round');
       const removed = await app.database.run(`DELETE FROM migrations

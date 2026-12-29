@@ -1,3 +1,4 @@
+import { observationLabel, deliveryFields, deliveryRecord, utcValue } from './delivery.js';
 import auth from './authManager.js';
 import { element, button, paginate } from './listing.js';
 import { field, timestamp } from './bookingReview.js';
@@ -53,7 +54,9 @@ function facts(record) {
     [r.source, r.impressions + ' impressions · ' + r.clicks + ' clicks · ' + r.conversions + ' actions',
       money(r.proposed_amount ?? t.agreed_price,record.currency), r.note, r.comment]);
   for (const c of record.changes || []) line(c.kind + ' · ' + c.status, c.created_at, [c.note, c.start_date, c.end_date]);
-  for (const c of record.checks || []) line(c.kind.replaceAll('_',' '), c.at, [c.note]);
+  for (const c of record.checks || []) line(
+    [observationLabel(c) || c.kind.replaceAll('_',' '), c.role, c.id && 'Event #' + c.id].filter(Boolean).join(' · '),
+    c.at, [c.replacement_url,c.note]);
   return box;
 }
 
@@ -70,13 +73,14 @@ function history(data, content) {
     if (entry.outcome) block.append(element('strong', labels[entry.outcome] + ' · ' + money(entry.amount,data.currency)),
       timestamp(entry.ruled_at), element('p','Responsibility · ' + responsibilities[entry.fault]),
       element('p',entry.explanation,'notes'));
-    if (entry.publication_time) {
-      const timing = entry.publication_time;
+    if (entry.publication_time || entry.delivery_basis) {
       const status = entry.id === data.case_id
         ? (data.state === 'appealable' ? 'Open to appeal' : 'Final decision')
         : (data.state === 'appeal' ? 'Original decision under appeal' : 'Superseded');
-      block.append(element('strong', 'Published · Post #' + timing.publication_id + ' · ' + status),
+      const timing = entry.publication_time;
+      if (timing) block.append(element('strong', 'Published · Post #' + timing.publication_id + ' · ' + status),
         timestamp(timing.published_at), element('p',timing.source,'notes'));
+      if (entry.delivery_basis) block.append(deliveryRecord(entry.delivery_basis,status));
     }
     content.append(block);
   }
@@ -104,14 +108,14 @@ function publicationFields(form, record) {
   form.append(box);
   return () => verified.checked ? {
     publication_id:post.id, verified:true, source:source.value.trim(),
-    published_at:when.value + (when.value.length === 16 ? ':00Z' : 'Z')
+    published_at:utcValue(when)
   } : undefined;
 }
 
 function formFor(data, reviewer, save) {
   const last = data.cases.at(-1);
   const form = element('form');
-  let action, title, outcome, amount, fault, getTime;
+  let action, title, outcome, amount, fault, getTime, getDelivery;
   if (reviewer) {
     title = 'Record decision';
     outcome = field(form, 'Outcome', 'select', { required: true });
@@ -127,6 +131,7 @@ function formFor(data, reviewer, save) {
       fault.value = outcome.value === 'fulfilled' ? 'none' : 'unknown';
     });
     getTime = publicationFields(form, data.evidence);
+    getDelivery = deliveryFields(form, outcome, data.evidence);
     form.append(element('p', data.round === 1 ? 'A different reviewer must decide an appeal.' : 'This decision is final.'));
   } else if (data.can_open) {
     action = 'open';
@@ -151,6 +156,7 @@ function formFor(data, reviewer, save) {
     send.disabled = true;
     const values = reviewer ? { revision: data.revision, outcome: outcome.value, amount: amount.valueAsNumber, fault: fault.value } : { action };
     if (getTime) values.publication_time = getTime();
+    if (getDelivery) values.delivery_basis = getDelivery();
     try { await save({ ...values, case_id: data.case_id, note: note.value.trim() }); }
     finally { send.disabled = false; }
   });

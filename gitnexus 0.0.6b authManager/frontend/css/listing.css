@@ -236,3 +236,17 @@
 .feedback form > * { min-width: 0; }
 .feedback form button { justify-self: start; }
 .feedback textarea, .feedback select { display: block; width: 100%; margin-top: 5px; }
+
+.delivery-record, #account .delivery-basis {
+  border: 1px solid #d5dee8;
+  border-radius: 8px;
+  padding: 12px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+#account .delivery-basis label { display: block; margin: 10px 0; min-width: 0; }
+.delivery-basis :is(select, input, textarea) { width: 100%; max-width: 100%; min-width: 0; }
+.delivery-interval { padding: 8px 0; border-top: 1px solid #d5dee8; }
+.delivery-record time { display: inline; }
+.report label.accept-amount { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.report label.accept-amount input { flex: 0 0 18px; order: -1; }

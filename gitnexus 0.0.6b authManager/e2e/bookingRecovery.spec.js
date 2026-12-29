@@ -51,7 +51,8 @@ test('a report confirmed elsewhere replaces the stale correction form and keeps 
   const card = await open(page,buyer,item,'report');
   const panel = card.locator('.report');
   await panel.getByLabel('Advertiser comment').fill('My unfinished question');
-  expect((await api(url+'/review',buyer.token,{submission_id,decision:'confirmed'})).status).toBe(200);
+  expect((await api(url+'/review',buyer.token,{submission_id,decision:'confirmed',
+    acceptance:{amount:25,event_id:null,reviewed:true}})).status).toBe(200);
   await panel.getByText('Request corrections').click();
   await expect(panel.locator('.ad-state')).toHaveText('Confirmed');
   await expect(card).toContainText('Remaining budget 75.00 EUR');
@@ -67,6 +68,7 @@ test('an overnight review cutoff blocks the old confirmation until the independe
   await expect(card.getByText('Confirm report')).toBeVisible();
   await setWindow(db,item,-7,-6);
   await db.run("UPDATE booking_reports SET submitted_at=now()-interval '96 hours' WHERE id=$1",[submission_id]);
+  await card.getByLabel('I reviewed the evidence').check();
   await card.getByText('Confirm report').click();
   await expect(card).toContainText('Deadline passed on '+day(-1)+' UTC');
   await expect(card.getByText('Confirm report')).toHaveCount(0);

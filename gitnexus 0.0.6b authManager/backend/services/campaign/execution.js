@@ -1,4 +1,8 @@
 const { database } = require('../../config/database');
+const incidentFor = require('./placementIncident');
+const { checkChannel } = require('./publicationService');
+// A positive recheck also completes the scheduled check for the current day.
+const observations = { removed:'issue', republished:'reply', live_again:'checked' };
 const sweepIds = require('./sweepIds');
 const notifications = require('../notification/notificationService');
 const { NotFoundError } = require('../../utils/errors');
@@ -52,10 +56,19 @@ async function sweep() {
 
 function actions(row, user) {
   if (row.frozen || row.kind === 'escalated') return [];
-  if (row.kind === 'issue') return row.actor_id === user ? ['resolved', 'escalated'] : ['reply', 'escalated'];
-  if (row.kind === 'reply') return row.actor_id === user ? ['escalated'] : ['resolved', 'escalated'];
+  if (['issue','reply'].includes(row.kind)) {
+    const allowed = row.kind === 'issue'
+      ? (row.actor_id === user ? ['resolved','escalated'] : ['reply','escalated'])
+      : (row.actor_id === user ? ['escalated'] : ['resolved','escalated']);
+    if (row.in_period && row.incident?.events[0].observation === 'removed') {
+      if (allowed.includes('reply') && row.publisher === user && !row.access_lost) allowed.push('republished');
+      if (allowed.includes('resolved') && row.advertiser === user) allowed.push('live_again');
+    }
+    return allowed;
+  }
   if (row.status !== 'approved') return [];
   const allowed = ['issue'];
+  if (row.confirmed && row.advertiser === user) allowed.push('removed');
   if (row.delay && row.kind !== 'assessment') allowed.push('escalated');
   if (row.check_now && row.advertiser === user) allowed.unshift('checked', 'unreachable');
   return allowed;
@@ -67,18 +80,23 @@ async function read(user, id, page = 1, reviewer = false) {
       b.status, EXISTS (SELECT FROM booking_settlement s WHERE s.booking_id=b.id AND (s.state <> 'open' OR ${reviewPending})) AS frozen, x.kind, x.actor_id, x.previous_id, x.publication_id, x.delay,
       to_char(b.start_date,'YYYY-MM-DD') AS start_date, to_char(b.end_date,'YYYY-MM-DD') AS end_date,
       to_char(x.check_due,'YYYY-MM-DD') AS check_due, x.check_due <= x.today AS check_now,
+      x.today BETWEEN b.start_date AND b.end_date AS in_period,
+      p.access_lost, post.status='confirmed' AS confirmed, post.publication_url,
+      coalesce(post.platform_url,(SELECT platform_url FROM placement_proposals WHERE id=b.proposal_id),p.url) AS platform_url,
+      ${incidentFor('x.publication_id')} AS incident,
       (SELECT count(*)::int FROM booking_execution_events WHERE booking_id = b.id) AS total,
       coalesce((SELECT json_agg(entry ORDER BY id DESC) FROM (
-        SELECT e.id, e.kind, e.note, e.created_at, e.original_start, e.original_end, e.publication_id,
+        SELECT e.id, e.kind, e.observation, e.replacement_url, e.note, e.created_at, e.original_start, e.original_end, e.publication_id,
           CASE WHEN e.actor_id IS NULL THEN 'system' WHEN e.actor_id = c.user_id THEN 'advertiser'
             WHEN e.actor_id = r.recipient_id THEN 'publisher' ELSE 'reviewer' END AS role
         FROM booking_execution_events e WHERE e.booking_id = b.id ORDER BY id DESC LIMIT $3 OFFSET $4
       ) entry), '[]') AS data
     ${tables} JOIN booking_execution x ON x.booking_id = b.id
+    LEFT JOIN booking_publications post ON post.booking_id=b.id AND post.id=x.publication_id
     WHERE b.id = $2 AND ${reviewer ? "x.kind = 'escalated' AND $1 NOT IN (c.user_id,r.recipient_id)" : visible}`,
   [user, id, limit, (page - 1) * limit]);
   if (!row || (reviewer && row.frozen)) throw new NotFoundError('Booking not found');
-  const { advertiser, publisher, actor_id, total, check_now, ...result } = row;
+  const { advertiser, publisher, actor_id, total, check_now, access_lost, ...result } = row;
   return { ...result, actions: reviewer ? ['assessment'] : actions(row, user),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 }
@@ -95,12 +113,20 @@ async function post(user, id, input, reviewer = false) {
         state.publication_id !== input.publication_id || input.start_date !== state.start_date) {
       throw conflict('Placement changed. Refresh the booking before responding.');
     }
+    const observation = Object.hasOwn(observations,input.kind) ? input.kind : null;
+    const kind = observation ? observations[observation] : input.kind;
+    if (observation === 'republished') {
+      if (!!state.publication_url !== !!input.replacement_url) {
+        throw conflict('Use the original evidence type. Provide the public link or describe the private evidence.');
+      }
+      if (input.replacement_url) checkChannel(state.platform_url,input.replacement_url);
+    }
     await record(id);
     const event = await database.get(`INSERT INTO booking_execution_events
-      (booking_id, actor_id, kind, note, original_start, original_end, publication_id)
-      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, kind`,
-    [id, user, input.kind, input.note, state.start_date, state.end_date, state.publication_id]);
-    await notify(row, input.kind, user);
+      (booking_id, actor_id, kind, note, original_start, original_end, publication_id, observation, replacement_url)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, kind, observation`,
+    [id, user, kind, input.note, state.start_date, state.end_date, state.publication_id, observation, input.replacement_url]);
+    await notify(row, kind, user);
     return event;
   });
 }

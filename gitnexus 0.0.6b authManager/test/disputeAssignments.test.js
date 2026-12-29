@@ -36,7 +36,7 @@ async function fixture(t) {
     return user;
   };
   const decide = (case_id, token=admin) => api(base+'reviews/'+item.id, token,
-    {case_id,outcome:'partial',amount:13,fault:'publisher',note:'Verified partial delivery'});
+    {case_id,outcome:'partial',delivery_basis:{method:'other',source:'Accepted campaign metrics'},amount:13,fault:'publisher',note:'Verified partial delivery'});
   const move = (case_id, revision=0, token=admin) => api(desk+'/'+item.id,token,{case_id,revision});
   const current = async () => (await api(desk,admin)).data.find(row=>row.booking_id===item.id);
   const due = (caseId,days) => database.run('UPDATE booking_disputes SET due_on=$2 WHERE id=$1',[caseId,day(days)]);
@@ -175,7 +175,7 @@ test('a reviewer who gets a case back cannot rule using a form from their earlie
   assert.ok(fresh.revision > before.revision);
   assert.ok((await current()).revision > 0);
   const submit = revision => api(path,admin,{case_id:id,revision,
-    outcome:'partial',amount:13,fault:'publisher',note:'Checked after return'});
+    outcome:'partial',delivery_basis:{method:'other',source:'Accepted campaign metrics'},amount:13,fault:'publisher',note:'Checked after return'});
   assert.equal((await submit(before.revision)).status,409);
   assert.equal((await record()).accepted_amount,null);
   assert.equal((await submit(fresh.revision)).status,200);

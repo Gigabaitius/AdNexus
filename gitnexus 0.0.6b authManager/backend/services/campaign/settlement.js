@@ -56,7 +56,10 @@ async function open(row, user, reason) {
         FROM booking_publications pub WHERE booking_id=b.id),
       'reports', (SELECT jsonb_agg(to_jsonb(rep) - 'submitted_by' - 'reviewed_by' ORDER BY id)
         FROM booking_reports rep WHERE booking_id=b.id),
-      'checks', (SELECT jsonb_agg(jsonb_build_object('kind',kind,'note',note,'at',created_at,
+      'checks', (SELECT jsonb_agg(jsonb_build_object('id',id,'kind',kind,'note',note,'at',created_at,
+        'observation',observation,'replacement_url',replacement_url,
+        'role',CASE WHEN actor_id IS NULL THEN 'system' WHEN actor_id=c.user_id THEN 'advertiser'
+          WHEN actor_id=r.recipient_id THEN 'publisher' ELSE 'reviewer' END,
         'start',original_start,'end',original_end,'publication',publication_id) ORDER BY id)
         FROM booking_execution_events WHERE booking_id=b.id),
       'changes', (SELECT jsonb_agg(to_jsonb(ch) - 'author_id' - 'decided_by' ORDER BY id)
@@ -107,6 +110,37 @@ async function verifyPublication(row, timing) {
     'Check the latest public link. Publication time must be between ad approval and evidence submission.');
 }
 
+// The timestamps of checks are observations, not the boundaries of paid time.
+// Only a reviewer can enter intervals from records. No fee is inferred from them.
+async function deliveryBasis(row, input) {
+  const basis = input.delivery_basis;
+  const { evidence } = await database.get('SELECT evidence FROM booking_disputes WHERE id=$1',[row.case_id]);
+  const removed = evidence.checks?.some(event => event.observation === 'removed');
+  if (input.outcome === 'partial' || (input.outcome === 'fulfilled' && removed)) {
+    if (!basis) throw new ValidationError('Explain which records or agreement support the accepted amount.');
+  } else if (basis) {
+    throw new ValidationError('Delivery evidence is not applicable to this outcome.');
+  }
+  if (basis?.method !== 'records') return basis;
+  const approved = evidence.ads?.find(ad => ad.status === 'approved');
+  const approval = Date.parse(approved?.reviewed_at);
+  if (!Number.isFinite(approval)) throw new ValidationError('No approved ad in the case record.');
+  const start = Date.parse(row.start_date + 'T00:00:00Z');
+  const end = Date.parse(row.end_date + 'T00:00:00Z') + 86400000;
+  let earliest = Math.max(start,approval,input.publication_time ? Date.parse(input.publication_time.published_at) : start);
+  let seconds = 0;
+  for (const interval of basis.intervals) {
+    const from = Date.parse(interval.from);
+    const until = Date.parse(interval.until);
+    if (from < earliest || until <= from || until > end) {
+      throw new ValidationError('Use ordered, non-overlapping intervals within the booking, after approval and publication.');
+    }
+    seconds += (until - from) / 1000;
+    earliest = until;
+  }
+  return { ...basis, seconds };
+}
+
 async function rule(user, id, input) {
   return database.withTransaction(async () => {
     const row = await lock(user, id, false);
@@ -135,13 +169,14 @@ async function rule(user, id, input) {
     }
     const timing = input.publication_time;
     if (timing) await verifyPublication(row, timing);
+    const delivery = await deliveryBasis(row,input);
     const result = await database.get(`UPDATE booking_disputes SET ruled_at=clock_timestamp(),
         outcome=$2, accepted_amount=$3, fault=$4, explanation=$5,
-        publication_id=$7, published_at=$8, publication_source=$9,
+        publication_id=$7, published_at=$8, publication_source=$9, delivery_basis=$10,
         appeal_until=CASE WHEN round=1 THEN ${today} + $6::int END
       WHERE id=$1 AND ruled_at IS NULL RETURNING id, outcome, accepted_amount`,
     [row.case_id, outcome, amount, fault, note, row.dispute_days,
-      timing?.publication_id, timing?.published_at, timing?.source]);
+      timing?.publication_id, timing?.published_at, timing?.source, delivery]);
     await notify(row, row.round === 1 ? 'Decision available for appeal' : 'Final appeal decision');
     return result;
   });
@@ -157,6 +192,7 @@ async function read(user, id, reviewer = false) {
         WHEN d.opened_by=c.user_id THEN 'advertiser' ELSE 'publisher' END,
       'assigned',d.assigned_to IS NOT NULL,'due_on',d.due_on,'outcome',d.outcome,'amount',d.accepted_amount,
       'fault',d.fault,'explanation',d.explanation,'ruled_at',d.ruled_at,'appeal_until',d.appeal_until,
+      'delivery_basis',d.delivery_basis,
       'publication_time',CASE WHEN d.published_at IS NOT NULL THEN json_build_object(
         'publication_id',d.publication_id,'published_at',d.published_at,'source',d.publication_source) END,
       'statements',coalesce((SELECT json_agg(json_build_object('role',CASE WHEN st.author_id=c.user_id

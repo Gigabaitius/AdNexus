@@ -4,6 +4,7 @@ const { NotFoundError } = require('../../utils/errors');
 const { tables, visible, conflict, lockParticipant, settlementTiming } = require('./bookingScope');
 const publication = require('./publicationScope');
 const { state, join } = require('./reportScope');
+const incidentFor = require('./placementIncident');
 const metrics = require('./reportMetrics');
 
 const scope = `${tables} ${publication.joins} ${join} WHERE ${visible} AND b.id = $2`;
@@ -15,10 +16,12 @@ async function list(userId, bookingId, page) {
   const row = await database.get(`SELECT ${state} AS report_status, ${settlementTiming}, b.agreed_price, b.currency,
       to_char(b.end_date+1,'YYYY-MM-DD') AS report_from, ${publicationId} AS publication_id,
       CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END AS role,
+      ${incidentFor('proof.id')} AS incident,
       r.pricing_model, r.metric, (SELECT volume FROM placement_proposals WHERE id = b.proposal_id) AS volume,
       (SELECT count(*)::int FROM booking_reports WHERE booking_id = b.id) AS total,
       COALESCE((SELECT json_agg(entry ORDER BY version DESC) FROM (
-        SELECT id, version, impressions, clicks, conversions, source, proposed_amount, note, submitted_at, status, comment, reviewed_at
+        SELECT id, version, impressions, clicks, conversions, source, proposed_amount, note, submitted_at, status, comment, reviewed_at,
+          acceptance_checked, acceptance_event_id
         FROM booking_reports WHERE booking_id = b.id ORDER BY version DESC LIMIT $3 OFFSET $4
       ) entry), '[]') AS data
     ${scope}`, [userId, bookingId, limit, (page - 1) * limit]);
@@ -33,7 +36,8 @@ async function current(userId, bookingId, role) {
   const row = await lockParticipant(userId, bookingId, role);
   // Re-read after acquiring the lock so concurrent reviews cannot both succeed.
   const latest = await database.get(`SELECT ${state} AS status, ${publicationId} AS publication_id,
-      b.agreed_price, s.due_on < s.today AS overdue,
+      b.agreed_price, report.proposed_amount, s.due_on < s.today AS overdue,
+      ${incidentFor('proof.id')} AS incident,
       (SELECT kind IN ('issue','reply','escalated') FROM booking_execution WHERE booking_id=b.id) AS unresolved, report.id AS latest_id, report.version ${scope}`, [userId, bookingId]);
   if (!latest) throw new NotFoundError('Booking not found');
   if (latest.overdue) throw conflict('Deadline passed. Independent review is required.');
@@ -58,16 +62,20 @@ async function submit(userId, bookingId, input) {
     if (amount > Number(row.agreed_price) || (amount < Number(row.agreed_price) && !note)) {
       throw conflict('A lower amount requires an explanation. The amount cannot exceed the booking.');
     }
+    const source = input.source ?? 'Publisher declaration';
+    if (amount < Number(row.agreed_price) && source.toLowerCase() === 'publisher declaration') {
+      throw conflict('For a reduced amount, identify the supporting records or agreement in Source of figures.');
+    }
     const result = await database.get(`INSERT INTO booking_reports
         (booking_id, publication_id, version, impressions, clicks, conversions, note, submitted_by, source, proposed_amount)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, version, status`,
-    [bookingId, row.publication_id, (row.version ?? 0) + 1, impressions, clicks, conversions, note, userId, input.source ?? 'Publisher declaration', amount]);
+    [bookingId, row.publication_id, (row.version ?? 0) + 1, impressions, clicks, conversions, note, userId, source, amount]);
     await notify(row, row.advertiser, result, 'Report ready for review');
     return result;
   });
 }
 
-async function review(userId, bookingId, { submission_id, decision, comment }) {
+async function review(userId, bookingId, { submission_id, decision, comment, acceptance }) {
   return database.withTransaction(async () => {
     const row = await current(userId, bookingId, 'advertiser');
     if (row.status !== 'submitted' || row.latest_id !== submission_id) {
@@ -76,10 +84,18 @@ async function review(userId, bookingId, { submission_id, decision, comment }) {
     if (decision === 'confirmed' && row.unresolved) {
       throw conflict('Resolve the placement problem or open a dispute before final acceptance.');
     }
+    const amount = Number(row.proposed_amount ?? row.agreed_price);
+    const eventId = row.incident?.event_id ?? null;
+    if (decision === 'confirmed' && (acceptance || eventId || amount < Number(row.agreed_price)) &&
+        (!acceptance?.reviewed || acceptance.amount !== amount || acceptance.event_id !== eventId)) {
+      throw conflict('Review the current amount and placement history before accepting this report.');
+    }
     const result = await database.get(`UPDATE booking_reports
-      SET status = $3, reviewed_by = $4, reviewed_at = now(), comment = $5
+      SET status = $3, reviewed_by = $4, reviewed_at = clock_timestamp(), comment = $5,
+        acceptance_checked=$7, acceptance_event_id=$8
       WHERE booking_id = $1 AND id = $2 AND status = 'submitted' AND publication_id = $6
-      RETURNING id, version, status`, [bookingId, submission_id, decision, userId, comment, row.publication_id]);
+      RETURNING id, version, status`, [bookingId, submission_id, decision, userId, comment, row.publication_id,
+        !!acceptance, acceptance?.event_id]);
     if (!result) throw conflict('This report cannot be reviewed');
     if (decision === 'confirmed') {
       // Only the agreed figures reach the booking. Never increment on corrections.

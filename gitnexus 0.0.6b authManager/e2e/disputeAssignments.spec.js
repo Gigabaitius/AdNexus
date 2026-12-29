@@ -24,7 +24,7 @@ async function setup(baseURL) {
     await role(true);
   }
   const decision = (case_id,token) => api(base+'reviews/'+item.id,token,
-    {case_id,outcome:'partial',amount:12,fault:'publisher',note:'Partial delivery'});
+    {case_id,outcome:'partial',delivery_basis:{method:'other',source:'Accepted campaign metrics'},amount:12,fault:'publisher',note:'Partial delivery'});
   return {api,item,buyer,reviewer,role,admin,id,late,decision};
 }
 
@@ -132,6 +132,8 @@ test('a ruling drafted before a round trip must be reviewed again after the case
     await card.getByLabel('Outcome').selectOption('partial');
     await card.getByLabel('Accepted amount').fill('10');
     await card.getByLabel('Responsibility').selectOption('publisher');
+    await card.getByLabel('Basis for amount').selectOption('other');
+    await card.getByLabel('Supporting records or agreement').fill('Accepted campaign metrics');
     await card.getByLabel('Decision and reasons').fill('Checked delivery against evidence.');
   }
   await draft();

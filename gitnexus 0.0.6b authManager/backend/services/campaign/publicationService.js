@@ -101,4 +101,4 @@ async function review(userId, bookingId, { submission_id, decision, comment }) {
   });
 }
 
-module.exports = { list, submit, review };
+module.exports = { list, submit, review, checkChannel };

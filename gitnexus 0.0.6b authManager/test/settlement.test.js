@@ -31,12 +31,13 @@ const submit = (item, overrides = {}) => api(route(item) + '/report', host.token
   publication_id: item.publicationId, previous_id: null, impressions: 1200, clicks: 30, conversions: 5,
   source: 'Publisher statistics, campaign segment', ...overrides
 });
-const accept = (item, id) => api(route(item) + '/report/review', buyer.token,
-  { submission_id: id, decision: 'confirmed' });
+const accept = (item, id, amount) => api(route(item) + '/report/review', buyer.token,
+  { submission_id: id, decision: 'confirmed', acceptance:amount && {amount,event_id:null,reviewed:true} });
 const dispute = (item, action = 'open', case_id = null, user = buyer) =>
   api(root + item.id, user.token, { action, case_id, note: 'Evidence for ' + action });
 const rule = (item, case_id, input = {}, token = admin) => api(root + 'reviews/' + item.id, token,
-  { case_id, outcome: 'partial', amount: 12.35, fault: 'publisher', note: 'Only the first placement was live.', ...input });
+  { case_id, outcome: 'partial', amount: 12.35,
+    delivery_basis:input.outcome && input.outcome!=='partial' ? undefined : {method:'other',source:'Publisher statistics'}, fault: 'publisher', note: 'Only the first placement was live.', ...input });
 const expire = async id => database.run("UPDATE booking_disputes SET appeal_until=$2 WHERE id=$1", [id,day(-1)]);
 
 test('the first publication confirmation cannot close a multi-day placement or unlock an early report', async () => {
@@ -55,11 +56,12 @@ test('the first publication confirmation cannot close a multi-day placement or u
   assert.equal((await submit(item, { proposed_amount: 15 })).status, 409);
   const sent = await submit(item, { proposed_amount: 15.75, note: 'Only two days' });
   assert.equal(sent.status, 201);
+  assert.equal((await accept(item,sent.data.id)).status,409);
   const [record] = (await api(route(item) + '/report', buyer.token)).data;
   assert.equal(record.proposed_amount, 15.75);
   assert.equal(record.source, 'Publisher statistics, campaign segment');
   assert.equal((await campaign(item)).budget_remaining, '59.75');
-  const results = await Promise.all([accept(item, sent.data.id), accept(item, sent.data.id)]);
+  const results = await Promise.all([accept(item, sent.data.id,15.75), accept(item, sent.data.id,15.75)]);
   assert.deepEqual(results.map(r => r.status).sort(), [200,409]);
   assert.equal((await campaign(item)).budget_remaining, '84.25');
   assert.equal((await details(item)).state, 'partial');
@@ -303,7 +305,12 @@ test('a live issue blocks final acceptance until the author confirms resolution'
   assert.equal((await post('issue')).status,201);
   assert.equal((await accept(item,report.data.id)).status,409);
   assert.equal((await post('resolved')).status,201);
-  assert.equal((await accept(item,report.data.id)).status,200);
+  // A tab opened before the incident cannot silently accept the new history.
+  assert.equal((await accept(item,report.data.id)).status,409);
+  const review = route(item)+'/report';
+  const event_id = (await api(review,buyer.token)).incident.event_id;
+  assert.equal((await api(review+'/review',buyer.token,{submission_id:report.data.id,
+    decision:'confirmed',acceptance:{amount:40.25,event_id,reviewed:true}})).status,200);
   assert.equal((await details(item)).state,'fulfilled');
   assert.equal((await post('issue')).status,409);
 });
@@ -341,7 +348,7 @@ test('custom response, correction and appeal windows use the terms accepted by b
 test('released balance can fund another booking but closing a campaign prevents new requests', async () => {
   const item = await confirmedPlacement(database,market,buyer,host,{ budget:55 });
   const result = await submit(item,{ proposed_amount:10, note:'First hours only' });
-  assert.equal((await accept(item,result.data.id)).status,200);
+  assert.equal((await accept(item,result.data.id,10)).status,200);
   const next = await reserve(api,buyer,host,await market.publish(host),7,1,'native',{campaignId:item.campaignId});
   assert.equal((await campaign(item)).budget_remaining,'4.75');
   assert.equal((await close(item)).status,409);
