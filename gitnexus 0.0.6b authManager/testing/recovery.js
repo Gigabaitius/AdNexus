@@ -8,7 +8,8 @@ const { marketplace, password } = require('./marketplace');
 
 const upgrades = [
   '015_email_change.sql', '016_dispute_assignments.sql', '017_platform_access_interruptions.sql',
-  '018_placement_verification.sql', '019_ad_object_reviews.sql', '020_publication_timing.sql'
+  '018_placement_verification.sql', '019_ad_object_reviews.sql', '020_publication_timing.sql',
+  '021_platform_capacity.sql'
 ];
 const pathFor = id => 'campaigns/bookings/'+id+'/creative';
 async function attachment(origin,id,token) {

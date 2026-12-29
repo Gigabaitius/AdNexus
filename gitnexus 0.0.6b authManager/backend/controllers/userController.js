@@ -370,12 +370,18 @@ class UserController {
    */
   static async getSubscriptionFeatures(req, res) {
     try {
-      const userId = parseInt(req.params.id);
-      const features = await SubscriptionService.getAvailableFeatures(userId);
+      res.set('Cache-Control', 'private, no-store');
+      if (!/^[1-9][0-9]{0,9}$/.test(req.params.id) || Number(req.params.id) > 2147483647) {
+        return res.status(400).json({ error: 'Invalid account' });
+      }
+      if (Number(req.params.id) !== req.user.id) {
+        return res.status(403).json({ error: 'Insufficient permissions' });
+      }
+      const features = await SubscriptionService.getAvailableFeatures(req.user.id);
       res.json(features);
     } catch (error) {
-      logger.error(`Error getting features for user ${req.params.id}:`, error);
-      res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ error: error.message });
+      logger.error('Failed to read platform limits', error);
+      res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ error: 'Could not load platform limits' });
     }
   }
 

@@ -322,6 +322,7 @@ class PlatformModel extends BaseModel {
       `SELECT count(*)::int AS total FROM platforms p WHERE ${where}`, values);
     const data = await this.safeQuery('all', `
       SELECT p.*, pm.moderation_status, pm.moderation_notes, ${offer.tradable} AS accepting_orders,
+        CASE WHEN p.status='draft' THEN p.updated_at::text END AS draft_revision,
         v.verification_status = 'verified' AS is_verified,
         v.verification_status, v.ownership_method,
         proof.expires_at AT TIME ZONE 'UTC' AS valid_until,

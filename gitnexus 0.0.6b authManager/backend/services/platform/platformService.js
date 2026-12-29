@@ -1,3 +1,4 @@
+const capacity = require('./capacity');
 const resource = require('../../models/platform/resource');
 const { bookingWindow } = require('../../models/platform/publicOffer');
 const notifications = require('../notification/notificationService');
@@ -44,12 +45,12 @@ class PlatformService {
     const { count: platformCount } = await database.get(
       'SELECT count(*)::int AS count FROM platforms WHERE user_id = $1 AND deleted_at IS NULL', [userId]
     );
-    const subscriptionCheck = await this.checkSubscriptionLimits(userId, platformCount);
+    const slots = capacity.summary(platformCount);
 
-    if (!subscriptionCheck.canCreate) {
+    if (!slots.platforms_remaining) {
       throw new BusinessError('Platform creation limit reached', {
-        limit: subscriptionCheck.limit,
-        current: platformCount
+        limit: slots.platforms_limit,
+        current: slots.platforms_used
       });
     }
 
@@ -337,6 +338,9 @@ class PlatformService {
 
     if (Object.keys(platformUpdates).length > 0) {
       await PlatformModel.update(platformId, platformUpdates);
+    } else {
+      // A child-table edit must also invalidate an open draft removal prompt.
+      await database.run('UPDATE platforms SET updated_at=clock_timestamp() WHERE id=$1', [platformId]);
     }
 
     // Обновляем связанные таблицы
@@ -453,11 +457,14 @@ class PlatformService {
     });
   }
 
-  static async deletePlatform(platformId, userId) {
+  static async deletePlatform(platformId, userId, draftRevision = null) {
     return database.withTransaction(async () => {
-      const row = await database.get(`SELECT id FROM platforms WHERE id = $1 AND user_id = $2
-        AND deleted_at IS NULL FOR UPDATE`, [platformId, userId]);
+      const row = await database.get(`SELECT id, status, updated_at::text AS revision FROM platforms
+        WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE`, [platformId, userId]);
       if (!row) throw new NotFoundError('Platform not found');
+      if (draftRevision !== null && (row.status !== 'draft' || draftRevision !== row.revision)) {
+        throw new BusinessError('Draft changed. Refresh your platforms before removing it.');
+      }
       if (await database.get(`SELECT 1 FROM campaign_platforms b WHERE b.platform_id = $1
         AND ${resource.openBooking} LIMIT 1`, [platformId])) {
         throw new BusinessError('Complete or cancel outstanding bookings before deleting this platform');
@@ -475,7 +482,7 @@ class PlatformService {
   static async getUserPlatforms(userId, options = {}) {
     const result = await PlatformModel.findByUserId(userId, options);
     const stats = await PlatformModel.countByStatus(userId);
-    return { platforms: result.data, pagination: result.pagination, stats };
+    return { platforms: result.data, pagination: result.pagination, stats, capacity: capacity.fromStats(stats) };
   }
 
   /** Поиск площадок
@@ -487,30 +494,6 @@ class PlatformService {
     const { data, pagination } = await PlatformModel.search(filters, options);
     await require('../campaign/reputation').attachPlatforms(data);
     return { platforms: data, pagination };
-  }
-
-  /** Проверяет лимиты подписки
-   * @private
-   * @param {number} userId - ID пользователя
-   * @param {number} currentCount - Текущее количество площадок
-   * @returns {Promise<Object>} Результат проверки
-   */
-  static async checkSubscriptionLimits(userId, currentCount) {
-    // В реальном приложении здесь была бы проверка подписки
-    const limits = {
-      free: 3,
-      standard: 20,
-      premium: -1 // unlimited
-    };
-
-    const subscription = 'free'; // Заглушка
-    const limit = limits[subscription];
-
-    return {
-      canCreate: limit === -1 || currentCount < limit,
-      limit,
-      current: currentCount
-    };
   }
 
   /** Клонирует площадку

@@ -137,7 +137,8 @@ class PlatformController {
         success: true,
         data: result.platforms,
         pagination: result.pagination,
-        stats: result.stats
+        stats: result.stats,
+        capacity: result.capacity
       });
     } catch (error) {
       console.error('Get platforms error:', error);
@@ -239,11 +240,19 @@ class PlatformController {
    * DELETE /api/platforms/:id
    */
   static async deletePlatform(req, res) {
+    return PlatformController.remove(req, res, null);
+  }
+
+  static async discardDraft(req, res) {
+    return PlatformController.remove(req, res, req.body.revision);
+  }
+
+  static async remove(req, res, revision) {
     try {
       const platformId = parseInt(req.params.id);
       const userId = req.user.id;
 
-      await platformService.deletePlatform(platformId, userId);
+      await platformService.deletePlatform(platformId, userId, revision);
 
       res.json({
         success: true,
