@@ -1,3 +1,4 @@
+import { observationLabel, deliveryFields, deliveryRecord, utcValue } from './delivery.js';
 import auth from './authManager.js';
 import { element, button, paginate } from './listing.js';
 import { field, timestamp } from './bookingReview.js';
@@ -16,6 +17,17 @@ const deadlines = {
   correct_report: 'Publisher corrects report', missing_proof: 'Independent review if placement remains unresolved',
   moderator: 'Reviewer decision', appeal: 'Last day to appeal'
 };
+export function deadlineNotice(item) {
+  if (item.review_pending) {
+    return 'Deadline passed on ' + item.settlement_due +
+      ' UTC. Awaiting independent review. The full amount stays reserved. Check Settlement and disputes.';
+  }
+  if (item.settlement_status === 'open' && item.obligation !== 'missing_proof' && item.settlement_due) {
+    return deadlines[item.obligation] + ' by ' + item.settlement_due + ' UTC.';
+  }
+  return '';
+}
+
 const money = (amount, currency) => Number(amount).toFixed(2) + ' ' + currency;
 
 function facts(record) {
@@ -33,13 +45,18 @@ function facts(record) {
   }
   for (const ad of record.ads || []) line('Ad ' + ad.version + ' · ' + ad.status, ad.submitted_at,
     [ad.headline, ad.body, ad.cta, ad.landing_url, ad.review_comment]);
-  for (const p of record.publications || []) line('Publication #' + p.id + ' · Ad ' + p.creative_version + ' · ' + p.status,
-    p.submitted_at, [p.publication_url || p.evidence_reference, p.note, p.comment]);
+  for (const p of record.publications || []) {
+    line('Publication #' + p.id + ' · Ad ' + p.creative_version + ' · Evidence submitted',
+      p.submitted_at, [p.publication_url || p.evidence_reference, p.note]);
+    if (p.reviewed_at) line('Advertiser · ' + p.status.replaceAll('_',' '), p.reviewed_at, [p.comment]);
+  }
   for (const r of record.reports || []) line('Report ' + r.version + ' · ' + r.status, r.submitted_at,
     [r.source, r.impressions + ' impressions · ' + r.clicks + ' clicks · ' + r.conversions + ' actions',
       money(r.proposed_amount ?? t.agreed_price,record.currency), r.note, r.comment]);
   for (const c of record.changes || []) line(c.kind + ' · ' + c.status, c.created_at, [c.note, c.start_date, c.end_date]);
-  for (const c of record.checks || []) line(c.kind.replaceAll('_',' '), c.at, [c.note]);
+  for (const c of record.checks || []) line(
+    [observationLabel(c) || c.kind.replaceAll('_',' '), c.role, c.id && 'Event #' + c.id].filter(Boolean).join(' · '),
+    c.at, [c.replacement_url,c.note]);
   return box;
 }
 
@@ -56,15 +73,49 @@ function history(data, content) {
     if (entry.outcome) block.append(element('strong', labels[entry.outcome] + ' · ' + money(entry.amount,data.currency)),
       timestamp(entry.ruled_at), element('p','Responsibility · ' + responsibilities[entry.fault]),
       element('p',entry.explanation,'notes'));
+    if (entry.publication_time || entry.delivery_basis) {
+      const status = entry.id === data.case_id
+        ? (data.state === 'appealable' ? 'Open to appeal' : 'Final decision')
+        : (data.state === 'appeal' ? 'Original decision under appeal' : 'Superseded');
+      const timing = entry.publication_time;
+      if (timing) block.append(element('strong', 'Published · Post #' + timing.publication_id + ' · ' + status),
+        timestamp(timing.published_at), element('p',timing.source,'notes'));
+      if (entry.delivery_basis) block.append(deliveryRecord(entry.delivery_basis,status));
+    }
     content.append(block);
   }
   if (data.evidence) content.append(facts(data.evidence));
 }
 
+function publicationFields(form, record) {
+  const post = record?.publications?.at(-1);
+  if (!post?.publication_url || !['confirmed','submitted'].includes(post.status)) return;
+  const ad = record.ads?.find(entry => entry.version === post.creative_version);
+  if (!ad?.reviewed_at) return;
+  const box = element('fieldset', null, 'publication-timing');
+  box.append(element('legend','Publication time (optional)'),
+    element('p','Post #' + post.id + ' · ' + post.publication_url),
+    element('p','Leave unchecked if the original post is unavailable or its exact time is unknown.'));
+  const verified = field(box, 'I verified the time on the original public post', 'input', { type:'checkbox' });
+  const fields = element('fieldset');
+  fields.hidden = fields.disabled = true;
+  fields.append(element('legend','Verified time'), element('span','Ad approved · '), timestamp(ad.reviewed_at),
+    element('span','Evidence submitted · '), timestamp(post.submitted_at));
+  const when = field(fields, 'Published at (UTC)', 'input', { type:'datetime-local', step:1, required:true });
+  const source = field(fields, 'Where did you verify the time?', 'textarea', { rows:2, required:true, maxLength:500 });
+  verified.addEventListener('change', () => { fields.hidden = fields.disabled = !verified.checked; });
+  box.append(fields);
+  form.append(box);
+  return () => verified.checked ? {
+    publication_id:post.id, verified:true, source:source.value.trim(),
+    published_at:utcValue(when)
+  } : undefined;
+}
+
 function formFor(data, reviewer, save) {
   const last = data.cases.at(-1);
   const form = element('form');
-  let action, title, outcome, amount, fault;
+  let action, title, outcome, amount, fault, getTime, getDelivery;
   if (reviewer) {
     title = 'Record decision';
     outcome = field(form, 'Outcome', 'select', { required: true });
@@ -79,8 +130,10 @@ function formFor(data, reviewer, save) {
       amount.value = outcome.value === 'fulfilled' ? data.agreed_price : outcome.value === 'failed' ? '0' : '';
       fault.value = outcome.value === 'fulfilled' ? 'none' : 'unknown';
     });
+    getTime = publicationFields(form, data.evidence);
+    getDelivery = deliveryFields(form, outcome, data.evidence);
     form.append(element('p', data.round === 1 ? 'A different reviewer must decide an appeal.' : 'This decision is final.'));
-  } else if (data.state === 'open') {
+  } else if (data.can_open) {
     action = 'open';
     title = 'Open dispute';
     form.append(element('p','Opening a dispute freezes changes and final acceptance. The full amount remains reserved.'));
@@ -101,14 +154,16 @@ function formFor(data, reviewer, save) {
     event.preventDefault();
     if (send.disabled) return;
     send.disabled = true;
-    const values = reviewer ? { outcome: outcome.value, amount: amount.valueAsNumber, fault: fault.value } : { action };
+    const values = reviewer ? { revision: data.revision, outcome: outcome.value, amount: amount.valueAsNumber, fault: fault.value } : { action };
+    if (getTime) values.publication_time = getTime();
+    if (getDelivery) values.delivery_basis = getDelivery();
     try { await save({ ...values, case_id: data.case_id, note: note.value.trim() }); }
     finally { send.disabled = false; }
   });
   return form;
 }
 
-export function settlementPanel(item, refresh, reviewer = false) {
+export function settlementPanel(item, refresh, reviewer = false, recover) {
   const panel = element('details',null,'settlement');
   const summary = element('summary');
   const content = element('div');
@@ -132,13 +187,19 @@ export function settlementPanel(item, refresh, reviewer = false) {
       if (data.accepted_amount != null) content.append(element('strong','Final amount · ' + money(data.accepted_amount,data.currency)));
       if (data.due_on) content.append(element('p',deadlines[data.obligation] + ' · ' + (data.obligation === 'missing_proof' ? 'after ' : '') + data.due_on + ' UTC' +
         (data.overdue ? ' · Overdue' : ''),'notes'));
-      if (data.dispute_until) content.append(element('p','Manual dispute deadline · ' + data.dispute_until + ' UTC. Final acceptance or automatic review ends this window earlier.'));
+      if (data.can_open) content.append(element('p','Manual dispute deadline · ' + data.dispute_until + ' UTC. Final acceptance or automatic review ends this window earlier.'));
       history(data,content);
       const form = formFor(data,reviewer,async body => {
         try {
           await auth.fetch(url,{ method:'POST', body: JSON.stringify(body) });
           await refresh('Settlement updated');
-        } catch (error) { message.textContent = error.message; }
+        } catch (error) {
+          if (reviewer && [403,404,409].includes(error.status)) {
+            content.replaceChildren();
+            return refresh('Review changed. Check your current assignments before deciding.');
+          }
+          if (!await recover?.(error, 'settlement')) message.textContent = error.message;
+        }
       });
       if (form) content.append(form);
     } catch (error) { message.textContent = error.message; }
@@ -147,22 +208,43 @@ export function settlementPanel(item, refresh, reviewer = false) {
   return { panel, load };
 }
 
-export async function loadDisputes(page = 1) {
+let disputeGeneration = 0;
+export async function loadDisputes(page, refreshAssignments, preserve = false) {
+  const version = ++disputeGeneration;
+  const load = number => loadDisputes(number,refreshAssignments);
+  const updated = notice => {
+    document.getElementById('dispute-update').textContent = notice;
+    refreshAssignments();
+    return loadDisputes(page,refreshAssignments,true);
+  };
   const list = document.getElementById('dispute-queue');
   try {
     const result = await auth.fetch(base + 'reviews?page=' + page);
-    if (!result.data.length && page > 1) return loadDisputes(page-1);
+    if (version !== disputeGeneration) return;
+    if (!result.data.length && page > 1) return load(page-1);
+    // Keep unsent decisions on unrelated cases when an assignment changes.
+    const drafts = new Map();
+    if (preserve) for (const card of list.querySelectorAll('article[data-case]')) {
+      if (card.querySelector('form')) drafts.set(Number(card.dataset.case),card);
+    }
     list.replaceChildren();
     for (const row of result.data) {
+      if (drafts.has(row.case_id)) {
+        list.append(drafts.get(row.case_id));
+        continue;
+      }
       const card = element('article', null, 'listing');
+      card.dataset.case = row.case_id;
       card.append(element('h4','Booking #' + row.booking_id + ' · ' + row.title + ' · ' + row.name),
         element('p','Decide by ' + row.due_on + ' UTC' + (row.overdue ? ' · Overdue' : '')),
-        settlementPanel({ ...row,id: row.booking_id }, () => loadDisputes(page), true).panel);
+        settlementPanel({ ...row,id: row.booking_id }, updated, true).panel);
       list.append(card);
     }
     if (!result.data.length) list.append(element('p','No disputes assigned to you.', 'empty'));
-    paginate(list,result.pagination,loadDisputes);
-  } catch (error) { list.textContent = error.message; }
+    paginate(list,result.pagination,load);
+  } catch (error) {
+    if (version === disputeGeneration) list.textContent = error.message;
+  }
 }
 
 export function campaignOutcomes(draft, refresh) {

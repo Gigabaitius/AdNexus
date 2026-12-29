@@ -141,6 +141,18 @@ class UserController {
         return res.status(HTTP_STATUS.FORBIDDEN).json({ error: 'Insufficient permissions' });
       }
 
+      if (updates.email) {
+        if (req.user.id !== userId) return res.status(403).json({ error: 'Change only your own email.' });
+        if (Object.keys(updates).length !== 2) return res.status(400).json({ error: 'Change your email separately.' });
+        const status = await accountAccess.requestEmailChange(userId, updates);
+        if (status === 'incorrect') return res.status(400).json({ error: 'Incorrect current password.' });
+        if (status === 'unchanged') return res.status(400).json({ error: 'Enter a different email address.' });
+        if (status === 'taken') return res.status(409).json({ error: 'Email unavailable.' });
+        if (status === 'limited') return res.status(429).json({ error: 'Email limit reached. Try again in an hour.' });
+        if (status !== 'sent') return res.status(503).json({ error: 'Delivery failed. Your email has not changed.' });
+        return res.status(202).json({ success: true, confirmationRequired: true });
+      }
+
       const updatedUser = await UserService.updateUser(userId, updates);
       res.json({
         message: 'User updated successfully',
@@ -358,12 +370,18 @@ class UserController {
    */
   static async getSubscriptionFeatures(req, res) {
     try {
-      const userId = parseInt(req.params.id);
-      const features = await SubscriptionService.getAvailableFeatures(userId);
+      res.set('Cache-Control', 'private, no-store');
+      if (!/^[1-9][0-9]{0,9}$/.test(req.params.id) || Number(req.params.id) > 2147483647) {
+        return res.status(400).json({ error: 'Invalid account' });
+      }
+      if (Number(req.params.id) !== req.user.id) {
+        return res.status(403).json({ error: 'Insufficient permissions' });
+      }
+      const features = await SubscriptionService.getAvailableFeatures(req.user.id);
       res.json(features);
     } catch (error) {
-      logger.error(`Error getting features for user ${req.params.id}:`, error);
-      res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ error: error.message });
+      logger.error('Failed to read platform limits', error);
+      res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ error: 'Could not load platform limits' });
     }
   }
 

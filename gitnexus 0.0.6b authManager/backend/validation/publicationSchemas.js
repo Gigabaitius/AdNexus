@@ -2,7 +2,13 @@ const Joi = require('joi');
 const { plain, destination } = require('./contentFields');
 const { id, review } = require('./bookingReviewSchemas');
 
+const serverTimes = {
+  publication_time: Joi.forbidden(), published_at: Joi.forbidden(),
+  submitted_at: Joi.forbidden(), reviewed_at: Joi.forbidden()
+};
+
 exports.submit = Joi.object({
+  ...serverTimes,
   previous_id: id.allow(null),
   creative_version: id,
   publication_url: destination,
@@ -10,4 +16,4 @@ exports.submit = Joi.object({
   note: plain(500).allow('').default('')
 }).xor('publication_url', 'evidence_reference');
 
-exports.review = review;
+exports.review = review.keys(serverTimes);

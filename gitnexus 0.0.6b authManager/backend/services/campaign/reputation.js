@@ -1,6 +1,7 @@
 const { database } = require('../../config/database');
 const { NotFoundError, ValidationError, AuthorizationError } = require('../../utils/errors');
-const { today, tables, visible, conflict } = require('./bookingScope');
+const { today, tables, visible, conflict, lockReviewPair } = require('./bookingScope');
+const { activeReviewer } = require('./disputeAssignments');
 
 // A complaint alone cannot suppress a published review.
 const published = "released AND moderation IN ('normal','approved','reported')";
@@ -61,7 +62,8 @@ async function attachAdvertisers(items) {
 
 async function outcome(user, id) {
   const row = await database.get(`SELECT advertiser, publisher, advertiser=$1 AS buyer,
-    to_char(review_until,'YYYY-MM-DD') AS deadline, today<=review_until AS active
+    to_char(review_until,'YYYY-MM-DD') AS deadline,
+    (clock_timestamp() AT TIME ZONE 'UTC')::date<=review_until AS active
     FROM reputation_outcomes WHERE booking_id=$2 AND $1 IN (advertiser,publisher)
       AND reviewable AND same_listing`, [user,id]);
   if (!row) throw new NotFoundError('No eligible placement');
@@ -87,25 +89,34 @@ async function read(user, id) {
   return {buyer, deadline, can_submit:active && !own, own, received};
 }
 
+// Count placements, including those with no feedback. A future acceptance
+// on the same UTC day must never change how we screen an earlier one.
+// Simultaneous decisions (e.g. expiry of appeals) tie-break by booking ID.
+const requiredPriorPlacements = 2;
+const previous = `FROM reputation_outcomes prior
+  WHERE prior.reviewable AND prior.ad_format=o.ad_format
+    AND (prior.advertiser,prior.publisher) IN ((o.advertiser,o.publisher),(o.publisher,o.advertiser))
+    AND prior.final_day BETWEEN o.final_day-6 AND o.final_day
+    AND (prior.final_at,prior.booking_id)<(o.final_at,o.booking_id)`;
+
 async function submit(user, id, {score,owner_score,body}) {
   await database.withTransaction(async () => {
-    const lock = await database.get(`SELECT b.id ${tables} WHERE ${visible} AND b.id=$2
+    const lock = await database.get(`SELECT c.user_id AS advertiser, r.recipient_id AS publisher
+      ${tables} WHERE ${visible} AND b.id=$2
       FOR UPDATE OF c,p,b`,[user,id]);
     if (!lock) throw new NotFoundError('Booking not found');
+    await lockReviewPair(lock);
     const {buyer,active} = await outcome(user,id);
     if (!active) throw conflict('Review period has ended');
     if (buyer !== (owner_score !== undefined)) {
       throw new ValidationError('Only advertisers must rate the owner');
     }
-    // Booking IDs do not determine the order of acceptance. Include all final placements
-    // known today, even when a pair splits orders across listings or swaps roles.
+    // Stop looking as soon as the second earlier placement is found.
     const result = await database.get(`INSERT INTO placement_feedback
       (booking_id,author_id,score,owner_score,body,moderation)
-      SELECT o.booking_id,$2,$3,$4,$5,CASE WHEN (
-        SELECT count(*) FROM reputation_outcomes other WHERE other.reviewable
-          AND (other.advertiser,other.publisher) IN ((o.advertiser,o.publisher),(o.publisher,o.advertiser))
-          AND other.ad_format=o.ad_format AND other.final_day BETWEEN o.final_day-6 AND o.final_day
-      )>=3 THEN 'held' ELSE 'normal' END FROM reputation_outcomes o WHERE o.booking_id=$1
+      SELECT o.booking_id,$2,$3,$4,$5,CASE WHEN EXISTS (
+        SELECT 1 ${previous} OFFSET ${requiredPriorPlacements-1})
+        THEN 'held' ELSE 'normal' END FROM reputation_outcomes o WHERE o.booking_id=$1
       ON CONFLICT (booking_id,author_id) DO NOTHING RETURNING id`,[id,user,score,owner_score,body]);
     if (!result) throw conflict('You have already reviewed this placement');
   });
@@ -121,9 +132,14 @@ async function queue(user,page) {
   const limit = 10;
   const rows = await database.all(`SELECT f.id,f.revision,f.score,f.owner_score,f.body,f.moderation,
     count(*) OVER()::int AS total,
+    (SELECT json_build_object('placements',count(*)+1,
+        'reversed',count(*) FILTER (WHERE prior.advertiser=o.publisher))
+      ${previous} HAVING count(*)>=${requiredPriorPlacements} OR f.moderation='held') AS repeat,
     (SELECT json_agg(json_build_object('action',a.action,'reason',a.reason) ORDER BY a.revision)
       FROM feedback_actions a WHERE a.feedback_id=f.id) AS history
-    FROM feedback_visibility f WHERE ${pending} ORDER BY f.id LIMIT $2 OFFSET $3`,
+    FROM feedback_visibility f JOIN reputation_outcomes o USING (booking_id)
+    WHERE ${pending} AND EXISTS (SELECT FROM users u WHERE u.id=$1 AND ${activeReviewer})
+    ORDER BY f.id LIMIT $2 OFFSET $3`,
   [user,limit,(page-1)*limit]);
   const total = rows[0]?.total || 0;
   return {data:rows.map(({total,...item}) => item),pagination:{page,limit,total,totalPages:Math.ceil(total/limit)}};
@@ -131,6 +147,12 @@ async function queue(user,page) {
 
 async function act(user,id,{action,revision,reason},reviewer=false) {
   return database.withTransaction(async () => {
+    if (reviewer) {
+      // The HTTP role check may predate a wait on this feedback row.
+      await database.get('SELECT id FROM placement_feedback WHERE id=$1 FOR UPDATE',[id]);
+      const active = await database.get(`SELECT 1 FROM users u WHERE u.id=$1 AND ${activeReviewer} FOR SHARE`,[user]);
+      if (!active) throw new AuthorizationError('Reviewer role required');
+    }
     const item = await database.get(`SELECT f.revision,f.author_id,f.moderation,
       ${pending} AS eligible, $1 IN (f.advertiser,f.publisher) AS participant,
       (${published}) AND ${noAction('reported')} AS reportable,

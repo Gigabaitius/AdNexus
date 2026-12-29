@@ -13,15 +13,16 @@ async function reserve(api, buyer, publisher, platform, start = 5, length = 3, f
     campaignId = draft.data.id;
     await approveObject(api, buyer.token, campaignId, options.destination);
   }
-  const offer = (await api('platforms/search?ids=' + platform.id)).data[0].pricing;
+  const { pricing: offer, platform_version } = (await api('platforms/search?ids=' + platform.id)).data[0];
   const sent = await api('campaigns/requests', buyer.token, { campaignId, object_version: 1, platforms: [
-    { id: platform.id, format, ...offer }
+    { id: platform.id, format, platform_version, ...offer }
   ] });
   assert.equal(sent.status, 201, sent.message);
   const requestId = sent.data[0].id;
   const path = 'campaigns/requests/' + requestId;
   assert.equal((await api(path, publisher.token, { status: 'accepted' })).status, 200);
-  const params = { allow_reference: options.allowReference, response_days: options.responseDays,
+  const params = { platform_version, allow_reference: options.allowReference, material_days: options.materialDays,
+    response_days: options.responseDays,
     correction_days: options.correctionDays, dispute_days: options.disputeDays,
     start_date: day(start), end_date: day(start + length - 1), volume: offer.model === 'flat_rate' ? undefined : options.volume ?? 4500 };
   const proposal = await api(path + '/proposals', buyer.token, { ...params, previous_id: null });

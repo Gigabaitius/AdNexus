@@ -130,6 +130,20 @@ test('one-day ads need no repeat check and a temporary outage leaves a multi-day
   assert.equal(final.check_due, day(0));
   assert.equal((await api(events + item.id, buyer.token, note(final, 'checked'))).status, 201);
   assert.equal((await state(item)).check_due, null);
+  // Finish the placement after a successful retry. The report and handoffs still count.
+  await setWindow(database,item,-5,-1);
+  const path = base + item.id;
+  const [post] = (await api(path+'/publication',buyer.token)).data;
+  const report = await api(path+'/report',host.token,{publication_id:post.id,previous_id:null,
+    impressions:300,clicks:20,conversions:2,source:'Publisher analytics'});
+  assert.equal(report.status,201);
+  assert.equal((await api(path+'/report/review',buyer.token,{submission_id:report.data.id,decision:'confirmed'})).status,200);
+  await database.run("UPDATE booking_creatives SET submitted_at=now()-interval '6 days' WHERE booking_id=$1",[item.id]);
+  await database.run(`UPDATE booking_publications SET submitted_at=now()-interval '5 days',
+    reviewed_at=now()-interval '4 days' WHERE booking_id=$1`,[item.id]);
+  const facts = await database.get(`SELECT fulfilled,on_time_material,on_time_proof,decision_count::int
+    FROM placement_facts WHERE booking_id=$1`,[item.id]);
+  assert.deepEqual(facts,{fulfilled:true,on_time_material:true,on_time_proof:true,decision_count:1});
 });
 
 test('early removal preserves evidence, prevents stale responses and reaches an independent reviewer', async () => {

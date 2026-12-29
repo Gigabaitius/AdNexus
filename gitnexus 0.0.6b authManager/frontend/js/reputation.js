@@ -98,6 +98,13 @@ export async function loadFeedbackQueue(page=1) {
     for (const item of result.data) {
       const card = element('article',null,'listing feedback');
       card.append(element('h4',statuses[item.moderation]),reviewText(item));
+      if (item.repeat) {
+        const {placements,reversed} = item.repeat;
+        card.append(element('p','Same pair and format over seven UTC days through acceptance · ' +
+          placements + (placements === 1 ? ' placement' : ' placements') + ' including this one · ' +
+          reversed + ' with roles reversed.','metrics'),
+          element('p','Repeat business alone is no reason to hide a review. Check the content before deciding.'));
+      }
       for (const log of item.history || []) card.append(element('p',labels[log.action]+' · '+log.reason));
       card.append(decision(item,['hidden','approved'],() => loadFeedbackQueue(page),true));
       list.append(card);

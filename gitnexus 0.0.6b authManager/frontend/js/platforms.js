@@ -1,7 +1,9 @@
 import { calendar } from './calendar.js';
 import { loadFeedbackQueue } from './reputation.js';
 import { loadDisputes } from './settlement.js';
+import { setupAssignments } from './disputeAssignments.js';
 import { loadReviews } from './execution.js';
+import { loadPageReports } from './adPageReviews.js';
 import { loadObjects } from './adObjects.js';
 import auth from './authManager.js';
 import { ownershipPanel, loadProofQueue } from './ownership.js';
@@ -110,6 +112,19 @@ function draftActions(item) {
     }, event.currentTarget)));
   }
   if (item.status === 'draft') {
+    if (item.draft_revision) row.append(button('Remove draft', event => {
+      if (!confirm('Remove the draft “' + item.name + '”? You cannot undo this from your account.')) return;
+      run('platform-status', async () => {
+        try {
+          await auth.fetch(base + '/' + item.id + '/draft', {
+            method:'DELETE', body:JSON.stringify({ revision:item.draft_revision })
+          });
+        } finally {
+          await loadMine();
+        }
+        return 'Draft removed';
+      }, event.currentTarget);
+    }));
     row.append(button('Submit for review', event => run('platform-status', async () => {
       const response = await auth.fetch(base + '/' + item.id + '/submit-moderation', { method: 'POST' });
       await loadMine();
@@ -177,6 +192,10 @@ function editRates(item, page) {
 function loadMine(page = 1, message = '') {
   return run('platform-status', async () => {
     const result = await auth.fetch(base + '?page=' + page);
+    const slots = result.capacity;
+    add.disabled = slots.platforms_remaining === 0;
+    byId('platform-capacity').textContent = slots.platforms_used + ' of ' + slots.platforms_limit +
+      ' platforms used, including drafts.' + (add.disabled ? ' Limit reached.' : '');
     owner.replaceChildren();
     for (const item of result.data) {
       const card = listing(item);
@@ -252,15 +271,18 @@ function loadReview(page = 1) {
   });
 }
 
-export function setupPlatforms() {
+export function setupPlatforms(admin) {
+  const attention = setupAssignments(admin, () => loadDisputes(1,attention,true));
   add.addEventListener('click', () => edit());
   byId('cancel-draft').addEventListener('click', closeEditor);
   function refreshReview() {
     loadReview();
     loadProofQueue();
     loadObjects();
+    loadPageReports();
     loadReviews();
-    loadDisputes();
+    attention();
+    loadDisputes(1,attention);
     loadFeedbackQueue();
   }
   byId('review-refresh').addEventListener('click', refreshReview);

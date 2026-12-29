@@ -3,7 +3,7 @@ import { button, element } from './listing.js';
 
 export function timestamp(date) {
   const value = new Date(date).toLocaleString(undefined,
-    { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+    { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' });
   const time = element('time', value + ' UTC');
   time.dateTime = date;
   return time;
@@ -29,8 +29,19 @@ export function appendDecision(card, entry) {
   }
 }
 
-function reviewForm(entry, send, kind) {
+function reviewForm(entry, send, kind, result) {
   const form = element('form');
+  const amount = Number(entry.proposed_amount ?? result.agreed_price);
+  const event_id = result.incident?.event_id ?? null;
+  let acceptance;
+  if (kind === 'report' && (event_id || amount < Number(result.agreed_price))) {
+    const due = amount.toFixed(2) + ' ' + result.currency;
+    acceptance = field(form,'I reviewed the evidence and accept ' + due, 'input', {type:'checkbox'});
+    acceptance.parentElement.className = 'accept-amount';
+    const balance = Number(result.agreed_price) - amount;
+    if (balance > 0) form.append(element('p','Approval releases ' + balance.toFixed(2) + ' ' + result.currency +
+      ' from the booking reserve.','notes'));
+  }
   const comment = field(form, 'Advertiser comment', 'textarea', { rows: 3, maxLength: 1000,
     placeholder: 'Required when requesting corrections' });
   const actions = element('div', null, 'listing-actions');
@@ -46,8 +57,15 @@ function reviewForm(entry, send, kind) {
       comment.setCustomValidity('');
       return;
     }
+    if (approved && acceptance && !acceptance.checked) {
+      acceptance.setCustomValidity('Review the evidence and amount before confirming.');
+      acceptance.reportValidity();
+      acceptance.setCustomValidity('');
+      return;
+    }
     const notice = kind === 'report' ? 'Report confirmed' : 'Publication confirmed';
     send('/review', { submission_id: entry.id, decision: approved ? 'confirmed' : 'changes_requested',
+      acceptance:approved && acceptance ? {amount,event_id,reviewed:true} : undefined,
       comment: comment.value }, approved ? notice : 'Corrections requested');
   });
   return form;
@@ -78,7 +96,7 @@ function history(result, url, submission) {
 }
 
 export function reviewPanel(item, direct, onChange, options) {
-  const { kind, title, labels, submission, render } = options;
+  const { kind, title, labels, submission, render, recover } = options;
   const statusKey = kind + '_status';
   const url = '/api/campaigns/bookings/' + item.id + '/' + kind;
   const panel = element('details', null, kind);
@@ -114,8 +132,7 @@ export function reviewPanel(item, direct, onChange, options) {
       await auth.fetch(url + suffix, { method: 'POST', body: JSON.stringify(body) });
       await reload(notice);
     } catch (error) {
-      if (error.status === 401) return location.replace('login.html');
-      report(error.message, true);
+      if (!await recover(error, kind)) report(error.message, true);
     } finally {
       controls.forEach(node => { node.disabled = false; });
       busy = false;
@@ -134,12 +151,12 @@ export function reviewPanel(item, direct, onChange, options) {
       setState(state);
       const current = result.data[0];
       render(content, result, send);
-      if (result.role === 'advertiser' && state === 'submitted') content.append(reviewForm(current, send, kind));
+      if (result.role === 'advertiser' && state === 'submitted') content.append(reviewForm(current, send, kind, result));
       if (result.pagination.total > 1) content.append(history(result, url, submission));
       report(notice);
       if (state !== item[statusKey]) {
         item[statusKey] = state;
-        onChange(state, notice);
+        onChange(state, notice, result);
       }
     } catch (error) {
       if (version !== generation) return;
