@@ -6,6 +6,10 @@ const { once } = require('node:events');
 const { Client } = require('pg');
 const { marketplace, password } = require('./marketplace');
 
+const upgrades = [
+  '015_email_change.sql', '016_dispute_assignments.sql', '017_platform_access_interruptions.sql',
+  '018_placement_verification.sql', '019_ad_object_reviews.sql', '020_publication_timing.sql'
+];
 const pathFor = id => 'campaigns/bookings/'+id+'/creative';
 async function attachment(origin,id,token) {
   const {api} = marketplace(origin);
@@ -52,8 +56,8 @@ async function resume({buyer,host,active,late,bytes}) {
     const { runMigrations } = require('../backend/migrations/migrationRunner');
     await runMigrations();
     const migrations = await database.all(`SELECT filename FROM migrations
-      WHERE filename IN ('015_email_change.sql','016_dispute_assignments.sql','017_platform_access_interruptions.sql','018_placement_verification.sql','019_ad_object_reviews.sql') ORDER BY filename`);
-    assert.deepEqual(migrations.map(row=>row.filename),['015_email_change.sql','016_dispute_assignments.sql','017_platform_access_interruptions.sql','018_placement_verification.sql','019_ad_object_reviews.sql']);
+      WHERE filename = ANY($1::text[]) ORDER BY filename`,[upgrades]);
+    assert.deepEqual(migrations.map(row=>row.filename),upgrades);
     const recovered = await database.all(`SELECT r.platform_version AS requested, t.platform_version AS offered,
       r.requested_url = t.platform_url AS same_url FROM campaign_platforms b
       JOIN placement_requests r ON r.id = b.placement_request_id JOIN placement_proposals t ON t.id = b.proposal_id
@@ -118,12 +122,13 @@ async function check() {
           CHECK (type IN ('email','phone','password_reset','api_activation'))`);
       await app.database.run('ALTER TABLE placement_requests DROP COLUMN platform_version, DROP COLUMN requested_url');
       await app.database.run('ALTER TABLE placement_proposals DROP COLUMN platform_version');
+      await app.database.run('ALTER TABLE booking_disputes DROP COLUMN publication_id, DROP COLUMN published_at, DROP COLUMN publication_source');
       await app.database.run('ALTER TABLE campaign_ad_objects DROP COLUMN review_round');
       const removed = await app.database.run(`DELETE FROM migrations
-        WHERE filename IN ('015_email_change.sql','016_dispute_assignments.sql','017_platform_access_interruptions.sql','018_placement_verification.sql','019_ad_object_reviews.sql')`);
-      assert.equal(removed.changes,5);
+        WHERE filename = ANY($1::text[])`,[upgrades]);
+      assert.equal(removed.changes,upgrades.length);
     });
-    // Omit the new journals, their sequences and the dependent view rebuilt by 017.
+    // Omit the new journals, their sequences and the dependent view rebuilt by the migrations.
     const dump = execFileSync('pg_dump',['-w','-Fc','--exclude-table=public.dispute_assignments*',
       '--exclude-table=public.ad_evidence_views','--exclude-table=public.ad_object_reports*',
       '--exclude-table=public.platform_access_interruptions*','--exclude-table=public.placement_facts',

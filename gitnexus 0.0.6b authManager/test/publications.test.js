@@ -57,6 +57,19 @@ test('publication needs a visible, approved ad and a live booking without exposi
   assert.equal((await api(base + '?publication=unknown', buyer.token)).status, 400);
 });
 
+test('participants cannot supply server or independently verified timestamps', async () => {
+  const item = await create();
+  await setWindow(database,item);
+  const forged = ['published_at','reviewed_at','submitted_at','publication_time'].map(key=>({[key]:day(-2)+'T09:00:00Z'}));
+  for (const value of forged) assert.equal((await submit(item,value)).status,400);
+  const sent = await submit(item);
+  for (const value of forged) assert.equal((await decide(item,sent.data.id,value)).status,400);
+  assert.equal((await decide(item,sent.data.id)).status,200);
+  const [entry] = (await read(item)).data;
+  assert.equal(entry.published_at,null);
+  assert.ok(Date.parse(entry.reviewed_at)>=Date.parse(entry.submitted_at));
+});
+
 test('readiness follows UTC dates, changes, cancellations, moderation and missed first submissions', async () => {
   const item = await create();
   await expectState(item, 'scheduled');

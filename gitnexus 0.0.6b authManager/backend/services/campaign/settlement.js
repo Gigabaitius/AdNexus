@@ -90,6 +90,23 @@ async function submit(user, id, input) {
   });
 }
 
+// The reviewer attests to the public timestamp, never to a private reference or
+// a rejected link. Check the original snapshot as well as the current booking.
+async function verifyPublication(row, timing) {
+  const match = await database.get(`SELECT 1
+    FROM booking_disputes d
+    JOIN booking_publications pub ON pub.booking_id=d.booking_id AND pub.id=$2
+    JOIN booking_creatives ad ON ad.booking_id=pub.booking_id AND ad.version=pub.creative_version
+    WHERE d.id=$1 AND d.booking_id=$3 AND pub.status IN ('submitted','confirmed')
+      AND (d.evidence->'publications'-> -1) @> jsonb_build_object(
+        'id',pub.id,'creative_version',pub.creative_version,'publication_url',pub.publication_url)
+      AND pub.publication_url IS NOT NULL AND ad.status='approved'
+      AND $4::timestamptz BETWEEN ad.reviewed_at AND pub.submitted_at`,
+  [row.case_id, timing.publication_id, row.booking_id, timing.published_at]);
+  if (!match) throw new ValidationError(
+    'Check the latest public link. Publication time must be between ad approval and evidence submission.');
+}
+
 async function rule(user, id, input) {
   return database.withTransaction(async () => {
     const row = await lock(user, id, false);
@@ -116,11 +133,15 @@ async function rule(user, id, input) {
         outcome === 'failed' && (amount !== 0 || fault === 'none')) {
       throw new ValidationError('Check the outcome, placement end, responsibility and accepted amount');
     }
+    const timing = input.publication_time;
+    if (timing) await verifyPublication(row, timing);
     const result = await database.get(`UPDATE booking_disputes SET ruled_at=clock_timestamp(),
         outcome=$2, accepted_amount=$3, fault=$4, explanation=$5,
+        publication_id=$7, published_at=$8, publication_source=$9,
         appeal_until=CASE WHEN round=1 THEN ${today} + $6::int END
       WHERE id=$1 AND ruled_at IS NULL RETURNING id, outcome, accepted_amount`,
-    [row.case_id, outcome, amount, fault, note, row.dispute_days]);
+    [row.case_id, outcome, amount, fault, note, row.dispute_days,
+      timing?.publication_id, timing?.published_at, timing?.source]);
     await notify(row, row.round === 1 ? 'Decision available for appeal' : 'Final appeal decision');
     return result;
   });
@@ -136,6 +157,8 @@ async function read(user, id, reviewer = false) {
         WHEN d.opened_by=c.user_id THEN 'advertiser' ELSE 'publisher' END,
       'assigned',d.assigned_to IS NOT NULL,'due_on',d.due_on,'outcome',d.outcome,'amount',d.accepted_amount,
       'fault',d.fault,'explanation',d.explanation,'ruled_at',d.ruled_at,'appeal_until',d.appeal_until,
+      'publication_time',CASE WHEN d.published_at IS NOT NULL THEN json_build_object(
+        'publication_id',d.publication_id,'published_at',d.published_at,'source',d.publication_source) END,
       'statements',coalesce((SELECT json_agg(json_build_object('role',CASE WHEN st.author_id=c.user_id
          THEN 'advertiser' ELSE 'publisher' END, 'mine',st.author_id=$1,'note',st.note,'at',st.created_at)
          ORDER BY st.created_at) FROM dispute_statements st WHERE st.case_id=d.id),'[]')) ORDER BY d.round)

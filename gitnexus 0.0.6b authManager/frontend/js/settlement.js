@@ -44,8 +44,11 @@ function facts(record) {
   }
   for (const ad of record.ads || []) line('Ad ' + ad.version + ' · ' + ad.status, ad.submitted_at,
     [ad.headline, ad.body, ad.cta, ad.landing_url, ad.review_comment]);
-  for (const p of record.publications || []) line('Publication #' + p.id + ' · Ad ' + p.creative_version + ' · ' + p.status,
-    p.submitted_at, [p.publication_url || p.evidence_reference, p.note, p.comment]);
+  for (const p of record.publications || []) {
+    line('Publication #' + p.id + ' · Ad ' + p.creative_version + ' · Evidence submitted',
+      p.submitted_at, [p.publication_url || p.evidence_reference, p.note]);
+    if (p.reviewed_at) line('Advertiser · ' + p.status.replaceAll('_',' '), p.reviewed_at, [p.comment]);
+  }
   for (const r of record.reports || []) line('Report ' + r.version + ' · ' + r.status, r.submitted_at,
     [r.source, r.impressions + ' impressions · ' + r.clicks + ' clicks · ' + r.conversions + ' actions',
       money(r.proposed_amount ?? t.agreed_price,record.currency), r.note, r.comment]);
@@ -67,15 +70,48 @@ function history(data, content) {
     if (entry.outcome) block.append(element('strong', labels[entry.outcome] + ' · ' + money(entry.amount,data.currency)),
       timestamp(entry.ruled_at), element('p','Responsibility · ' + responsibilities[entry.fault]),
       element('p',entry.explanation,'notes'));
+    if (entry.publication_time) {
+      const timing = entry.publication_time;
+      const status = entry.id === data.case_id
+        ? (data.state === 'appealable' ? 'Open to appeal' : 'Final decision')
+        : (data.state === 'appeal' ? 'Original decision under appeal' : 'Superseded');
+      block.append(element('strong', 'Published · Post #' + timing.publication_id + ' · ' + status),
+        timestamp(timing.published_at), element('p',timing.source,'notes'));
+    }
     content.append(block);
   }
   if (data.evidence) content.append(facts(data.evidence));
 }
 
+function publicationFields(form, record) {
+  const post = record?.publications?.at(-1);
+  if (!post?.publication_url || !['confirmed','submitted'].includes(post.status)) return;
+  const ad = record.ads?.find(entry => entry.version === post.creative_version);
+  if (!ad?.reviewed_at) return;
+  const box = element('fieldset', null, 'publication-timing');
+  box.append(element('legend','Publication time (optional)'),
+    element('p','Post #' + post.id + ' · ' + post.publication_url),
+    element('p','Leave unchecked if the original post is unavailable or its exact time is unknown.'));
+  const verified = field(box, 'I verified the time on the original public post', 'input', { type:'checkbox' });
+  const fields = element('fieldset');
+  fields.hidden = fields.disabled = true;
+  fields.append(element('legend','Verified time'), element('span','Ad approved · '), timestamp(ad.reviewed_at),
+    element('span','Evidence submitted · '), timestamp(post.submitted_at));
+  const when = field(fields, 'Published at (UTC)', 'input', { type:'datetime-local', step:1, required:true });
+  const source = field(fields, 'Where did you verify the time?', 'textarea', { rows:2, required:true, maxLength:500 });
+  verified.addEventListener('change', () => { fields.hidden = fields.disabled = !verified.checked; });
+  box.append(fields);
+  form.append(box);
+  return () => verified.checked ? {
+    publication_id:post.id, verified:true, source:source.value.trim(),
+    published_at:when.value + (when.value.length === 16 ? ':00Z' : 'Z')
+  } : undefined;
+}
+
 function formFor(data, reviewer, save) {
   const last = data.cases.at(-1);
   const form = element('form');
-  let action, title, outcome, amount, fault;
+  let action, title, outcome, amount, fault, getTime;
   if (reviewer) {
     title = 'Record decision';
     outcome = field(form, 'Outcome', 'select', { required: true });
@@ -90,6 +126,7 @@ function formFor(data, reviewer, save) {
       amount.value = outcome.value === 'fulfilled' ? data.agreed_price : outcome.value === 'failed' ? '0' : '';
       fault.value = outcome.value === 'fulfilled' ? 'none' : 'unknown';
     });
+    getTime = publicationFields(form, data.evidence);
     form.append(element('p', data.round === 1 ? 'A different reviewer must decide an appeal.' : 'This decision is final.'));
   } else if (data.can_open) {
     action = 'open';
@@ -113,6 +150,7 @@ function formFor(data, reviewer, save) {
     if (send.disabled) return;
     send.disabled = true;
     const values = reviewer ? { revision: data.revision, outcome: outcome.value, amount: amount.valueAsNumber, fault: fault.value } : { action };
+    if (getTime) values.publication_time = getTime();
     try { await save({ ...values, case_id: data.case_id, note: note.value.trim() }); }
     finally { send.disabled = false; }
   });

@@ -219,6 +219,11 @@
 .settlement-event time { color: #53647b; font-size: .88rem; }
 .settlement form { display: grid; gap: 12px; margin-block: 12px; }
 .settlement form > * { min-width: 0; }
+.publication-timing { padding: 12px; border: 1px solid #d5dee8; border-radius: 8px; }
+.publication-timing fieldset { margin: 12px 0 0; padding: 0; border: 0; min-width: 0; }
+.publication-timing time { display: block; margin-bottom: 8px; }
+.publication-timing input[type=checkbox] { width: auto; margin-inline-start: 8px; }
+.publication-timing input[type=datetime-local], .publication-timing textarea { min-width: 0; max-width: 100%; }
 .settlement form button { justify-self: start; }
 .settlement-evidence { margin: 12px 0; padding: 12px; background: #f3f6fa; border-radius: 8px; }
 

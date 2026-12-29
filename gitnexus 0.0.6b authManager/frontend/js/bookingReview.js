@@ -3,7 +3,7 @@ import { button, element } from './listing.js';
 
 export function timestamp(date) {
   const value = new Date(date).toLocaleString(undefined,
-    { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+    { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' });
   const time = element('time', value + ' UTC');
   time.dateTime = date;
   return time;

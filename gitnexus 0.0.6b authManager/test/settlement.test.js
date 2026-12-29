@@ -4,7 +4,7 @@ const { start, stop, database } = require('../testing/app');
 const { marketplace, day, password } = require('../testing/marketplace');
 const { confirmedPlacement } = require('../testing/reports');
 const { reserve } = require('../testing/reservations');
-const { setWindow } = require('../testing/publications');
+const { approvedBooking, setWindow } = require('../testing/publications');
 const { sweep } = require('../backend/services/campaign/settlement');
 
 let market, api, buyer, host, other, admin;
@@ -155,10 +155,100 @@ test('a concurrent final confirmation and dispute have a single winner', async (
   assert.equal((await campaign(item)).can_close,accepted.status===200);
 });
 
+const journal = async (item, user = buyer) => (await api(route(item) + '/publication', user.token)).data;
+async function timeEvidence(item) {
+  await database.run(`UPDATE booking_creatives SET submitted_at=now()-interval '3 days',
+    reviewed_at=$2 WHERE booking_id=$1`, [item.id,day(-1)+'T10:00:00Z']);
+  return { publication_id:item.publicationId, published_at:day(-1)+'T12:15:23Z',
+    verified:true, source:'Public timestamp on the original post' };
+}
+
+test('only an assigned reviewer can verify the current public post within the approved interval', async () => {
+  const item = await create();
+  const otherItem = await create();
+  const time = await timeEvidence(item);
+  assert.equal((await api(root+item.id,host.token,{
+    action:'open',case_id:null,note:'Already published',publication_time:time
+  })).status,400);
+  const id = (await dispute(item)).data.id;
+  const decide = fields => rule(item,id,{publication_time:{...time,...fields}});
+  assert.equal((await rule(item,id,{publication_time:time},buyer.token)).status,403);
+  for (const fields of [
+    {publication_id:otherItem.publicationId}, {publication_id:String(item.publicationId)},
+    {verified:false}, {verified:'true'}, {source:'  '}, {source:'a'.repeat(501)}, {unexpected:true},
+    {published_at:day(-1)+'T09:59:59Z'}, {published_at:day(1)+'T00:00:00Z'},
+    {published_at:'2025-02-29T12:00:00Z'}, {published_at:day(-1)+'T12:15:23+03:00'}
+  ]) assert.equal((await decide(fields)).status,400,JSON.stringify(fields));
+  assert.equal((await details(item)).cases[0].publication_time,null);
+  assert.equal((await decide({published_at:day(-1)+'T10:00:00Z'})).status,200);
+  assert.equal((await journal(item))[0].published_at,null);
+  await expire(id);
+  for (const person of [buyer,host]) {
+    const [post] = await journal(item,person);
+    assert.equal(new Date(post.published_at).toISOString(),day(-1)+'T10:00:00.000Z');
+    assert.equal(post.publication_source,time.source);
+    assert.ok(Date.parse(post.published_at)<Date.parse(post.submitted_at));
+    assert.ok(Date.parse(post.submitted_at)<=Date.parse(post.reviewed_at));
+  }
+  assert.equal((await api(route(item)+'/publication',other.token)).status,404);
+});
+
+test('a corrected link has its own proof deadline and cannot transfer a verified time to the old link', async () => {
+  const item = await approvedBooking(market,buyer,host);
+  await setWindow(database,item);
+  const path = route(item)+'/publication';
+  const send = previous_id => api(path,host.token,{previous_id,creative_version:1,
+    publication_url:'https://example.com/'+(previous_id?'corrected':'first')});
+  const old = (await send(null)).data.id;
+  assert.equal((await api(path+'/review',buyer.token,{
+    submission_id:old,decision:'changes_requested',comment:'Use a direct link'
+  })).status,200);
+  const current = (await send(old)).data.id;
+  assert.equal((await api(path+'/review',buyer.token,{submission_id:current,decision:'confirmed'})).status,200);
+  await setWindow(database,item,-5,-1);
+  await database.run(`UPDATE booking_creatives SET submitted_at=now()-interval '6 days',
+    reviewed_at=now()-interval '6 days' WHERE booking_id=$1`,[item.id]);
+  await database.run(`UPDATE booking_publications SET submitted_at=$2,reviewed_at=$2 WHERE id=$1`,
+    [old,day(-5)+'T14:00:00Z']);
+  await database.run(`UPDATE booking_publications SET submitted_at=$2,reviewed_at=$2 WHERE id=$1`,
+    [current,day(-4)+'T00:00:00Z']);
+  const id = (await dispute(item)).data.id;
+  const decide = publication_id => rule(item,id,{fault:'none',outcome:'fulfilled',amount:40.25,
+    publication_time:{publication_id,verified:true,published_at:day(-5)+'T12:15:23Z',source:'Original post header'}});
+  assert.equal((await decide(old)).status,400);
+  assert.equal((await decide(current)).status,200);
+  await expire(id);
+  const [latest,prior] = await journal(item);
+  assert.equal(new Date(latest.published_at).toISOString(),day(-5)+'T12:15:23.000Z');
+  assert.equal(prior.published_at,null);
+  assert.equal(prior.status,'changes_requested');
+  const facts = await database.get(`SELECT fulfilled,on_time_proof,decision_count::int,timely_decisions::int
+    FROM placement_facts WHERE booking_id=$1`,[item.id]);
+  assert.deepEqual(facts,{fulfilled:true,on_time_proof:false,decision_count:2,timely_decisions:2});
+});
+
+test('a private reference stays unverified even when it identifies a confirmed ad', async () => {
+  const item = await approvedBooking(market,buyer,host,false,{allowReference:true});
+  await setWindow(database,item);
+  const path = route(item)+'/publication';
+  const sent = await api(path,host.token,{previous_id:null,creative_version:1,evidence_reference:'Post 40'});
+  item.publicationId = sent.data.id;
+  assert.equal((await api(path+'/review',buyer.token,{submission_id:item.publicationId,decision:'confirmed'})).status,200);
+  await setWindow(database,item,-1);
+  const publication_time = await timeEvidence(item);
+  const id = (await dispute(item)).data.id;
+  assert.equal((await rule(item,id,{publication_time})).status,400);
+  assert.equal((await rule(item,id)).status,200);
+  await expire(id);
+  assert.equal((await journal(item))[0].published_at,null);
+});
+
 test('appeal preserves the original verdict and requires a different independent reviewer', async t => {
   const item = await create();
+  const publication_time = await timeEvidence(item);
   const first = await dispute(item);
-  assert.equal((await rule(item,first.data.id)).status,200);
+  assert.equal((await rule(item,first.data.id,{publication_time})).status,200);
+  assert.equal((await journal(item))[0].published_at,null);
   const second = await dispute(item,'appeal',first.data.id,host);
   assert.equal(second.status,201);
   assert.equal((await rule(item,second.data.id)).status,404);
@@ -173,6 +263,16 @@ test('appeal preserves the original verdict and requires a different independent
   assert.equal(revised.status,200,revised.message);
   const final = await details(item);
   assert.deepEqual(final.cases.map(c=>c.amount),[12.35,21.10]);
+  assert.equal(final.cases[0].publication_time.source,publication_time.source);
+  assert.equal(final.cases[1].publication_time,null);
+  const publisher = (await api(root+item.id,host.token)).data;
+  assert.deepEqual(publisher.cases,final.cases);
+  assert.equal(Number(publisher.accepted_amount),21.10);
+  for (const user of [buyer,host]) {
+    const [entry] = await journal(item,user);
+    assert.equal(entry.published_at,null);
+    assert.equal(entry.publication_source,null);
+  }
   assert.equal(final.state,'partial');
   assert.equal((await campaign(item)).budget_remaining,'78.90');
   assert.equal((await dispute(item,'appeal',second.data.id)).status,409);

@@ -1,7 +1,7 @@
 const { before, after, beforeEach, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
-const { marketplace, password } = require('../testing/marketplace');
+const { marketplace, password, day } = require('../testing/marketplace');
 const { approvedBooking, setWindow } = require('../testing/publications');
 const { addResult } = require('../testing/results');
 const { attachPlatforms } = require('../backend/services/campaign/reputation');
@@ -148,8 +148,50 @@ test('UTC deadlines, denominator, delayed materials, interruption and 365-day cu
   await database.run(`INSERT INTO booking_execution_events(booking_id,original_start,original_end,actor_id,kind,note)
     SELECT id,start_date,end_date,$2,'unreachable','Temporary interruption' FROM campaign_platforms WHERE id=$1`,
   [item.id,buyer.id]);
-  assert.deepEqual((await platform(item)).facts,{});
-  assert.deepEqual((await advertiser(item)).facts,{});
+  assert.deepEqual((await platform(item)).facts,{completed:1,completed_total:1,proof:0,proof_total:0,failures:0});
+  assert.deepEqual((await advertiser(item)).facts,{material:0,material_total:1,decision:1,decision_total:2,failures:0});
+});
+
+test('only an actual block at the UTC deadline excuses a missed handoff',async () => {
+  const item = await finish();
+  await setWindow(database,item,-8,-6);
+  await database.run(`INSERT INTO booking_changes
+    (booking_id,author_id,kind,original_start,original_end,created_at,status,decided_at,decided_by)
+    SELECT id,$2,'cancel',start_date,end_date,$3,'withdrawn',$4,$2 FROM campaign_platforms WHERE id=$1`,
+  [item.id,buyer.id,day(-9)+'T23:59:59Z',day(-8)+'T00:00:00Z']);
+  assert.equal((await advertiser(item)).facts.material_total,0);
+  assert.equal((await platform(item)).facts.completed,1);
+  await database.run('UPDATE booking_changes SET decided_at=created_at WHERE booking_id=$1',[item.id]);
+  assert.equal((await advertiser(item)).facts.material_total,1);
+  await database.run("UPDATE booking_creatives SET submitted_at=now()-interval '9 days' WHERE booking_id=$1",[item.id]);
+  assert.equal((await platform(item)).facts.proof_total,1);
+  assert.equal((await platform(item)).facts.proof,0);
+  await database.run(`INSERT INTO platform_access_interruptions(platform_id,lost_on,restored_on)
+    VALUES ($1,$2,$3)`,[item.siteId,day(-8),day(-7)]);
+  assert.equal((await platform(item)).facts.proof_total,0);
+  assert.equal((await advertiser(item)).facts.material,1);
+  await database.run("UPDATE booking_publications SET submitted_at=now()-interval '8 days' WHERE booking_id=$1",[item.id]);
+  assert.equal((await platform(item)).facts.proof,1);
+  assert.equal((await advertiser(item)).facts.decision_total,1);
+});
+
+test('appeal does not turn a response frozen during the first dispute into a missed deadline',async t => {
+  const item = await finish({pending:true});
+  const path = 'campaigns/settlement/';
+  const first = (await api(path+item.id,buyer.token,{action:'open',case_id:null,note:'Check delivery'})).data.id;
+  const rule = (token,case_id) => api(path+'reviews/'+item.id,token,
+    {case_id,outcome:'partial',amount:20,fault:'advertiser',note:'Late material'});
+  assert.equal((await rule(admin,first)).status,200);
+  const appeal = await api(path+item.id,host.token,{case_id:first,action:'appeal',note:'Please recheck'});
+  const second = await moderator(t,other);
+  await sweep();
+  assert.equal((await rule(second,appeal.data.id)).status,200);
+  await database.run("UPDATE booking_reports SET submitted_at=now()-interval '5 days' WHERE booking_id=$1",[item.id]);
+  await database.run("UPDATE booking_disputes SET opened_at=now()-interval '4 days' WHERE id=$1",[first]);
+  assert.equal((await advertiser(item)).facts.decision_total,0);
+  await database.run("UPDATE booking_disputes SET opened_at=now()-interval '1 day' WHERE id=$1",[first]);
+  assert.equal((await advertiser(item)).facts.decision_total,1);
+  assert.equal((await advertiser(item)).facts.decision,0);
 });
 
 test('open case and preliminary finding do not count, final responsibility counts once even without reviews',async t => {
@@ -178,7 +220,7 @@ test('open case and preliminary finding do not count, final responsibility count
   [item.id,buyer.id]);
   const after = await platform(item);
   assert.equal(after.facts.failures,1);
-  assert.equal(after.facts.proof_total,0);
+  assert.equal(after.facts.proof_total,1);
   assert.equal((await rate(item)).status,404);
 });
 

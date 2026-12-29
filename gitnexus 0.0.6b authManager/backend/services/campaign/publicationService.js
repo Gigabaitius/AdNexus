@@ -16,8 +16,12 @@ async function list(userId, bookingId, page) {
       to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
       (SELECT count(*)::int FROM booking_publications WHERE booking_id = b.id) AS total,
       COALESCE((SELECT json_agg(entry ORDER BY id DESC) FROM (
-        SELECT id, creative_version, publication_url, platform_url, evidence_reference, note, submitted_at, status, comment, reviewed_at
-        FROM booking_publications WHERE booking_id = b.id ORDER BY id DESC LIMIT $3 OFFSET $4
+        SELECT bp.id, bp.creative_version, bp.publication_url, bp.platform_url, bp.evidence_reference,
+          bp.note, bp.submitted_at, bp.status, bp.comment, bp.reviewed_at, ruling.published_at, ruling.publication_source
+        FROM booking_publications bp
+        LEFT JOIN booking_disputes ruling ON ruling.id=s.case_id AND ruling.booking_id=bp.booking_id
+          AND ruling.publication_id=bp.id AND s.state IN ('fulfilled','partial','failed')
+        WHERE bp.booking_id = b.id ORDER BY bp.id DESC LIMIT $3 OFFSET $4
       ) entry), '[]') AS data
     ${scope}`, [userId, bookingId, limit, (page - 1) * limit]);
   if (!row) throw new NotFoundError('Booking not found');
@@ -72,8 +76,8 @@ async function submit(userId, bookingId, { previous_id, creative_version, public
     if (evidence_reference && !row.allow_reference) throw conflict('A public link was agreed for this booking');
     if (publication_url) checkChannel(row.platform_url, publication_url);
     const result = await database.get(`INSERT INTO booking_publications
-        (booking_id, creative_version, submitted_by, publication_url, note, evidence_reference, platform_url)
-      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, status`,
+        (booking_id, creative_version, submitted_by, publication_url, note, evidence_reference, platform_url, submitted_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp()) RETURNING id, status`,
     [bookingId, row.creative_version, userId, publication_url, note, evidence_reference, row.platform_url]);
     await notify(row, row.advertiser, result.status, 'Publication ready for review');
     return result;
@@ -87,7 +91,7 @@ async function review(userId, bookingId, { submission_id, decision, comment }) {
       throw conflict('This submission is no longer awaiting review. Refresh bookings.');
     }
     const result = await database.get(`UPDATE booking_publications
-      SET status = $3, reviewed_by = $4, reviewed_at = now(), comment = $5
+      SET status = $3, reviewed_by = $4, reviewed_at = clock_timestamp(), comment = $5
       WHERE booking_id = $1 AND id = $2 AND status = 'submitted' AND creative_version = $6
       RETURNING id, status`, [bookingId, submission_id, decision, userId, comment, row.creative_version]);
     if (!result) throw conflict('This submission cannot be reviewed');
