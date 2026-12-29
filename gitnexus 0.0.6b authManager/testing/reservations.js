@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { day, unique } = require('./marketplace');
 
 // Create a marketplace booking through the same HTTP flow as a browser.
-async function reserve(api, buyer, publisher, platform, start = 5, length = 3, format = 'native', options = {}) {
+async function prepareReservation(api, buyer, publisher, platform, start = 5, length = 3, format = 'native', options = {}) {
   let { campaignId, title } = options;
   if (!campaignId) {
     title = unique('Travel');
@@ -30,9 +30,14 @@ async function reserve(api, buyer, publisher, platform, start = 5, length = 3, f
   const revised = await api(path + '/proposals', publisher.token,
     { ...params, previous_id: proposal.data.id, agreed_price: 40.25 });
   assert.equal(revised.status, 201, revised.message);
-  const booked = await api(path + '/book', buyer.token, { proposal_id: revised.data.id });
+  return {campaignId,requestId,title,confirm: () => api(path + '/book', buyer.token, {proposal_id:revised.data.id})};
+}
+
+async function reserve(...args) {
+  const {campaignId,requestId,title,confirm} = await prepareReservation(...args);
+  const booked = await confirm();
   assert.equal(booked.status, 201, booked.message);
   return { id: booked.data.id, campaignId, requestId, title };
 }
 
-module.exports = { reserve };
+module.exports = { reserve, prepareReservation };
