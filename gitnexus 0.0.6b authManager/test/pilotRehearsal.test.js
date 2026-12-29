@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
 const { marketplace, day, unique, password } = require('../testing/marketplace');
 const { prepareReservation } = require('../testing/reservations');
-const { rejectInvalidActions, reconcile } = require('../testing/pilotChecks');
+const { check, once, rejectInvalidActions, reconcile } = require('../testing/pilotChecks');
 const { details, approval } = require('../testing/adObjects');
 const { sweep } = require('../backend/services/campaign/settlement');
 
@@ -13,18 +13,6 @@ const price = 4025; // cents, as negotiated by reserve()
 const money = cents => (cents/100).toFixed(2);
 const counts = {impressions:1200,clicks:36,conversions:4};
 const ad = {action:'submit',revision:0,headline:'Guide',body:'City walks',cta:'Visit',landing_url:'https://example.com/guide'};
-
-async function check(request, status=200) {
-  const result = await request;
-  assert.equal(result.status,status,result.message || result.error);
-  return result.data;
-}
-
-async function once(request, success) {
-  const results = await Promise.all([request(),request()]);
-  assert.deepEqual(results.map(r=>r.status).sort(),[success,409]);
-  return results.find(r=>r.status===success).data;
-}
 
 async function login(username) {
   const session = await api('users/login',null,{usernameOrEmail:username,password});

@@ -2,6 +2,18 @@ const assert = require('node:assert/strict');
 const { database } = require('./app');
 const money = cents => (cents/100).toFixed(2);
 
+async function check(request, status=200) {
+  const result = await request;
+  assert.equal(result.status,status,result.message || result.error);
+  return result.data;
+}
+
+async function once(request, success) {
+  const results = await Promise.all([request(),request()]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[success,409]);
+  return results.find(r=>r.status===success).data;
+}
+
 async function read(api,path,user) {
   const result = await api(path,user.token);
   assert.equal(result.status,200,path);
@@ -87,4 +99,4 @@ async function reconcile(group, expected, api, closed=false) {
   return draft;
 }
 
-module.exports = { rejectInvalidActions, reconcile };
+module.exports = { check, once, rejectInvalidActions, reconcile };
