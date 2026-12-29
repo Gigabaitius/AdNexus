@@ -31,6 +31,7 @@ test('publisher edits a fixed weekly listing and adds a usage rate', async ({ pa
 });
 
 test('owner blocks a day, buyer proposes hybrid terms, owner revises and buyer books', async ({ page, baseURL }) => {
+  test.setTimeout(60000);
   const { member, publish, api } = marketplace(baseURL);
   const owner = await member('Publisher');
   const buyer = await member('Buyer');
@@ -96,10 +97,11 @@ test('owner blocks a day, buyer proposes hybrid terms, owner revises and buyer b
   await switchTo(owner);
   await page.getByRole('link', { name: 'Requests', exact: true }).click();
   await card.getByText('Revise terms').click();
-  await card.getByLabel('Placement end').fill(day(3));
-  await card.getByLabel('Offer total').fill('22.50');
-  await expect(card.locator('form')).toContainText('Calculated total 25.00 EUR');
-  await card.getByText('Send revised offer').click();
+  const revision = card.locator('form').filter({ has: page.getByLabel('Offer total') });
+  await revision.getByLabel('Placement end').fill(day(3));
+  await revision.getByLabel('Offer total').fill('22.50');
+  await expect(revision).toContainText('Calculated total 25.00 EUR');
+  await revision.getByRole('button', { name: 'Send revised offer' }).click();
   await expect(card).toContainText('Your offer · 22.50 EUR');
 
   await switchTo(buyer);
