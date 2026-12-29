@@ -1,3 +1,4 @@
+import { incidentHistory } from './delivery.js';
 import { element } from './listing.js';
 import { field, timestamp, appendDecision, reviewPanel } from './bookingReview.js';
 
@@ -53,6 +54,8 @@ function submission(entry, result) {
   sent.append(element('strong', 'Publisher · Report ' + entry.version), timestamp(entry.submitted_at));
   card.append(sent, figures(entry), element('p','Source · ' + entry.source),
     element('strong', 'Amount for acceptance · ' + Number(entry.proposed_amount ?? result.agreed_price).toFixed(2) + ' ' + result.currency));
+  if (entry.acceptance_checked) card.append(element('p','Amount explicitly accepted' +
+    (entry.acceptance_event_id ? ' · Reviewed through event #' + entry.acceptance_event_id : ''),'notes'));
   if (entry.comparison) card.append(comparison(result.plan, entry.comparison));
   appendDecision(card, entry);
   return card;
@@ -78,9 +81,17 @@ function reportForm(result, send) {
   const amount = field(form, 'Amount for acceptance (' + result.currency + ')', 'input',
     { type:'number', step:0.01, min:0.01, max:result.agreed_price, required:true,
       value:previous?.proposed_amount ?? result.agreed_price });
-  form.append(element('p','For partial fulfilment, lower the amount and explain the difference. Approval releases the balance.'));
+  form.append(element('p','For a reduced amount, identify the records or agreement in Source of figures and explain the difference below.'));
   const note = field(form, 'Publisher note (optional)', 'textarea', { rows: 2, maxLength: 500,
     placeholder: 'Required for a reduced amount', value: previous?.note || '' });
+  function checkAmount() {
+    const reduced = amount.valueAsNumber < Number(result.agreed_price);
+    note.required = reduced;
+    source.setCustomValidity(reduced && source.value.trim().toLowerCase() === 'publisher declaration'
+      ? 'Identify the records or agreement supporting the reduced amount.' : '');
+  }
+  form.addEventListener('input',checkAmount);
+  checkAmount();
   const actions = element('div', null, 'listing-actions');
   actions.append(element('button', previous ? 'Resubmit report' : 'Send report', 'primary'));
   form.append(actions);
@@ -115,9 +126,10 @@ function render(content, result, send) {
     'Target · ' + number(plan.target) + ' ' + names[plan.field].toLowerCase(), 'ad-version'));
   content.append(element('p', hints[state]));
   if (current) content.append(submission(current, result));
+  if (result.incident) content.append(incidentHistory(result.incident));
   if (publisher && ['ready', 'changes_requested'].includes(state)) content.append(reportForm(result, send));
 }
 
-export function reportPanel(item, direct, onChange) {
-  return reviewPanel(item, direct, onChange, { kind: 'report', title: 'Performance report', labels, render, submission });
+export function reportPanel(item, direct, onChange, recover) {
+  return reviewPanel(item, direct, onChange, { kind: 'report', title: 'Performance report', labels, render, submission, recover });
 }

@@ -204,10 +204,94 @@ test('changing the platform address requires a new offer and explicit evidence t
   const admin = await api('users/login', null, { usernameOrEmail: 'DemoAdmin', password });
   await market.verify(host, site.id, admin.accessToken);
   assert.equal((await book(offer.data.id)).status, 409);
-  const next = await propose({ previous_id: offer.data.id });
+  assert.equal((await propose({ previous_id: offer.data.id })).status, 409);
+  const { platform_version, can_report_page } = await read(host);
+  assert.equal(can_report_page, false);
+  const next = await propose({ previous_id: offer.data.id, platform_version });
   assert.equal(next.status, 201);
   const updated = (await read(host)).proposal;
   assert.notEqual(updated.platform_url, old.platform_url);
+  assert.equal((await read(host)).can_report_page, true);
   assert.equal(updated.allow_reference, false);
   assert.equal((await book(next.data.id)).status, 201);
+});
+
+async function replaceAddress(site, owner, address) {
+  await database.run('UPDATE platforms SET url=$2 WHERE id=$1', [site.id, address]);
+  const admin = await api('users/login', null, { usernameOrEmail: 'DemoAdmin', password });
+  await market.verify(owner, site.id, admin.accessToken);
+}
+
+test('reverified listing cannot inherit a pending request, even after returning to the same address', async () => {
+  const { site, host, buyer, read, agree, write, budget } = await setup(false);
+  const original = await read(buyer);
+  assert.equal(original.requested_url, site.url);
+  await replaceAddress(site, host, site.url + '/changed');
+  assert.equal((await agree()).status, 409);
+  await replaceAddress(site, host, site.url);
+  for (const user of [buyer,host]) {
+    const row = await read(user);
+    assert.equal(row.status, 'unavailable');
+    assert.match(row.unavailable_reason, /withdraw/);
+    assert.equal(row.requested_version, 1);
+    assert.equal(row.platform_version, 3);
+    assert.equal(row.discuss, false);
+    assert.equal((await write(user, '/messages', {client_id: randomUUID(), body: 'Old tab'})).status, 409);
+  }
+  assert.equal((await agree()).status, 409);
+  assert.equal((await write(buyer, '/withdraw', {})).status, 200);
+  assert.equal((await read(buyer)).status, 'withdrawn');
+  assert.equal(await budget(), 250);
+  const next = await requestPlacement(market, buyer, site);
+  assert.equal((await api('campaigns/requests/'+next.id, host.token, {status: 'accepted'})).status, 200);
+});
+
+test('returning to the original address requires a fresh offer and a separate confirmation', async () => {
+  const { site, host, propose, book, read, budget } = await setup();
+  const previous_id = (await propose()).data.id;
+  await replaceAddress(site, host, site.url + '?section=2');
+  await replaceAddress(site, host, site.url);
+  const row = await read(host);
+  assert.deepEqual(row.availability.conflicts, ['listing']);
+  assert.equal((await book(previous_id)).status, 409);
+  assert.equal((await propose({previous_id, platform_version: 2})).status, 409);
+  assert.equal(await budget(), 250);
+  const revised = await propose({previous_id, platform_version: row.platform_version});
+  assert.equal(revised.status, 201);
+  assert.deepEqual((await read(host)).availability.conflicts, []);
+  assert.equal((await book(revised.data.id)).status, 201);
+});
+
+test('a new owner gets no private request or history, and the advertiser can end the negotiation', async () => {
+  for (const accepted of [true,false]) {
+    const { site, host, buyer, read, write, close, request } = await setup(accepted);
+    await database.run('UPDATE platforms SET user_id=$2 WHERE id=$1', [site.id, other.id]);
+    assert.equal(await read(other), undefined);
+    assert.equal(await read(host), undefined);
+    assert.equal((await api('campaigns/requests/'+request.id+'/history', other.token)).status, 404);
+    assert.equal((await write(other, '', {status:'accepted'})).status, 404);
+    const row = await read(buyer);
+    assert.equal(row.discuss,false);
+    assert.match(row.unavailable_reason, /owner changed/);
+    const done = accepted ? await close(null, buyer) : await write(buyer, '/withdraw', {});
+    assert.equal(done.status, 200, done.message);
+    const drafts = (await api('campaigns/drafts', buyer.token)).data;
+    assert.equal(drafts[0].can_close, true);
+    assert.equal(await read(other), undefined);
+  }
+});
+
+test('even an editable listing cannot change the resource while a booking is outstanding', async () => {
+  const { site, host, propose, book, read } = await setup();
+  assert.equal((await book((await propose()).data.id)).status, 201);
+  await database.run("UPDATE platforms SET status='rejected' WHERE id=$1", [site.id]);
+  for (const change of [{url: site.url + '/other'}, {type: 'podcast'}]) {
+    const result = await api('platforms/'+site.id, host.token, change, 'PUT');
+    assert.equal(result.status, 400);
+    assert.match(result.message, /outstanding bookings/);
+  }
+  const row = await read(host);
+  assert.equal(row.status,'booked');
+  assert.equal(row.proposal.platform_url,site.url);
+  assert.equal(row.platform_version,1);
 });

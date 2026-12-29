@@ -7,18 +7,30 @@ const byId = id => document.getElementById(id);
 const labels = { approved: 'Approved', pending: 'Awaiting review', unavailable: 'Page unavailable',
   changes_requested: 'Changes requested' };
 
-export function objectSummary(item) {
+const alerts = {
+  pending: 'Page change reported. New placements are paused until review.',
+  changed_offer: 'The page no longer matches the approved offer. A new approved version is required.',
+  redirect: 'The approved address now redirects. A new approved version is required.'
+};
+
+export function objectSummary(item, booked = false) {
   const box = element('div', null, 'object-summary');
   if (!item) return box;
   const link = element('a', item.destination);
-  link.href = item.destination;
+  if (!item.page_review) link.href = item.destination;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   box.append(element('strong', item.name + ' · ' + item.kind + ' · v' + item.version),
     element('p', item.offer), link,
     element('p', (item.represented_by === 'client' ? 'Representing client ' : 'Advertiser ') + item.principal));
   if (item.reviewed_at && (!item.status || item.status === 'approved')) {
-    box.append(element('p', 'Moderator checked the page, offer and authority · ' + new Date(item.reviewed_at).toLocaleString(), 'owner-verified'));
+    box.append(element('p', 'Page and offer checked · ' + new Date(item.reviewed_at).toLocaleString(), 'owner-verified'),
+      element('p', item.represented_by === 'client' ? 'Authority to represent this client checked.' : 'Advertiser acting on its own behalf.'),
+      element('p', 'Review does not guarantee product availability or delivery.', 'notes'));
+  }
+  if (item.page_review) {
+    box.append(element('p', alerts[item.page_review], 'error'));
+    if (booked) box.append(element('p', 'Existing dates, terms and deadlines still apply. Check the destination before publishing.', 'notes'));
   }
   return box;
 }
@@ -27,7 +39,7 @@ export function objectEditor(draft, run, refresh, load) {
   const panel = byId('ad-object');
   const item = draft?.ad_object;
   panel.hidden = !draft || draft.expired || !!draft.settled_at;
-  const key = draft ? [draft.id, item?.version, item?.status, item?.reviewed_at].join('/') : '';
+  const key = draft ? [draft.id, item?.version, item?.status, item?.page_review, item?.reviewed_at].join('/') : '';
   if (key === panel.dataset.key && draft === panel.currentDraft) return;
   panel.currentDraft = draft;
   panel.dataset.key = key;
@@ -42,7 +54,7 @@ export function objectEditor(draft, run, refresh, load) {
   form.reset();
   form.hidden = !!item;
   if (item) {
-    summary.append(element('p', labels[item.status], 'metrics'), objectSummary(item));
+    summary.append(element('p', item.page_review ? 'New placements paused' : labels[item.status], 'metrics'), objectSummary(item));
     if (item.comment) summary.append(element('p', item.comment, 'notes'));
     if (item.retry_at) summary.append(element('p', 'Back in the review queue from ' + new Date(item.retry_at).toLocaleString()));
     for (const field of form.querySelectorAll('[name]')) field.value = item[field.name] ?? '';
@@ -73,12 +85,57 @@ export function objectEditor(draft, run, refresh, load) {
   };
 }
 
+// Private evidence is fetched only for this reviewer, version and round.
+function evidencePanel(item) {
+  const panel = element('div');
+  const content = element('p', '', 'notes');
+  content.setAttribute('aria-live','polite');
+  let generation = 0;
+  const clear = () => {
+    generation++;
+    content.textContent = '';
+    toggle.textContent = 'View private evidence';
+    toggle.disabled = false;
+  };
+  const toggle = button('View private evidence', async () => {
+    if (content.textContent) return clear();
+    const current = ++generation;
+    toggle.disabled = true;
+    try {
+      const result = await post(item.campaign_id+'/evidence', {version:item.version, review_round:item.review_round});
+      if (current !== generation || !panel.isConnected) return;
+      content.textContent = result.data.evidence;
+      toggle.textContent = 'Hide evidence';
+    } catch (error) {
+      if (current === generation) {
+        content.textContent = error.message;
+        toggle.textContent = 'Dismiss';
+      }
+    } finally {
+      if (current === generation) toggle.disabled = false;
+    }
+  });
+  panel.addEventListener('clear-evidence',clear);
+  panel.className = 'private-evidence';
+  panel.append(toggle,content);
+  return panel;
+}
+
+function clearEvidence() {
+  for (const panel of document.querySelectorAll('.private-evidence')) {
+    panel.dispatchEvent(new Event('clear-evidence'));
+  }
+}
+window.addEventListener('hashchange',clearEvidence);
+window.addEventListener('pagehide',clearEvidence);
+document.addEventListener('visibilitychange',() => { if (document.hidden) clearEvidence(); });
+
 function reviewCard(item, page) {
   const card = element('article', null, 'listing');
   card.append(element('h4', item.title + ' · ' + item.username), objectSummary(item));
   if (item.comment) card.append(element('p', 'Previous check · ' + item.comment, 'notes'));
-  card.append(element('p', item.domain_verified ? 'Advertiser has current DNS proof for this host.' : 'No matching DNS proof. Check authority separately.'),
-    element('p', 'Private evidence · ' + (item.evidence || 'None supplied'), 'notes'));
+  card.append(element('p', item.domain_verified ? 'Advertiser has current DNS proof for this host. It confirms domain control only.' : 'No matching DNS proof. Check authority separately.'),
+    item.has_evidence ? evidencePanel(item) : element('p','No private evidence supplied.','notes'));
   const form = element('form', null, 'proof-form');
   for (const [name, text] of [['reachable', 'The public page opens at the exact final URL'],
     ['matches', 'The page matches the advertised offer'], ['authorized', 'I verified the right to represent this advertiser']]) {
@@ -100,7 +157,7 @@ function reviewCard(item, page) {
   form.onsubmit = event => event.preventDefault();
   async function decide(decision) {
     if (form.inert) return;
-    const data = { decision, version: item.version };
+    const data = { decision, version: item.version, review_round: item.review_round };
     if (decision === 'approved') {
       for (const key of ['reachable', 'matches', 'authorized']) {
         if (!form.elements[key].checked) {
@@ -116,6 +173,7 @@ function reviewCard(item, page) {
         return;
       }
     }
+    clearEvidence();
     form.inert = true;
     try {
       await post(item.campaign_id + '/review', data);

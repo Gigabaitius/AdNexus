@@ -6,6 +6,11 @@ const { once } = require('node:events');
 const { Client } = require('pg');
 const { marketplace, password } = require('./marketplace');
 
+const upgrades = [
+  '015_email_change.sql', '016_dispute_assignments.sql', '017_platform_access_interruptions.sql',
+  '018_placement_verification.sql', '019_ad_object_reviews.sql', '020_publication_timing.sql',
+  '021_platform_capacity.sql', '022_delivery_evidence.sql', '023_review_order.sql'
+];
 const pathFor = id => 'campaigns/bookings/'+id+'/creative';
 async function attachment(origin,id,token) {
   const {api} = marketplace(origin);
@@ -49,6 +54,21 @@ async function resume({buyer,host,active,late,bytes}) {
   let server;
   try {
     server = await startServer(0,'127.0.0.1');
+    const { runMigrations } = require('../backend/migrations/migrationRunner');
+    await runMigrations();
+    const migrations = await database.all(`SELECT filename FROM migrations
+      WHERE filename = ANY($1::text[]) ORDER BY filename`,[upgrades]);
+    assert.deepEqual(migrations.map(row=>row.filename),upgrades);
+    await database.get('SELECT final_at FROM reputation_outcomes LIMIT 0');
+    const recovered = await database.all(`SELECT r.platform_version AS requested, t.platform_version AS offered,
+      r.requested_url = t.platform_url AS same_url FROM campaign_platforms b
+      JOIN placement_requests r ON r.id = b.placement_request_id JOIN placement_proposals t ON t.id = b.proposal_id
+      WHERE b.id IN ($1, $2)`, [active.id, late.id]);
+    assert.deepEqual(recovered, [active, late].map(() => ({requested:1, offered:1, same_url:true})));
+    assert.deepEqual(await database.all('SELECT id FROM ad_object_reports'),[]);
+    assert.deepEqual(await database.all('SELECT reviewer_id FROM ad_evidence_views'),[]);
+    assert.equal((await database.all('SELECT id FROM dispute_assignments')).length,0);
+    assert.deepEqual(await database.all('SELECT on_time_material FROM placement_facts'),[]);
     const origin = 'http://127.0.0.1:'+server.address().port;
     const {api} = marketplace(origin);
     await deadlines.run();
@@ -93,7 +113,32 @@ async function check() {
   await admin.connect();
   try {
     const fixture = await prepare(await app.start(),app.database);
-    const dump = execFileSync('pg_dump',['-w','-Fc','-d',source],{env,maxBuffer:32*1024*1024});
+    // Reproduce the 014 verification constraint in the disposable source only.
+    // Keep the two live fixtures and their actual attachments through the upgrade.
+    await app.database.withTransaction(async () => {
+      const current = await app.database.get('SELECT current_database() AS name');
+      assert.equal(current.name,source);
+      await app.database.run(`ALTER TABLE user_verification_tokens
+        DROP CONSTRAINT user_verification_tokens_type_check,
+        ADD CONSTRAINT user_verification_tokens_type_check
+          CHECK (type IN ('email','phone','password_reset','api_activation'))`);
+      await app.database.run('ALTER TABLE placement_requests DROP COLUMN platform_version, DROP COLUMN requested_url');
+      await app.database.run('ALTER TABLE placement_proposals DROP COLUMN platform_version');
+      await app.database.run('ALTER TABLE booking_reports DROP COLUMN acceptance_event_id, DROP COLUMN acceptance_checked');
+      await app.database.run(`ALTER TABLE booking_execution_events DROP CONSTRAINT observed_publication_event,
+        DROP COLUMN observation, DROP COLUMN replacement_url`);
+      await app.database.run('ALTER TABLE booking_disputes DROP COLUMN delivery_basis');
+      await app.database.run('ALTER TABLE booking_disputes DROP COLUMN publication_id, DROP COLUMN published_at, DROP COLUMN publication_source');
+      await app.database.run('ALTER TABLE campaign_ad_objects DROP COLUMN review_round');
+      const removed = await app.database.run(`DELETE FROM migrations
+        WHERE filename = ANY($1::text[])`,[upgrades]);
+      assert.equal(removed.changes,upgrades.length);
+    });
+    // Omit the new journals, their sequences and the dependent view rebuilt by the migrations.
+    const dump = execFileSync('pg_dump',['-w','-Fc','--exclude-table=public.dispute_assignments*',
+      '--exclude-table=public.ad_evidence_views','--exclude-table=public.ad_object_reports*',
+      '--exclude-table=public.platform_access_interruptions*','--exclude-table=public.placement_facts',
+      '-d',source],{env,maxBuffer:32*1024*1024});
     await admin.query('CREATE DATABASE '+target+' TEMPLATE template0');
     created = true;
     execFileSync('pg_restore',['-w','--no-owner','--no-acl','--single-transaction','-d',target],{env,input:dump});

@@ -31,7 +31,7 @@ const rate = `CASE pp.pricing_model
 END`;
 
 // A first request must allow at least one full billing period, respecting lead time.
-// Specific blocked dates and competing bookings are checked when terms are proposed.
+// The calendar also checks occupancy before sending, proposing and confirming.
 const intervalDays = `CASE ${period} WHEN 'weekly' THEN 7 WHEN 'monthly' THEN 30 ELSE 1 END`;
 const bookingWindow = `
   to_char((now() AT TIME ZONE 'UTC')::date + greatest(av.advance_booking_days,1), 'YYYY-MM-DD') AS earliest_start,
