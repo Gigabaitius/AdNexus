@@ -1,3 +1,4 @@
+const { priceApproval } = require('../testing/reports');
 const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -133,7 +134,7 @@ const accept = (item,fields={}) => review(item,item.report,item.submission,field
 const assent = (amount,event_id=null) => ({acceptance:{reviewed:true,amount,event_id}});
 async function complete(item, fields={}) {
   await submit(item,fields);
-  await check(accept(item));
+  await check(accept(item, item.metrics.impressions < 1000 ? priceApproval() : {}));
 }
 
 function rehearsal(name, expected, run, {compete=false}={}) {
@@ -199,7 +200,8 @@ rehearsal('04–06 · stale ad, replaced proof and returned report',[full,full,f
   await check(review(c,c.report,first,{decision:'changes_requested',comment:'Remove duplicates'}));
   await submit(c,{previous_id:first,impressions:836});
   await check(review(c,c.report,first),409);
-  await once(()=>accept(c),200);
+  await check(accept(c),409);
+  await once(()=>accept(c,priceApproval()),200);
 });
 
 rehearsal('07–09 · one cent, partial fee and one cent below full price',

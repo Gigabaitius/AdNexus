@@ -1,3 +1,4 @@
+import { completionText } from './acceptanceTerms.js';
 import auth from './authManager.js';
 import { saveDownload } from './download.js';
 import { element, paginate } from './listing.js';
@@ -14,9 +15,10 @@ function platform(row) {
   const link = element('a', row.platform_name);
   link.href = '#bookings/' + row.booking_id;
   const dates = row.start_date === row.end_date ? row.start_date : row.start_date + ' – ' + row.end_date;
-  const price = row.agreed_price + ' ' + row.currency;
+  const price = 'Accepted ' + row.accepted_amount + ' ' + row.currency +
+    (row.accepted_amount !== row.agreed_price ? ' of ' + row.agreed_price + ' ' + row.currency : '');
   const target = row.plan
-    ? percent(row.comparison.completion) + ' of ' + number(row.plan.target) + ' ' + columns[row.plan.field].toLowerCase()
+    ? completionText(row.comparison) + ' of ' + number(row.plan.target) + ' ' + columns[row.plan.field].toLowerCase()
     : 'Fixed fee';
   cell.append(link, element('small', row.ad_format + ' · ' + price), element('small', dates),
     element('small', target, 'platform-target'));

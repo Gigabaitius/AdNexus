@@ -228,12 +228,16 @@ export function setupCampaigns(user) {
         const hint = hints.get(option.id);
         const reason = option.currency && option.currency !== draft.currency
           ? 'Currency changed. Refresh the selection.'
-          : option.minimum_budget > Number(draft.budget_total)
-            ? 'Minimum budget is ' + option.minimum_budget + ' ' + option.currency : '';
+          : option.budget_status === 'insufficient'
+            ? 'Minimum ' + option.minimum_budget + ' ' + option.currency +
+              ' exceeds the budget left after accepted placements. Remove this platform to continue.' : '';
         const valid = option.slot && !reason;
         if (!valid) blocked = true;
         hint.className = valid ? 'notes' : 'issue';
         hint.textContent = reason || periodHint(option);
+        if (valid && option.budget_status === 'reserved') {
+          hint.textContent += ' The minimum requires releasing another reserve. Negotiations reserve neither dates nor budget.';
+        }
       }
       byId('send').disabled = blocked || data.length !== hints.size;
     } catch (error) {
@@ -261,9 +265,11 @@ export function setupCampaigns(user) {
       const summary = [draft.objective.replaceAll('_', ' '), draft.budget_total + ' ' + draft.currency, dates(draft)];
       const brief = byId('campaign-brief');
       brief.replaceChildren(element('strong', summary.join(' · ')));
-      const booked = draft.booked_total ?? '0.00';
+      const accepted = draft.accepted_total ?? '0.00';
+      const reserved = draft.reserved_total ?? '0.00';
       const remaining = draft.budget_remaining ?? draft.budget_total;
-      brief.append(element('p', 'Booked ' + booked + ' ' + draft.currency + ' · Remaining ' + remaining + ' ' + draft.currency, 'budget'));
+      brief.append(element('p', 'Accepted ' + accepted + ' ' + draft.currency +
+        ' · Reserved ' + reserved + ' ' + draft.currency + ' · Remaining ' + remaining + ' ' + draft.currency, 'budget'));
       if (draft.settled_at) brief.append(element('strong', 'Campaign closed'));
       if (draft.placements?.length || draft.can_close) brief.append(campaignOutcomes(draft, load));
       if (draft.results) brief.append(campaignResults(draft.results));
@@ -339,7 +345,14 @@ export function setupCampaigns(user) {
       const result = await action();
       status(statusId, result);
     } catch (error) {
-      if (statusId === 'send-status' && error.status === 409) render();
+      if (statusId === 'send-status' && error.status === 409) {
+        const draft = current();
+        try {
+          const fresh = (await auth.fetch(base + 'drafts')).data.find(d => d.id === draft.id);
+          if (fresh && fresh.draft_version === draft.draft_version) Object.assign(draft, fresh);
+        } catch { /* Retain the selection and show the original conflict. */ }
+        render();
+      }
       fail(statusId, error);
     } finally {
       panel.inert = false;

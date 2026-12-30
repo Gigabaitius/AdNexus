@@ -1,3 +1,5 @@
+const { login } = require('../testing/pilotChecks');
+const { priceApproval } = require('../testing/reports');
 const { before, after, beforeEach, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -12,9 +14,10 @@ before(async () => {
   market = marketplace(await start());
   api = market.api;
   other = await market.member('Other');
-  admin = (await api('users/login', null, { usernameOrEmail: 'DemoAdmin', password })).accessToken;
 });
 beforeEach(async () => {
+  // A slow run can outlast the access token from the first placement.
+  admin = await login(api, 'DemoAdmin');
   buyer = await market.member('Buyer');
   host = await market.member('Host');
 });
@@ -32,7 +35,7 @@ const submit = (item, overrides = {}) => api(route(item) + '/report', host.token
   source: 'Publisher statistics, campaign segment', ...overrides
 });
 const accept = (item, id, amount) => api(route(item) + '/report/review', buyer.token,
-  { submission_id: id, decision: 'confirmed', acceptance:amount && {amount,event_id:null,reviewed:true} });
+  { submission_id: id, decision: 'confirmed', ...priceApproval(amount) });
 const dispute = (item, action = 'open', case_id = null, user = buyer) =>
   api(root + item.id, user.token, { action, case_id, note: 'Evidence for ' + action });
 const rule = (item, case_id, input = {}, token = admin) => api(root + 'reviews/' + item.id, token,
@@ -64,6 +67,8 @@ test('the first publication confirmation cannot close a multi-day placement or u
   const results = await Promise.all([accept(item, sent.data.id,15.75), accept(item, sent.data.id,15.75)]);
   assert.deepEqual(results.map(r => r.status).sort(), [200,409]);
   assert.equal((await campaign(item)).budget_remaining, '84.25');
+  const resultsPage = await api('campaigns/drafts/' + item.campaignId + '/results', buyer.token);
+  assert.deepEqual([resultsPage.data[0].accepted_amount, resultsPage.data[0].agreed_price], ['15.75', '40.25']);
   assert.equal((await details(item)).state, 'partial');
   assert.equal((await dispute(item)).status, 409);
   assert.equal((await close(item)).status, 200);
@@ -251,7 +256,13 @@ test('appeal preserves the original verdict and requires a different independent
   const first = await dispute(item);
   assert.equal((await rule(item,first.data.id,{publication_time})).status,200);
   assert.equal((await journal(item))[0].published_at,null);
+  const split = async () => {
+    const d = await campaign(item);
+    return [d.accepted_total, d.reserved_total, d.budget_remaining, d.results];
+  };
+  assert.deepEqual(await split(), ['0.00', '40.25', '59.75', null]);
   const second = await dispute(item,'appeal',first.data.id,host);
+  assert.deepEqual(await split(), ['0.00', '40.25', '59.75', null]);
   assert.equal(second.status,201);
   assert.equal((await rule(item,second.data.id)).status,404);
   assert.equal((await campaign(item)).budget_remaining,'59.75');
@@ -276,7 +287,7 @@ test('appeal preserves the original verdict and requires a different independent
     assert.equal(entry.publication_source,null);
   }
   assert.equal(final.state,'partial');
-  assert.equal((await campaign(item)).budget_remaining,'78.90');
+  assert.deepEqual(await split(), ['21.10', '0.00', '78.90', null]);
   assert.equal((await dispute(item,'appeal',second.data.id)).status,409);
   assert.equal((await close(item)).status,200);
 });
@@ -310,7 +321,7 @@ test('a live issue blocks final acceptance until the author confirms resolution'
   const review = route(item)+'/report';
   const event_id = (await api(review,buyer.token)).incident.event_id;
   assert.equal((await api(review+'/review',buyer.token,{submission_id:report.data.id,
-    decision:'confirmed',acceptance:{amount:40.25,event_id,reviewed:true}})).status,200);
+    decision:'confirmed',...priceApproval(40.25,event_id)})).status,200);
   assert.equal((await details(item)).state,'fulfilled');
   assert.equal((await post('issue')).status,409);
 });

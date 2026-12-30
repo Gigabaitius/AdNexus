@@ -1,3 +1,4 @@
+import { acceptanceTerms, volumeSummary } from './acceptanceTerms.js';
 import { observationLabel, deliveryFields, deliveryRecord, utcValue } from './delivery.js';
 import auth from './authManager.js';
 import { element, button, paginate } from './listing.js';
@@ -6,7 +7,7 @@ import { field, timestamp } from './bookingReview.js';
 const base = '/api/campaigns/settlement/';
 const labels = {
   open: 'In progress', disputed: 'Under review', appealable: 'Decision open to appeal',
-  appeal: 'Appeal under review', fulfilled: 'Accepted in full', partial: 'Partially accepted',
+  appeal: 'Appeal under review', fulfilled: 'Price accepted in full', partial: 'Partially accepted',
   cancelled: 'Mutual cancellation', failed: 'Not fulfilled'
 };
 const responsibilities = { unknown: 'Undetermined', advertiser: 'Advertiser', publisher: 'Publisher',
@@ -42,6 +43,8 @@ function facts(record) {
   box.append(element('summary', 'Evidence at opening'),
     element('p', [record.platform, record.format, record.start, record.end, t.position_name,
       money(t.agreed_price,record.currency)].filter(Boolean).join(' · ')));
+  box.append(acceptanceTerms(t, record.start, record.end));
+  if (t.volume) box.append(element('p', volumeSummary(t, record.reports?.at(-1))));
   for (const text of [t.platform_url, t.proof_method, t.acceptance]) if (text) box.append(element('p',text));
   function line(label, time, values) {
     const row = element('div', null, 'settlement-event');

@@ -96,7 +96,7 @@ test('private proof stays private, review is explicit and bound to the latest in
     source:'Private channel totals for posts 77 and 82',proposed_amount:20.01,note:'Reduced for interruption'});
   assert.equal(sent.status,201);
   const read = async () => (await api(url,buyer.token)).incident;
-  const review = acceptance => api(url+'/review',buyer.token,{submission_id:sent.data.id,decision:'confirmed',acceptance});
+  const review = acceptance => api(url+'/review',buyer.token,{submission_id:sent.data.id,decision:'confirmed',comment:'Adjusted amount for lost exposure',acceptance});
   const accept = async () => ({amount:20.01,event_id:(await read()).event_id,reviewed:true});
   assert.equal((await review(await accept())).status,409);
   await post(buyer,'resolved');
@@ -186,7 +186,7 @@ test('a concurrent removal notice and final acceptance have one winner and one b
   assert.equal(pending.status,201);
   const state = await read();
   const accept = () => api(base+'/report/review',buyer.token,{submission_id:pending.data.id,decision:'confirmed',
-    acceptance:{amount:10,event_id:null,reviewed:true}});
+    comment:'Accepted the lower volume',acceptance:{amount:10,event_id:null,reviewed:true}});
   const [notice,decision] = await Promise.all([post(buyer,'removed',{},state),accept()]);
   assert.ok((notice.status===201 && decision.status===409) || (notice.status===409 && decision.status===200));
   const history = await read();

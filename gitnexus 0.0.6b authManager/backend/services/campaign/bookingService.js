@@ -17,6 +17,7 @@ function calculate(request, days, volume) {
     if (days % length) throw new ValidationError('Choose a multiple of ' + length + ' days');
     total += cents(request.unit_price) * BigInt(days / length);
   }
+  const fixed = Number(total) / 100;
   if (request.pricing_model === 'flat_rate') {
     if (volume != null) throw new ValidationError('Fixed pricing does not use a volume');
   } else {
@@ -25,7 +26,7 @@ function calculate(request, days, volume) {
     total += (request.metric ?? request.pricing_model) === 'cpm' ? (variable + 500n) / 1000n : variable;
   }
   if (total <= 0n || total > 9999999999n) throw new ValidationError('Calculated total is out of range');
-  return Number(total) / 100;
+  return { calculated: Number(total) / 100, fixed };
 }
 
 async function current(userId, requestId, revision) {
@@ -59,23 +60,25 @@ async function current(userId, requestId, revision) {
   return { row, latest };
 }
 
-async function validateTerms(row, terms, checkBudget) {
+async function validateTerms(row, terms, checkBudget, booking = false) {
   if (terms.start_date < row.first || terms.end_date > row.last) {
     throw new ValidationError('Dates must be within the campaign');
   }
   const { count, minimum, currency } = await calendar.check(row.platform_id, terms.start_date, terms.end_date);
-  const calculated = calculate(row, count, terms.volume);
+  const { calculated, fixed } = calculate(row, count, terms.volume);
+  if (terms.acceptance_basis === 'volume' && !terms.volume) throw new ValidationError('A volume target is required');
   const price = terms.agreed_price ?? calculated;
   if (minimum > 0 && currency !== row.currency) {
     throw conflict('The platform minimum is in another currency. Ask the owner to review it or start a new campaign.');
   }
   if (Number(price) < minimum) throw new ValidationError('Price is below the platform minimum of ' + minimum + ' ' + currency + '. Revise the total.');
   if (checkBudget) {
-    const { fits } = await database.get(`SELECT $2::numeric <= budget_remaining AS fits
-      FROM campaign_budget_summary WHERE campaign_id = $1`, [row.campaign_id, price]);
+    const { fits } = await database.get(`SELECT $2::numeric <= budget_remaining +
+        CASE WHEN $3 THEN 0 ELSE reserved_total END AS fits
+      FROM campaign_budget_summary WHERE campaign_id = $1`, [row.campaign_id, price, booking]);
     if (!fits) throw conflict('This booking would exceed the campaign budget');
   }
-  return { calculated, price };
+  return { calculated, price, fixed };
 }
 
 async function propose(userId, requestId, terms) {
@@ -84,8 +87,11 @@ async function propose(userId, requestId, terms) {
     if (terms.platform_version !== row.reputation_version) {
       throw conflict('Platform changed. Refresh requests and check the address before making an offer.');
     }
+    if (terms.acceptance_basis === 'volume' && terms.measurement_source.toLowerCase() === 'publisher declaration') {
+      throw new ValidationError('Name the source of figures for the committed volume');
+    }
     const buyer = row.advertiser === userId;
-    const { calculated, price } = await validateTerms(row, terms, buyer);
+    const { calculated, price, fixed } = await validateTerms(row, terms, buyer);
     const timing = await database.get(`SELECT to_char($2::date - greatest(advance_booking_days, $3::int),
         'YYYY-MM-DD') AS last_day, to_char(${today}, 'YYYY-MM-DD') AS today
       FROM platform_availability WHERE platform_id = $1 FOR SHARE`,
@@ -96,12 +102,14 @@ async function propose(userId, requestId, terms) {
     }
     const result = await database.get(`INSERT INTO placement_proposals
         (request_id, author_id, start_date, end_date, volume, calculated_total, agreed_price,
-         position_name, material_days, proof_method, acceptance, valid_until, allow_reference, platform_url, response_days, correction_days, dispute_days, platform_version)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+         position_name, material_days, proof_method, acceptance, valid_until, allow_reference, platform_url, response_days, correction_days, dispute_days, platform_version,
+         acceptance_basis, measurement_source, fixed_total)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
       RETURNING id, calculated_total, agreed_price, to_char(valid_until, 'YYYY-MM-DD') AS valid_until`,
     [requestId, userId, terms.start_date, terms.end_date, terms.volume, calculated, price,
       terms.position_name, terms.material_days, terms.proof_method, terms.acceptance, until, terms.allow_reference, row.platform_url,
-      terms.response_days, terms.correction_days, terms.dispute_days, row.reputation_version]);
+      terms.response_days, terms.correction_days, terms.dispute_days, row.reputation_version,
+      terms.acceptance_basis, terms.measurement_source, fixed]);
     await notifications.send(buyer ? row.recipient_id : row.advertiser, 'placement_proposed',
       'New placement terms', row.title + ' · ' + row.name, (buyer ? 'requests/' : 'requests-sent/') + requestId);
     return result;
@@ -117,7 +125,7 @@ async function book(userId, requestId, proposalId) {
       }
       if (latest.expired) throw conflict('Offer expired. Propose new dates or terms.');
       if (latest.author_id === userId) throw conflict('The other party must confirm your offer');
-      await validateTerms(row, latest, true);
+      await validateTerms(row, latest, true, true);
       await calendar.releaseFailed(row.platform_id,latest.start_date,latest.end_date);
       const details = JSON.stringify({ unit_price: row.unit_price, period: row.price_period, metric: row.metric,
         metric_rate: row.metric_rate, volume: latest.volume, calculated_total: latest.calculated_total });

@@ -67,6 +67,8 @@ async function reconcile(group, expected, api, closed=false) {
   assert.equal(draft.budget_total,money(budget));
   const charged = expected.reduce((sum,[,amount])=>sum+amount,0);
   assert.equal(draft.booked_total,money(charged));
+  assert.equal(draft.accepted_total,money(charged));
+  assert.equal(draft.reserved_total,'0.00');
   assert.equal(draft.budget_remaining,money(budget-charged));
   assert.equal(Boolean(draft.settled_at),closed);
   assert.equal(draft.can_close,!closed);

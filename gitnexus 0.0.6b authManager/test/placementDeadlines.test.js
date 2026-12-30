@@ -1,3 +1,4 @@
+const { priceApproval } = require('../testing/reports');
 const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -78,7 +79,7 @@ test('first-day proof cutoff moves to the last legal date without losing either 
   const sent = await check(api(report, item.owner.token, {
     publication_id: proof.id, previous_id: null, impressions: 700, clicks: 6, conversions: 1, source: 'Daily stats'
   }), 201);
-  await check(api(report + '/review', item.buyer.token, { submission_id: sent.id, decision: 'confirmed' }));
+  await check(api(report + '/review', item.buyer.token, { submission_id: sent.id, decision: 'confirmed', ...priceApproval() }));
   const facts = () => database.get('SELECT fulfilled, on_time_proof FROM placement_facts WHERE booking_id=$1', [item.id]);
   assert.deepEqual(await facts(), { fulfilled: true, on_time_proof: false });
   // Move the advertiser's handoff past the agreed cutoff. This removes the

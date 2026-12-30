@@ -29,7 +29,7 @@ async function createDraft(userId, draft) {
 }
 
 async function listDrafts(userId) {
-  const drafts = await database.all(`SELECT ${draftFields}, ${objects.latest} AS ad_object, booked_total, budget_remaining, settled_at,
+  const drafts = await database.all(`SELECT ${draftFields}, ${objects.latest} AS ad_object, booked_total, accepted_total, reserved_total, budget_remaining, settled_at,
     (settled_at IS NULL AND ${closable}) AS can_close,
     coalesce((SELECT json_agg(json_build_object('id',s.booking_id,'name',p.name,'state',s.state,
       'amount',s.accepted_amount,'price',s.agreed_price,'currency',s.currency) ORDER BY s.booking_id)
@@ -71,14 +71,22 @@ async function editDraft(userId, draftId, draft) {
   });
 }
 
+// All values are PostgreSQL decimals with at most two fractional digits.
+function budgetStatus(draft, minimum) {
+  const cents = value => Math.round(Number(value) * 100);
+  if (cents(minimum) > cents(draft.budget_total) - cents(draft.accepted_total)) return 'insufficient';
+  return cents(minimum) > cents(draft.budget_remaining) ? 'reserved' : 'available';
+}
+
 async function preview(userId, draftId, { platforms, draft_version }) {
-  const draft = await database.get(`SELECT draft_version, to_char(start_date,'YYYY-MM-DD') AS start_date,
+  const draft = await database.get(`SELECT draft_version, budget_total, accepted_total, budget_remaining, to_char(start_date,'YYYY-MM-DD') AS start_date,
       to_char(end_date,'YYYY-MM-DD') AS end_date
-    FROM campaigns WHERE ${ownDraft} AND id=$2`, [userId, draftId]);
+    FROM campaigns JOIN campaign_budget_summary ON campaign_id=campaigns.id WHERE ${ownDraft} AND id=$2`, [userId, draftId]);
   if (!draft) throw new NotFoundError('Campaign not found');
   if (draft_version && draft_version !== draft.draft_version) throw conflict('Campaign changed. Reload before sending.');
   const options = await calendar.suggestions(platforms.map(platform_id => ({...draft, platform_id})));
-  return options.map((item, i) => ({id: platforms[i], ...item}));
+  return options.map((item, i) => ({id: platforms[i], ...item,
+    budget_status: item.currency ? budgetStatus(draft, item.minimum_budget) : null}));
 }
 
 async function send(userId, { campaignId, draft_version, object_version, platforms, message }) {
@@ -92,6 +100,10 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
 
     await requireVerified(userId);
     await objects.approved(campaignId, object_version);
+    // Re-read after locking the campaign. Confirmation may have completed
+    // between the preview and this request, or while waiting for the lock.
+    const totals = await database.get(`SELECT accepted_total, budget_remaining
+      FROM campaign_budget_summary WHERE campaign_id=$1`, [campaignId]);
     const selected = new Map(platforms.map(item => [item.id, item]));
     const rows = await database.all(`SELECT p.id, p.user_id, p.name, p.url, p.reputation_version, ${offer.formatList} AS formats,
         pp.pricing_model, pp.currency, pp.minimum_budget, ${offer.rate} AS rate,
@@ -114,6 +126,9 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
       if (row.user_id === userId) throw new ValidationError('You cannot request your own platform');
       if (row.currency !== draft.currency || Number(draft.budget_total) < Number(row.minimum_budget)) {
         throw new ValidationError('Check the currency and minimum budget for ' + row.name);
+      }
+      if (budgetStatus({ ...draft, ...totals }, row.minimum_budget) === 'insufficient') {
+        throw conflict('The minimum for ' + row.name + ' exceeds the budget left after final acceptance. No requests sent.');
       }
       if (!row.formats.includes(expected.format) || row.pricing_model !== expected.model ||
           row.currency !== expected.currency || Number(row.rate) !== expected.rate ||
@@ -193,7 +208,9 @@ async function list(userId, { box, page, id, material_days }) {
       END AS unavailable_reason,
     (SELECT json_build_object('id', t.id, 'mine', t.author_id = $1, 'start_date', t.start_date,
         'end_date', t.end_date, 'volume', t.volume, 'calculated_total', t.calculated_total,
-        'agreed_price', t.agreed_price, 'position_name', t.position_name, 'material_days', t.material_days,
+        'agreed_price', t.agreed_price, 'acceptance_basis', t.acceptance_basis, 'measurement_source', t.measurement_source,
+        'fixed_total', t.fixed_total, 'metric', coalesce(r.metric,r.pricing_model), 'currency', r.currency,
+        'position_name', t.position_name, 'material_days', t.material_days,
         'platform_url', t.platform_url, 'platform_version', t.platform_version, 'response_days',t.response_days,
         'correction_days',t.correction_days,'dispute_days',t.dispute_days,'allow_reference', t.allow_reference, 'proof_method', t.proof_method, 'acceptance', t.acceptance,
         'material_due', coalesce(b.start_date, t.start_date) - coalesce(t.material_days, 1),

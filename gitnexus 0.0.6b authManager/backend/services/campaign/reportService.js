@@ -7,7 +7,7 @@ const { state, join } = require('./reportScope');
 const incidentFor = require('./placementIncident');
 const metrics = require('./reportMetrics');
 
-const scope = `${tables} ${publication.joins} ${join} WHERE ${visible} AND b.id = $2`;
+const scope = `${tables} JOIN placement_proposals t ON t.id=b.proposal_id ${publication.joins} ${join} WHERE ${visible} AND b.id = $2`;
 const publicationId = "CASE WHEN proof.status = 'confirmed' THEN proof.id END";
 
 async function list(userId, bookingId, page) {
@@ -17,7 +17,8 @@ async function list(userId, bookingId, page) {
       to_char(b.end_date+1,'YYYY-MM-DD') AS report_from, ${publicationId} AS publication_id,
       CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END AS role,
       ${incidentFor('proof.id')} AS incident,
-      r.pricing_model, r.metric, (SELECT volume FROM placement_proposals WHERE id = b.proposal_id) AS volume,
+      r.pricing_model, r.metric, t.volume, t.measurement_source, t.acceptance_basis, t.fixed_total, t.calculated_total,
+      to_char(b.start_date,'YYYY-MM-DD') AS start_date, to_char(b.end_date,'YYYY-MM-DD') AS end_date,
       (SELECT count(*)::int FROM booking_reports WHERE booking_id = b.id) AS total,
       COALESCE((SELECT json_agg(entry ORDER BY version DESC) FROM (
         SELECT id, version, impressions, clicks, conversions, source, proposed_amount, note, submitted_at, status, comment, reviewed_at,
@@ -28,7 +29,7 @@ async function list(userId, bookingId, page) {
   if (!row) throw new NotFoundError('Booking not found');
   const { total, data, pricing_model, metric, volume, ...result } = row;
   const plan = metrics.plan(pricing_model, metric, volume);
-  return { ...result, plan, data: data.map(entry => metrics.compare(entry, plan)),
+  return { ...result, metric: metric ?? pricing_model, volume, plan, data: data.map(entry => metrics.compare(entry, plan)),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 }
 
@@ -36,7 +37,8 @@ async function current(userId, bookingId, role) {
   const row = await lockParticipant(userId, bookingId, role);
   // Re-read after acquiring the lock so concurrent reviews cannot both succeed.
   const latest = await database.get(`SELECT ${state} AS status, ${publicationId} AS publication_id,
-      b.agreed_price, report.proposed_amount, s.due_on < s.today AS overdue,
+      b.agreed_price, report.proposed_amount, r.pricing_model, r.metric, t.volume, t.acceptance_basis, t.measurement_source,
+      report.impressions, report.clicks, report.conversions, s.due_on < s.today AS overdue,
       ${incidentFor('proof.id')} AS incident,
       (SELECT kind IN ('issue','reply','escalated') FROM booking_execution WHERE booking_id=b.id) AS unresolved, report.id AS latest_id, report.version ${scope}`, [userId, bookingId]);
   if (!latest) throw new NotFoundError('Booking not found');
@@ -63,6 +65,9 @@ async function submit(userId, bookingId, input) {
       throw conflict('A lower amount requires an explanation. The amount cannot exceed the booking.');
     }
     const source = input.source ?? 'Publisher declaration';
+    if (row.acceptance_basis === 'volume' && source !== row.measurement_source) {
+      throw conflict('Use the agreed source of figures for the volume commitment.');
+    }
     if (amount < Number(row.agreed_price) && source.toLowerCase() === 'publisher declaration') {
       throw conflict('For a reduced amount, identify the supporting records or agreement in Source of figures.');
     }
@@ -86,7 +91,14 @@ async function review(userId, bookingId, { submission_id, decision, comment, acc
     }
     const amount = Number(row.proposed_amount ?? row.agreed_price);
     const eventId = row.incident?.event_id ?? null;
-    if (decision === 'confirmed' && (acceptance || eventId || amount < Number(row.agreed_price)) &&
+    // Evaluate the locked report and the accepted proposal, never a client
+    // percentage, a previous revision or a later listing price.
+    const plan = metrics.plan(row.pricing_model, row.metric, row.volume);
+    const shortfall = plan && row[plan.field] < plan.target;
+    if (decision === 'confirmed' && shortfall && !comment?.trim()) {
+      throw conflict('Explain why you accept this amount despite the shortfall, request corrections or open a dispute.');
+    }
+    if (decision === 'confirmed' && (shortfall || acceptance || eventId || amount < Number(row.agreed_price)) &&
         (!acceptance?.reviewed || acceptance.amount !== amount || acceptance.event_id !== eventId)) {
       throw conflict('Review the current amount and placement history before accepting this report.');
     }

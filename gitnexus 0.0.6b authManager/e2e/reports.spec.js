@@ -116,3 +116,34 @@ test('fixed fee reports accept zeros, show no artificial target and leave the re
   await expect(report.locator('progress')).toHaveCount(0);
   await fits(page);
 });
+
+test('zero delivery needs both consent and a reason before the price enters the accepted total', async ({page, baseURL}) => {
+  const market = marketplace(baseURL);
+  const publisher = await market.member('Host');
+  const buyer = await market.member('Brand');
+  const item = await confirmedPlacement(require('../testing/app').database, market, buyer, publisher,
+    { volume: 1000, basis: 'volume', source: 'Campaign log UTC' });
+  const result = await market.api('campaigns/bookings/' + item.id + '/report', publisher.token,
+    { previous_id: null, publication_id: item.publicationId, impressions: 0, clicks: 0, conversions: 0,
+      source: 'Campaign log UTC' });
+  expect(result.status).toBe(201);
+  await login(page, buyer.username);
+  await expect(page.locator('#username')).toHaveText(buyer.username);
+  await page.goto('/pages/account.html#bookings/' + item.id + '/report');
+  const report = panel(page);
+  await expect(report).toContainText('Committed volume · 1,000 impressions');
+  await expect(report).toContainText('Target 1,000 · Reported 0 · Confirmed —');
+  const confirm = report.getByRole('button', { name: 'Confirm report' });
+  await confirm.click();
+  await expect(report.getByLabel('Advertiser comment')).toBeFocused();
+  await report.getByLabel('Advertiser comment').fill('Verified the placement, agreed to waive the missing volume');
+  await confirm.click();
+  await expect(report.getByLabel('I reviewed the evidence')).toBeFocused();
+  await report.getByLabel('I reviewed the evidence').check();
+  await confirm.click();
+  await expect(report).toContainText('Target 1,000 · Reported 0 · Confirmed 0');
+  await expect(report.locator('.report-goal')).toContainText('0%');
+  await fits(page);
+  await section(page, 'Campaigns');
+  await expect(page.locator('#campaign-brief')).toContainText('Accepted 40.25 EUR · Reserved 0.00 EUR · Remaining 59.75 EUR');
+});

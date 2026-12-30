@@ -40,6 +40,7 @@ test('publisher proposes a partial amount, advertiser accepts and closes the cam
   await report.getByText('Confirm report').click();
   await expect(report.getByLabel('I reviewed the evidence')).not.toBeChecked();
   await expect(report).toContainText('Approval releases 14.75 EUR');
+  await report.getByLabel('Advertiser comment').fill('Agreed amount reflects reduced delivery');
   await report.getByLabel('I reviewed the evidence').check();
   await report.getByText('Confirm report').click();
   await expect(card).toContainText('Remaining budget 74.50 EUR');
@@ -47,6 +48,7 @@ test('publisher proposes a partial amount, advertiser accepts and closes the cam
   const brief = page.locator('#campaign-brief');
   await brief.locator('.settlement summary').click();
   await expect(brief).toContainText('Partially accepted · 25.50 EUR');
+  await expect(brief).toContainText('Accepted 25.50 EUR · Reserved 0.00 EUR · Remaining 74.50 EUR');
   await brief.getByText('Close campaign').click();
   await expect(brief).toContainText('Campaign closed');
   await expect(brief.getByText('Close campaign')).toHaveCount(0);

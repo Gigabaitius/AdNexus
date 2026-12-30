@@ -1,3 +1,4 @@
+import { shortfallRule } from './acceptanceTerms.js';
 import { proofWindow } from './proofWindow.js';
 import { periodHint, changedTerms } from './availability.js';
 import { obligations } from './negotiation.js';
@@ -40,6 +41,16 @@ function offerForm(item, send, recheck) {
     { type: 'checkbox', required: false, checked: offer?.allow_reference === true });
   const acceptance = input('Acceptance criteria', 'acceptance',
     { maxLength: 500, value: 'Approved ad at the agreed position for the entire booked period' });
+  const basis = element('select');
+  basis.name = 'acceptance_basis';
+  basis.add(new Option('Placement for an agreed fee', 'placement'));
+  if (unit) basis.add(new Option('Agreed result', 'volume'));
+  basis.value = offer?.acceptance_basis || 'placement';
+  const basisLabel = element('label', 'Basis for acceptance');
+  basisLabel.append(basis);
+  fields.append(basisLabel);
+  const source = input('Agreed source of figures', 'measurement_source',
+    { maxLength: 200, value: 'Publisher declaration' });
   const expires = input('Offer valid through (UTC, optional)', 'valid_until',
     { type: 'date', min: new Date().toISOString().slice(0, 10), max: item.negotiate_until, required: false });
   expires.value = '';
@@ -48,6 +59,8 @@ function offerForm(item, send, recheck) {
   estimate.setAttribute('aria-live', 'polite');
 
   function update() {
+    source.setCustomValidity(basis.value === 'volume' && source.value.trim().toLowerCase() === 'publisher declaration'
+      ? 'Name the dashboard or records used to measure the agreed volume.' : '');
     price.placeholder = 'Use rate';
     if (start.value && lead.valueAsNumber > 0 && lead.valueAsNumber <= 90) {
       const due = new Date(Date.parse(start.value) - lead.valueAsNumber * 86400000).toISOString().slice(0, 10);
@@ -67,7 +80,8 @@ function offerForm(item, send, recheck) {
     }
     cutoff.textContent += ' ' + proofWindow(start.value, end.value);
     const cents = n => BigInt(Math.round(Number(n) * 100));
-    let total = period ? cents(item.unit_price) * BigInt(days / period) : 0n;
+    const fixed = period ? cents(item.unit_price) * BigInt(days / period) : 0n;
+    let total = fixed;
     if (unit) {
       if (!volume.value || !volume.validity.valid) {
         estimate.textContent = 'Enter planned ' + unit.toLowerCase() + ' to calculate the rate.';
@@ -78,6 +92,8 @@ function offerForm(item, send, recheck) {
     }
     const amount = (Number(total) / 100).toFixed(2);
     estimate.textContent = days + (days === 1 ? ' day' : ' days') + ' · Calculated total ' + amount + ' ' + item.currency;
+    if (period && unit) estimate.textContent += ' · Fixed ' + (Number(fixed) / 100).toFixed(2) +
+      ' + usage ' + (Number(total - fixed) / 100).toFixed(2) + ' ' + item.currency;
     price.placeholder = amount;
   }
 
@@ -103,7 +119,8 @@ function offerForm(item, send, recheck) {
   tools.append(use, check);
   const submit = element('button', offer ? 'Send revised offer' : 'Send offer', 'primary');
   form.append(tools, calendar(item.platform_id, { start: item.start_date, end: item.end_date, pick, range: { start, end } }),
-    fields, cutoff, estimate, element('p', 'Leave the total blank to use the calculated price. Dates remain open until confirmed.'));
+    fields, cutoff, estimate, element('p', 'The agreed total caps acceptance. Leave it blank for the calculated price. Measurement covers the booked dates in UTC. Dates remain open until confirmed.'));
+  if (unit) form.append(element('p', shortfallRule, 'notes'));
   const actions = element('div', null, 'listing-actions');
   actions.append(submit);
   form.append(actions);
@@ -113,6 +130,7 @@ function offerForm(item, send, recheck) {
     send('proposals', { platform_version: item.platform_version, previous_id: offer?.id ?? null, start_date: start.value, end_date: end.value,
       response_days: response.valueAsNumber, correction_days: correction.valueAsNumber, dispute_days: dispute.valueAsNumber,
       position_name: position.value.trim(), material_days: lead.valueAsNumber, proof_method: proof.value.trim(), allow_reference: reference.checked,
+      acceptance_basis: basis.value, measurement_source: source.value.trim(),
       acceptance: acceptance.value.trim(), valid_until: expires.value || undefined,
       volume: volume?.valueAsNumber, agreed_price: price.value ? price.valueAsNumber : undefined });
   });

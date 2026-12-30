@@ -108,6 +108,10 @@ exports.propose = Joi.object({
   material_days: Joi.number().integer().min(1).max(90).default(1),
   allow_reference: Joi.boolean().strict().default(false),
   proof_method: plain(300).default('Direct public link to the placement'),
+  acceptance_basis: Joi.string().valid('placement','volume').default('placement'),
+  measurement_source: Joi.when('acceptance_basis', {
+    is: 'volume', then: plain(200).required(), otherwise: plain(200).default('Publisher declaration')
+  }),
   acceptance: plain(500).default('Approved ad at the agreed position for the entire booked period'),
   valid_until: date.optional(),
   previous_id: id.allow(null),

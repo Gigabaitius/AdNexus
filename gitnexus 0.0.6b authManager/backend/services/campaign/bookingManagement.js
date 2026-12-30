@@ -39,6 +39,7 @@ async function list(userId, { page, id, role, status, creative, publication: pub
       EXISTS (SELECT FROM reputation_outcomes ro WHERE ro.booking_id=b.id AND ro.reviewable
         AND ro.same_listing) AS feedback_enabled,
       ${settlementTiming}, s.accepted_amount,
+      t.acceptance_basis, t.measurement_source, t.fixed_total, t.calculated_total,
       t.response_days, t.correction_days, t.dispute_days, t.volume, t.platform_url, t.allow_reference, t.position_name,
       x.delay, x.kind AS execution_status, to_char(x.check_due, 'YYYY-MM-DD') AS check_due, t.proof_method, t.acceptance, t.material_days,
       to_char(b.start_date - coalesce(t.material_days, 1), 'YYYY-MM-DD') AS material_due, ${effectiveState} AS status, (${canChange}) AS editable,

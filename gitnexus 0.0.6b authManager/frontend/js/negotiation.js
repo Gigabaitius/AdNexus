@@ -1,3 +1,4 @@
+import { acceptanceTerms } from './acceptanceTerms.js';
 import { proofWindow } from './proofWindow.js';
 import auth from './authManager.js';
 import { button, element } from './listing.js';
@@ -21,7 +22,7 @@ export function obligations(terms) {
   box.append(element('strong', terms.position_name),
     element('p', 'Advertiser sends materials by ' + terms.material_due + ' UTC · ' + terms.material_days + (terms.material_days === 1 ? ' day' : ' days') + ' before placement'),
     element('p', 'Publication proof · ' + terms.proof_method + (terms.allow_reference ? ' · Post ID or private proof also accepted' : ' · Public link required')),
-    timing,
+    timing, acceptanceTerms(terms),
     element('p', 'Acceptance · ' + terms.acceptance),
     element('p', 'Response and report · ' + terms.response_days + ' days · Corrections · ' + terms.correction_days +
       ' days · Dispute and appeal · ' + terms.dispute_days + ' days'));

@@ -1,3 +1,4 @@
+const { priceApproval } = require('../testing/reports');
 const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -158,7 +159,7 @@ test('confirmed placement still permits reporting and acceptance after access lo
     impressions:300,clicks:6,conversions:2,source:'Daily stats'});
   assert.equal(sent.status,201);
   assert.deepEqual(await tasks(buyer),[['report_review',(await row(buyer)).settlement_due]]);
-  assert.equal((await api(base+'/report/review',buyer.token,{submission_id:sent.data.id,decision:'confirmed'})).status,200);
+  assert.equal((await api(base+'/report/review',buyer.token,{submission_id:sent.data.id,decision:'confirmed',...priceApproval()})).status,200);
   assert.deepEqual(await tasks(owner),[]);
 });
 
@@ -166,7 +167,7 @@ test('only an interruption spanning the material cutoff removes a late handoff f
   const {item,owner,buyer,access,base} = await fixture('published');
   const sent = await api(base+'/report',owner.token,{publication_id:item.publicationId,previous_id:null,
     impressions:300,clicks:6,conversions:2,source:'Daily stats'});
-  assert.equal((await api(base+'/report/review',buyer.token,{submission_id:sent.data.id,decision:'confirmed'})).status,200);
+  assert.equal((await api(base+'/report/review',buyer.token,{submission_id:sent.data.id,decision:'confirmed',...priceApproval()})).status,200);
   const facts = async () => (await api('campaigns/requests?box=incoming&id='+item.requestId,owner.token))
     .data[0].advertiser_reputation.facts;
   const interruption = async () => database.get(`SELECT id,to_char(lost_on,'YYYY-MM-DD') AS lost,

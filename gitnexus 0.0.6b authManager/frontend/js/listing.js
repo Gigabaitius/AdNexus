@@ -83,7 +83,7 @@ export function reputationSummary(data, advertiser = false) {
   panel.append(element('summary',subject + ' · ' + rating),
     element('p','Reliability · ' + data.since + ' – ' + data.until + ' UTC','metrics'));
   const stats = advertiser ? [['material','Materials on time'],['decision','Decisions on time']]
-    : [['proof','Publication evidence on time'],['completed','Fulfilled in full']];
+    : [['proof','Publication evidence on time'],['completed','Price accepted in full']];
   for (const [key,label] of stats) {
     const total = data.facts[key + '_total'];
     const fraction = total ? data.facts[key] + ' of ' + total : 'Not enough data';

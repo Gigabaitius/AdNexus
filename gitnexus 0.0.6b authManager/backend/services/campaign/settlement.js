@@ -48,7 +48,7 @@ async function open(row, user, reason) {
   const result = await database.get(`INSERT INTO booking_disputes
     (booking_id, round, opened_by, reason, due_on, evidence)
     SELECT b.id, $2, $3, $4, ${today} + t.response_days, jsonb_build_object(
-      'terms', to_jsonb(t) - 'author_id', 'platform', p.name, 'format', b.ad_format,
+      'terms', (to_jsonb(t) - 'author_id') || jsonb_build_object('metric',coalesce(r.metric,r.pricing_model),'currency',b.currency), 'platform', p.name, 'format', b.ad_format,
       'currency', b.currency, 'start', b.start_date, 'end', b.end_date,
       'ads', (SELECT jsonb_agg(to_jsonb(a) - 'author_id' - 'reviewer_id' ORDER BY version)
         FROM booking_creatives a WHERE booking_id=b.id AND status <> 'draft'),

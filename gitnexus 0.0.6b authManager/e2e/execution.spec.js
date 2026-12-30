@@ -120,6 +120,7 @@ test('a publisher provides a new link and the advertiser rechecks before accepti
   await expect(report).toContainText('Removal reported');
   await expect(report).toContainText(replacement);
   await expect(report).toContainText('Visible again at check');
+  await report.getByLabel('Advertiser comment').fill('Agreed amount reflects reduced delivery');
   await report.getByLabel('I reviewed the evidence').check();
   await report.getByRole('button',{name:'Confirm report'}).click();
   await expect(page.locator('#booking-list')).toContainText('Remaining budget 75.00 EUR');

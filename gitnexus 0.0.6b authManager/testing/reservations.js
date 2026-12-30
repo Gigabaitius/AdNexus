@@ -21,7 +21,8 @@ async function prepareReservation(api, buyer, publisher, platform, start = 5, le
   const requestId = sent.data[0].id;
   const path = 'campaigns/requests/' + requestId;
   assert.equal((await api(path, publisher.token, { status: 'accepted' })).status, 200);
-  const params = { platform_version, allow_reference: options.allowReference, material_days: options.materialDays,
+  const params = { platform_version, acceptance_basis: options.basis, measurement_source: options.source,
+    allow_reference: options.allowReference, material_days: options.materialDays,
     response_days: options.responseDays,
     correction_days: options.correctionDays, dispute_days: options.disputeDays,
     start_date: day(start), end_date: day(start + length - 1), volume: offer.model === 'flat_rate' ? undefined : options.volume ?? 4500 };

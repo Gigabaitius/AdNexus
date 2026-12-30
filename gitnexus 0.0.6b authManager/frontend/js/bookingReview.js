@@ -34,7 +34,9 @@ function reviewForm(entry, send, kind, result) {
   const amount = Number(entry.proposed_amount ?? result.agreed_price);
   const event_id = result.incident?.event_id ?? null;
   let acceptance;
-  if (kind === 'report' && (event_id || amount < Number(result.agreed_price))) {
+  const shortfall = kind === 'report' && entry.comparison?.difference < 0;
+  if (shortfall) form.append(element('p', 'Target missed. To accept the price, explain the shortfall in Advertiser comment and check the amount. You can also request corrections or open a dispute.', 'notes'));
+  if (kind === 'report' && (shortfall || event_id || amount < Number(result.agreed_price))) {
     const due = amount.toFixed(2) + ' ' + result.currency;
     acceptance = field(form,'I reviewed the evidence and accept ' + due, 'input', {type:'checkbox'});
     acceptance.parentElement.className = 'accept-amount';
@@ -51,8 +53,8 @@ function reviewForm(entry, send, kind, result) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     const approved = event.submitter === confirm;
-    if (!approved && !comment.value.trim()) {
-      comment.setCustomValidity('Explain what the publisher needs to correct.');
+    if ((!approved || shortfall) && !comment.value.trim()) {
+      comment.setCustomValidity(approved ? 'Explain why this amount is acceptable despite the shortfall.' : 'Explain what the publisher needs to correct.');
       comment.reportValidity();
       comment.setCustomValidity('');
       return;

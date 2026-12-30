@@ -1,3 +1,4 @@
+const { priceApproval } = require('../testing/reports');
 const { before, after, beforeEach, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -138,7 +139,7 @@ test('one-day ads need no repeat check and a temporary outage leaves a multi-day
   const report = await api(path+'/report',host.token,{publication_id:post.id,previous_id:null,
     impressions:300,clicks:20,conversions:2,source:'Publisher analytics'});
   assert.equal(report.status,201);
-  assert.equal((await api(path+'/report/review',buyer.token,{submission_id:report.data.id,decision:'confirmed'})).status,200);
+  assert.equal((await api(path+'/report/review',buyer.token,{submission_id:report.data.id,decision:'confirmed',...priceApproval()})).status,200);
   await database.run("UPDATE booking_creatives SET submitted_at=now()-interval '6 days' WHERE booking_id=$1",[item.id]);
   await database.run(`UPDATE booking_publications SET submitted_at=now()-interval '5 days',
     reviewed_at=now()-interval '4 days' WHERE booking_id=$1`,[item.id]);

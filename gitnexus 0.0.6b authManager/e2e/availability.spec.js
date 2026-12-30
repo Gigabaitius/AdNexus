@@ -116,3 +116,46 @@ test('a replaced address blocks an old form until both sides review a fresh offe
   expect(sent.proposal.platform_version).toBe(sent.platform_version);
   expect((await api(path+'/book',buyer.token,{proposal_id:sent.proposal.id})).status).toBe(201);
 });
+
+test('a stale budget warning becomes a block and preserves the other selection and message', async ({page, baseURL}) => {
+  const market = marketplace(baseURL);
+  const { api, member, publish } = market;
+  const owner = await member('Host');
+  const buyer = await member('Brand');
+  const { confirmedPlacement } = require('../testing/reports');
+  const item = await confirmedPlacement(require('../testing/app').database, market, buyer, owner);
+  const group = unique('City');
+  const sites = [];
+  for (const minimum_budget of [59.75, 59.76]) {
+    const site = await publish(owner, { name: group + ' ' + sites.length });
+    expect((await api('platforms/' + site.id + '/pricing', owner.token, { minimum_budget, currency:'EUR' }, 'PUT')).status).toBe(200);
+    sites.push(site);
+  }
+  await login(page, buyer.username);
+  await page.getByRole('link', {name:'Campaigns', exact:true}).click();
+  await expect(page.locator('#campaign-brief')).toContainText('Accepted 0.00 EUR · Reserved 40.25 EUR · Remaining 59.75 EUR');
+  await page.getByText('Browse catalog').click();
+  await page.getByRole('searchbox').fill(group);
+  await page.getByRole('button', {name:'Search', exact:true}).click();
+  for (const site of sites) {
+    await page.locator('#results article').filter({ hasText:site.name }).getByText('Add to campaign').click();
+  }
+  await page.getByText('Review selection', {exact:false}).click();
+  const over = page.locator('#chosen article').filter({hasText:sites[1].name});
+  await expect(over).toContainText('requires releasing another reserve');
+  const message = page.getByLabel('Message to publishers');
+  await message.fill('Check these dates');
+  const path = 'campaigns/bookings/' + item.id + '/report';
+  const report = await api(path, owner.token, { previous_id: null, publication_id: item.publicationId,
+    impressions: 4500, clicks: 20, conversions: 1 });
+  expect((await api(path + '/review', buyer.token, { submission_id: report.data.id, decision:'confirmed' })).status).toBe(200);
+  await page.locator('#send').click();
+  await expect(over).toContainText('exceeds the budget left');
+  await expect(page.locator('#send')).toBeDisabled();
+  await expect(page.locator('#campaign-brief')).toContainText('Accepted 40.25 EUR · Reserved 0.00 EUR');
+  await over.getByRole('button', {name:'Remove',exact:true}).click();
+  await expect(message).toHaveValue('Check these dates');
+  await expect(page.locator('#chosen article')).toContainText(sites[0].name);
+  await expect(page.locator('#send')).toBeEnabled();
+  await fits(page);
+});

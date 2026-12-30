@@ -1,3 +1,5 @@
+const { login } = require('../testing/pilotChecks');
+const { priceApproval } = require('../testing/reports');
 const { before, after, beforeEach, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -13,9 +15,10 @@ before(async () => {
   market = marketplace(await start());
   api = market.api;
   other = await market.member('Other');
-  admin = (await api('users/login', null, { usernameOrEmail: 'DemoAdmin', password })).accessToken;
 });
 beforeEach(async () => {
+  // A slow run can outlast the access token from the first placement.
+  admin = await login(api, 'DemoAdmin');
   buyer = await market.member('Buyer');
   host = await market.member('Host');
 });
@@ -268,7 +271,7 @@ test('same-day reviews follow final acceptance, even in reverse booking and subm
   assert.equal(early.data.own.moderation,'normal');
   const second = await finish();
   const accepted = await api('campaigns/bookings/'+last.id+'/report/review',buyer.token,
-    {submission_id:last.submission,decision:'confirmed'});
+    {submission_id:last.submission,decision:'confirmed',...priceApproval()});
   assert.equal(accepted.status,200);
   const review = (await rate(last)).data.own;
   assert.equal(review.moderation,'held');
@@ -375,7 +378,7 @@ test('acceptance waits for a concurrent decision on another campaign with the sa
     await client.query(`UPDATE booking_reports SET reviewed_at=clock_timestamp(),status='confirmed',
       reviewed_by=$2 WHERE id=$1`,[prior.submission,buyer.id]);
   },()=>api('campaigns/bookings/'+last.id+'/report/review',host.token,
-    {submission_id:last.submission,decision:'confirmed'}));
+    {submission_id:last.submission,decision:'confirmed',...priceApproval()}));
   assert.equal(confirmed.status,200);
   assert.equal((await rate(last,host,left)).data.own.moderation,'held');
   assert.equal((await rate(prior)).data.own.moderation,'normal');

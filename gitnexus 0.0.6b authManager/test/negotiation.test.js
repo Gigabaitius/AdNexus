@@ -96,10 +96,16 @@ test('new terms supersede earlier offers, survive a price edit and follow approv
   const { host, buyer, site, propose, book, read, write } = await setup();
   const terms = { position_name: 'Homepage', material_days: 3, proof_method: 'Link and report',
     acceptance: 'Visible for 2 days' };
+  for (const fields of [
+    { acceptance_basis:'clicks' }, { acceptance_basis:'volume' },
+    { acceptance_basis:'volume', measurement_source:'Publisher declaration' },
+    { measurement_source:' ' }, { measurement_source:'x'.repeat(201) }
+  ]) assert.equal((await propose(fields)).status,400);
   const initial = (await propose(terms)).data;
   assert.equal(initial.valid_until, day(4));
+  assert.equal((await read(host)).proposal.acceptance_basis, 'placement');
   const latest = (await propose({ ...terms, position_name: 'Cover', previous_id: initial.id,
-    agreed_price: 21, valid_until: day(1) }, host)).data;
+    acceptance_basis: 'volume', measurement_source: 'Placement log', agreed_price: 21, valid_until: day(1) }, host)).data;
   assert.equal((await book(initial.id)).status, 409);
   assert.equal((await book(latest.id)).status, 409);
   assert.equal((await api('platforms/' + site.id + '/pricing', host.token, { price_cpm: 75 }, 'PUT')).status, 200);
@@ -115,6 +121,11 @@ test('new terms supersede earlier offers, survive a price edit and follow approv
   for (const user of [buyer, host]) {
     const item = (await api('campaigns/bookings?id=' + order.data.id, user.token)).data[0];
     assert.equal(item.position_name, 'Cover');
+    assert.equal(item.acceptance_basis, 'volume');
+    assert.equal(item.measurement_source, 'Placement log');
+    assert.equal(item.volume, 2400);
+    assert.deepEqual([item.start_date,item.end_date], [day(10),day(11)]);
+    assert.equal((await read(user)).proposal.measurement_source, 'Placement log');
     assert.equal(item.proof_method, terms.proof_method);
     assert.equal(item.acceptance, terms.acceptance);
     assert.equal(item.material_due, day(7));

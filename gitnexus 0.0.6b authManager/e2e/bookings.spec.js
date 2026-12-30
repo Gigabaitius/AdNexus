@@ -89,6 +89,8 @@ test('owner blocks a day, buyer proposes hybrid terms, owner revises and buyer b
   await expect(date).toHaveAttribute('aria-pressed', 'true');
   await card.getByLabel('Impressions').fill('1500');
   await expect(card).toContainText('Calculated total 20.00 EUR');
+  await card.getByLabel('Basis for acceptance').selectOption('volume');
+  await card.getByLabel('Agreed source of figures').fill('Campaign dashboard UTC');
   await fits(page);
   await card.getByText('Send offer').click();
   await expect(card).toContainText('Your offer · 20.00 EUR');
@@ -98,6 +100,8 @@ test('owner blocks a day, buyer proposes hybrid terms, owner revises and buyer b
   await page.getByRole('link', { name: 'Requests', exact: true }).click();
   await card.getByText('Revise terms').click();
   const revision = card.locator('form').filter({ has: page.getByLabel('Offer total') });
+  await expect(revision.getByLabel('Basis for acceptance')).toHaveValue('volume');
+  await revision.getByLabel('Agreed source of figures').fill('Publisher dashboard UTC');
   await revision.getByLabel('Placement end').fill(day(3));
   await revision.getByLabel('Offer total').fill('22.50');
   await expect(revision).toContainText('Calculated total 25.00 EUR');
@@ -108,6 +112,10 @@ test('owner blocks a day, buyer proposes hybrid terms, owner revises and buyer b
   await page.getByRole('link', { name: 'Requests', exact: true }).click();
   await page.getByRole('button', { name: 'Sent', exact: true }).click();
   await expect(card).toContainText('Received offer · 22.50 EUR');
+  const terms = card.locator('.booking .acceptance-terms').first();
+  await expect(terms).toContainText('Agreed result · Price cap 22.50 EUR');
+  await expect(terms).toContainText('Publisher dashboard UTC');
+  await expect(terms).toContainText('Fixed 10.00 EUR + usage 15.00 EUR');
   await card.getByText('Confirm booking').click();
   await expect(card.locator('.badge')).toHaveText('booked');
   await page.reload();

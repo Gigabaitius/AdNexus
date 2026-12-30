@@ -121,7 +121,7 @@ test('report cannot inflate its agreed value, overflow counts or invert the conv
   assert.equal(sent.status,201);
   assert.equal((await send({})).status,409);
   const accept = user => api(path+'/review',user.token,{submission_id:sent.data.id,decision:'confirmed',
-    acceptance:{amount:40.24,event_id:null,reviewed:true}});
+    comment:'Agreed reduction for shortfall', acceptance:{amount:40.24,event_id:null,reviewed:true}});
   assert.equal((await accept(owner)).status,403);
   assert.equal((await accept(buyer)).status,200);
   assert.equal((await accept(buyer)).status,409);
