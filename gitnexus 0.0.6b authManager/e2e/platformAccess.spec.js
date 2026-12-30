@@ -16,14 +16,14 @@ test('publisher changes rates, pauses and resumes intake, then reports lost acce
   await card.getByText('Save rates').click();
   await expect(page.locator('#platform-status')).toContainText('Rates updated');
   expect(Number((await search())[0].pricing.cpm)).toBe(17.5);
-  await card.getByText('Pause orders').click();
+  await card.getByRole('button', { name: 'Pause orders', exact: true }).click();
   await expect(card).toContainText('New orders paused');
   expect(await search()).toHaveLength(0);
-  await card.getByText('Resume orders').click();
+  await card.getByRole('button', { name: 'Resume orders', exact: true }).click();
   await expect(card).toContainText('Accepting orders');
   expect(await search()).toHaveLength(1);
   page.once('dialog', dialog => dialog.accept());
-  await card.getByText('Report lost access').click();
+  await card.getByRole('button', { name: 'Report lost access', exact: true }).click();
   await expect(card).toContainText('Access lost');
   await card.getByText('Verify ownership', { exact: true }).click();
   await expect(card).toContainText('independent moderator');
