@@ -50,10 +50,10 @@ test('advertiser checks a corrected report, confirms it and sees the campaign to
   await fits(page);
 
   await fromNotice(page, buyer, 'Report ready for review');
-  await report.getByText('Request corrections').click();
+  await report.getByRole('button', { name: 'Request corrections', exact: true }).click();
   await expect(report.getByLabel('Advertiser comment')).toBeFocused();
   await report.getByLabel('Advertiser comment').fill('Please include Sunday.');
-  await report.getByText('Request corrections').click();
+  await report.getByRole('button', { name: 'Request corrections', exact: true }).click();
   await expect(state).toHaveText('Corrections requested');
   await section(page, 'Campaigns');
   await expect(page.locator('#campaign-brief')).toContainText('Remaining 59.75');

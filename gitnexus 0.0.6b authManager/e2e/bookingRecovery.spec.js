@@ -53,7 +53,7 @@ test('a report confirmed elsewhere replaces the stale correction form and keeps 
   await panel.getByLabel('Advertiser comment').fill('My unfinished question');
   expect((await api(url+'/review',buyer.token,{submission_id,decision:'confirmed',
     comment:'Agreed reduction for shortfall',acceptance:{amount:25,event_id:null,reviewed:true}})).status).toBe(200);
-  await panel.getByText('Request corrections').click();
+  await panel.getByRole('button', { name: 'Request corrections', exact: true }).click();
   await expect(panel.locator('.ad-state')).toHaveText('Confirmed');
   await expect(card).toContainText('Remaining budget 75.00 EUR');
   await expect(panel.getByText('Confirm report')).toHaveCount(0);
@@ -116,7 +116,7 @@ test('returning a report immediately switches the deadline to the publisher', as
   await expect(card).toContainText('Advertiser reviews report by '+day(1)+' UTC');
   const panel = card.locator('.report');
   await panel.getByLabel('Advertiser comment').fill('Please include Friday');
-  await panel.getByText('Request corrections').click();
+  await panel.getByRole('button', { name: 'Request corrections', exact: true }).click();
   await expect(panel.locator('.ad-state')).toHaveText('Corrections requested');
   await expect(card).toContainText('Publisher corrects report by '+day(3)+' UTC');
   await expect(card).not.toContainText('Advertiser reviews report by');
