@@ -29,6 +29,24 @@ if (form) {
     info.textContent = 'Email changed. Log in with your new email or username.';
     form.before(info);
   }
+  const include = document.createElement('input');
+  if (fromCatalog) {
+    include.type = 'checkbox';
+    include.autocomplete = 'off';
+    const label = document.createElement('label');
+    label.className = 'catalog-consent';
+    include.disabled = true;
+    const listing = document.createElement('small');
+    listing.textContent = 'Checking the selected listing…';
+    fetch('/api/platforms/search?ids=' + id).then(response => response.json()).then(({data}) => {
+      const offer = data?.find(item => item.id === id);
+      if (!offer) throw new Error();
+      listing.textContent = offer.name + ' · ' + offer.url;
+      include.disabled = false;
+    }).catch(() => { listing.textContent = 'Listing unavailable. You can still continue without it.'; });
+    label.append(include, ' Add platform #' + id + ' to my selection for a new campaign');
+    document.getElementById('form-error').before(label,listing);
+  }
   const submit = form.querySelector('button');
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -39,7 +57,8 @@ if (form) {
       const user = await auth.authenticate(form.dataset.auth, Object.fromEntries(new FormData(form)));
       const resume = sessionStorage.getItem('adnexus.resume');
       sessionStorage.removeItem('adnexus.resume');
-      if (fromCatalog) {
+      if (fromCatalog && !include.disabled && include.checked) {
+        rememberCampaign(user, 'new');
         const ids = selected(user);
         if (ids.size < limit) saveSelection(user, ids.add(id));
         location.replace('account.html#campaigns');
@@ -48,6 +67,7 @@ if (form) {
         location.replace(user.is_admin ? 'admin.html' : 'account.html');
       }
     } catch (error) {
+      include.checked = false;
       showError(error);
       submit.disabled = false;
     }
@@ -90,7 +110,7 @@ async function start() {
   navigation(user);
   if (document.getElementById('catalog')) {
     const { mountCatalog } = await import('./catalog.js');
-    mountCatalog(user);
+    await mountCatalog(user);
   }
   const account = document.getElementById('account');
   if (account) {

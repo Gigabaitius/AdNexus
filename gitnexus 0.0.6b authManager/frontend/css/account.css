@@ -31,6 +31,8 @@ main a { color: #5039b7; font-weight: 600; }
   border-radius: 8px;
   font: 1rem system-ui, sans-serif;
 }
+.panel .catalog-consent { display: flex; align-items: center; gap: 10px; }
+.panel .catalog-consent input { flex: 0 0 18px; height: 18px; margin: 0; }
 .panel small, dt, .panel > p { color: #57586f; }
 .panel > p { margin-top: 20px; font-size: .94rem; }
 .panel small { margin-top: -6px; }

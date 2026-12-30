@@ -77,6 +77,14 @@
             <p id="email-help">Check your inbox. Verify your email before submitting a platform or sending a placement request.</p>
             <p id="email-result" role="status"></p>
           </div>
+          <div class="first-order" id="first-order" hidden>
+            <h3>What would you like to do?</h3>
+            <p>Use this account for either task. You can switch at any time.</p>
+            <div class="row">
+              <a href="#campaigns">Place an ad</a>
+              <a href="#platforms">Offer a platform</a>
+            </div>
+          </div>
           <form id="profile-form" method="post">
             <div class="fields">
               <label>Company name<input name="company_name" maxlength="100" autocomplete="organization" placeholder="Company or brand"></label>
@@ -187,6 +195,7 @@
           <div class="row"><h2>Campaigns</h2><button class="secondary" id="new-campaign" hidden>+ New campaign</button></div>
           <p>Plan a campaign and ask publishers about placement. No funds are reserved.</p>
           <p role="status" id="campaign-status"></p>
+          <button type="button" class="secondary" id="retry-campaigns" hidden>Reload campaigns</button>
           <form id="campaign-form" method="post" hidden>
             <div class="fields">
               <label class="wide">Campaign name<input name="title" minlength="3" maxlength="100" required placeholder="Spring collection"></label>
@@ -265,6 +274,7 @@
           </div>
           <div class="row selection-title"><h3>Selected platforms</h3><a href="index.html#catalog">Browse catalog</a></div>
           <form id="placement-form" method="post">
+            <p id="selection-guide" class="notes"></p>
             <div id="chosen"></div>
             <div id="send-panel" hidden>
               <label>Message to publishers (optional)<textarea name="message" rows="2" maxlength="1000"></textarea></label>

@@ -155,6 +155,7 @@ test('a stale budget warning becomes a block and preserves the other selection a
   await expect(page.locator('#campaign-brief')).toContainText('Accepted 40.25 EUR · Reserved 0.00 EUR');
   await over.getByRole('button', {name:'Remove',exact:true}).click();
   await expect(message).toHaveValue('Check these dates');
+  await expect(over).toHaveCount(0);
   await expect(page.locator('#chosen article')).toContainText(sites[0].name);
   await expect(page.locator('#send')).toBeEnabled();
   await fits(page);

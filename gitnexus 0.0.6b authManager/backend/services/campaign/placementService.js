@@ -1,3 +1,4 @@
+const selection = require('./campaignSelection');
 const calendar = require('../platform/calendarService');
 const negotiation = require('./negotiation');
 const objects = require('./adObject');
@@ -19,6 +20,15 @@ const ownDraft = listedDraft + ' AND settled_at IS NULL';
 const { closable } = require('./settlement');
 
 async function createDraft(userId, draft) {
+  if (!draft.selection) return insertDraft(userId,draft);
+  return database.withTransaction(async () => {
+    const created = await insertDraft(userId,draft);
+    created.selection = await selection.change(userId,created.id,{revision:0,add:draft.selection});
+    return created;
+  });
+}
+
+async function insertDraft(userId, draft) {
   // The baseline trigger creates all five dependent records in this statement.
   return database.get(`INSERT INTO campaigns
     (user_id, title, description, objective, budget_total, currency, start_date, end_date, visibility, planning_only)
@@ -29,7 +39,7 @@ async function createDraft(userId, draft) {
 }
 
 async function listDrafts(userId) {
-  const drafts = await database.all(`SELECT ${draftFields}, ${objects.latest} AS ad_object, booked_total, accepted_total, reserved_total, budget_remaining, settled_at,
+  const drafts = await database.all(`SELECT ${draftFields}, ${selection.snapshot} AS selection, ${objects.latest} AS ad_object, booked_total, accepted_total, reserved_total, budget_remaining, settled_at,
     (settled_at IS NULL AND ${closable}) AS can_close,
     coalesce((SELECT json_agg(json_build_object('id',s.booking_id,'name',p.name,'state',s.state,
       'amount',s.accepted_amount,'price',s.agreed_price,'currency',s.currency) ORDER BY s.booking_id)
@@ -89,7 +99,7 @@ async function preview(userId, draftId, { platforms, draft_version }) {
     budget_status: item.currency ? budgetStatus(draft, item.minimum_budget) : null}));
 }
 
-async function send(userId, { campaignId, draft_version, object_version, platforms, message }) {
+async function send(userId, { campaignId, draft_version, selection_revision, object_version, platforms, message }) {
   return database.withTransaction(async () => {
     const draft = await database.get(`SELECT title, draft_version, currency, budget_total, end_date < ${today} AS expired,
         to_char(start_date,'YYYY-MM-DD') AS first, to_char(end_date,'YYYY-MM-DD') AS last
@@ -100,6 +110,7 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
 
     await requireVerified(userId);
     await objects.approved(campaignId, object_version);
+    const saved = await selection.read(campaignId,userId,selection_revision ?? 0);
     // Re-read after locking the campaign. Confirmation may have completed
     // between the preview and this request, or while waiting for the lock.
     const totals = await database.get(`SELECT accepted_total, budget_remaining
@@ -155,6 +166,7 @@ async function send(userId, { campaignId, draft_version, object_version, platfor
         draft.title + ' · ' + row.name, 'requests');
       requests.push(result);
     }
+    await selection.sent(campaignId,userId,saved,selected);
     return requests;
   });
 }

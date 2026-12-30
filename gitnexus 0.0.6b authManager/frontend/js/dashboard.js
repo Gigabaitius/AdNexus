@@ -174,6 +174,7 @@ function accountAccess(user) {
   const message = byId('email-result');
   function verified() {
     user.email_verified = true;
+    byId('first-order').hidden = false;
     byId('email-check').classList.add('verified');
     byId('email-state').textContent = 'Email verified';
     resend.hidden = byId('email-help').hidden = true;

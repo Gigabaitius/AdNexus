@@ -10,7 +10,7 @@ const upgrades = [
   '015_email_change.sql', '016_dispute_assignments.sql', '017_platform_access_interruptions.sql',
   '018_placement_verification.sql', '019_ad_object_reviews.sql', '020_publication_timing.sql',
   '021_platform_capacity.sql', '022_delivery_evidence.sql', '023_review_order.sql', '024_budget_acceptance.sql',
-  '025_advertiser_verification.sql'
+  '025_advertiser_verification.sql', '026_campaign_selections.sql'
 ];
 const pathFor = id => 'campaigns/bookings/'+id+'/creative';
 async function attachment(origin,id,token) {
@@ -69,6 +69,7 @@ async function resume({buyer,host,active,late,bytes}) {
     assert.deepEqual(await database.all('SELECT id FROM ad_object_reports'),[]);
     assert.deepEqual(await database.all('SELECT reviewer_id FROM ad_evidence_views'),[]);
     assert.deepEqual(await database.all('SELECT campaign_id FROM ad_domain_proofs'),[]);
+    assert.deepEqual(await database.all('SELECT campaign_id FROM campaign_selections'),[]);
     assert.deepEqual(await database.all('SELECT campaign_id FROM campaign_ad_objects WHERE review_checks IS NOT NULL OR evidence_removed_at IS NOT NULL'),[]);
     assert.equal((await database.all('SELECT id FROM dispute_assignments')).length,0);
     assert.deepEqual(await database.all('SELECT on_time_material FROM placement_facts'),[]);
@@ -141,7 +142,7 @@ async function check() {
     });
     // Omit the new journals, their sequences and the dependent view rebuilt by the migrations.
     const dump = execFileSync('pg_dump',['-w','-Fc','--exclude-table=public.dispute_assignments*',
-      '--exclude-table=public.ad_domain_proofs','--exclude-table=public.ad_evidence_views','--exclude-table=public.ad_object_reports*',
+      '--exclude-table=public.campaign_selections','--exclude-table=public.ad_domain_proofs','--exclude-table=public.ad_evidence_views','--exclude-table=public.ad_object_reports*',
       '--exclude-table=public.platform_access_interruptions*','--exclude-table=public.placement_facts','--exclude-table=public.campaign_budget_summary',
       '-d',source],{env,maxBuffer:32*1024*1024});
     await admin.query('CREATE DATABASE '+target+' TEMPLATE template0');

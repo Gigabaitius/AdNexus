@@ -1,4 +1,6 @@
-// Retain only public IDs while moving between catalog and account in the same tab.
+import auth from './authManager.js';
+
+// Before campaign creation only public IDs are kept in this tab.
 const key = user => 'adnexus.selection.' + user.id;
 export const limit = 20;
 
@@ -19,4 +21,23 @@ export function chosenCampaign(user) {
 export function rememberCampaign(user, id) {
   if (id) sessionStorage.setItem(key(user) + '.campaign', id);
   else sessionStorage.removeItem(key(user) + '.campaign');
+}
+
+export function choice(item, format = item.formats[0]) {
+  return { id:item.id, platform_version:item.platform_version, format };
+}
+
+export function changed(saved, item) {
+  if (!saved || !item) return false;
+  return saved.url !== item.url || saved.platform_version !== item.platform_version ||
+    !item.formats.includes(saved.format) ||
+    ['model','rate','currency','minimum_budget','period','metric','metricRate']
+      .some(key => saved.pricing[key] !== item.pricing[key]);
+}
+
+export async function changeSelection(draft, change) {
+  const { data } = await auth.fetch('/api/campaigns/drafts/' + draft.id + '/selection', {
+    method:'POST', body:JSON.stringify({revision:draft.selection.revision, ...change})
+  });
+  draft.selection = data;
 }

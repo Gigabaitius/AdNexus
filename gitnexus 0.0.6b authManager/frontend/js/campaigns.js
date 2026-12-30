@@ -9,7 +9,7 @@ import { campaignResults } from './reports.js';
 import { historyPanel } from './placementHistory.js';
 import { bookingPanel } from './bookings.js';
 import { button, element, paginate, rate, reputationSummary } from './listing.js';
-import { selected, saveSelection, chosenCampaign, rememberCampaign } from './selection.js';
+import { selected, saveSelection, chosenCampaign, rememberCampaign, choice, changed, changeSelection } from './selection.js';
 
 const byId = id => document.getElementById(id);
 const base = '/api/campaigns/';
@@ -206,7 +206,7 @@ function problem(item, draft, user) {
 export function setupCampaigns(user) {
   const inbox = setupInbox();
   const compare = setupComparison();
-  const ids = selected(user);
+  let ids = new Set();
   const editor = byId('campaign-form');
   const picker = byId('campaign-picker');
   const form = byId('placement-form');
@@ -249,6 +249,33 @@ export function setupCampaigns(user) {
 
   const current = () => campaigns.find(item => item.id === Number(picker.value));
 
+  function updateChoice(draft, change) {
+    return run('send-status', async () => {
+      try {
+        await changeSelection(draft, change);
+      } catch (error) {
+        render();
+        throw error;
+      }
+      restore(draft);
+      render();
+      return 'Selection saved';
+    });
+  }
+
+  function restore(draft) {
+    formats.clear();
+    ids = draft ? new Set(draft.selection.items.map(item => item.id)) : selected(user);
+    for (const item of draft?.selection.items || []) formats.set(item.id,item.format);
+  }
+
+  async function refreshCatalog(draft) {
+    const next = draft ? draft.selection.items.map(item => item.id) : [...selected(user)];
+    const result = next.length ? await auth.fetch('/api/platforms/search?limit=20&ids=' + next.join(',')) : {data:[]};
+    restore(draft);
+    catalog = new Map(result.data.map(item => [item.id,item]));
+  }
+
   function render() {
     const version = ++generation;
     const hints = new Map();
@@ -277,33 +304,57 @@ export function setupCampaigns(user) {
       if (draft.expired) brief.append(element('p', 'Campaign dates have passed. Create a new campaign.'));
     }
     chosen.replaceChildren();
-    let blocked = !!draft?.settled_at || !!draft?.expired || draft?.ad_object?.status !== 'approved' || !!draft?.ad_object?.page_review;
+    const guide = byId('selection-guide');
+    guide.textContent = !draft ? 'Create a campaign to save your selection across devices.'
+      : draft.settled_at ? 'This campaign is closed.'
+      : draft.expired ? 'Choose a campaign with upcoming dates.'
+      : !user.email_verified ? 'Verify your email in Profile before sending requests.'
+      : !draft.ad_object ? 'Submit the advertising object for review. You can choose platforms now.'
+      : draft.ad_object.page_review ? 'Check the reported page before sending new requests.'
+      : draft.ad_object.status === 'pending' ? 'Selection saved. Awaiting independent review of the object.'
+      : draft.ad_object.status !== 'approved' ? 'See the review above and correct the object before sending.'
+      : !ids.size ? 'Your object is approved. Choose a platform in the catalog.'
+      : 'Selection saved. Review the current address, price, format and available dates below.';
+    let blocked = !user.email_verified || !!draft?.settled_at || !!draft?.expired || draft?.ad_object?.status !== 'approved' || !!draft?.ad_object?.page_review;
     if (!ids.size) chosen.append(element('p', 'Choose one or more platforms in the catalog.', 'empty'));
     for (const id of ids) {
       const item = catalog.get(id);
       const card = element('article', null, 'listing');
       const top = element('div', null, 'row');
       const remove = button('Remove', () => {
+        if (draft) return updateChoice(draft, {remove:id});
         ids.delete(id);
         saveSelection(user, ids);
         status('send-status');
         render();
       });
-      top.append(element('h4', item?.name || 'Platform #' + id), remove);
+      top.append(element('h4', item?.name || 'Platform #' + id));
+      if (!draft?.settled_at && !draft?.expired && (draft || !editing)) top.append(remove);
       card.append(top);
       if (item) card.append(element('p', item.url),
         element('p', 'Verified access applies to this platform only.', 'notes'), element('p', terms(item), 'metrics'), reputationSummary(item.reputation));
+      const saved = draft?.selection.items.find(entry => entry.id === id);
       const reason = problem(item, draft, user);
       if (reason) {
         blocked = true;
         card.append(element('p', reason, 'issue'));
+      } else if (changed(saved,item)) {
+        blocked = true;
+        card.append(element('p','Listing or terms changed. Previously saved · ' + saved.url +
+          ' · ' + rate({...saved.pricing,unit_price:saved.pricing.rate,metric_rate:saved.pricing.metricRate}) + ' · ' + saved.format, 'issue'));
+        if (!draft.expired && !draft.settled_at) card.append(button('Use current listing', () =>
+          updateChoice(draft,{add:[choice(item,item.formats.includes(saved.format) ? saved.format : item.formats[0])]})));
       } else {
         const label = element('label', 'Ad format');
         const select = element('select');
         for (const name of item.formats) select.add(new Option(name, name));
         if (item.formats.includes(formats.get(id))) select.value = formats.get(id);
         formats.set(id, select.value);
-        select.addEventListener('change', () => formats.set(id, select.value));
+        select.disabled = !!draft?.expired || !!draft?.settled_at || (!draft && !!editing);
+        select.addEventListener('change', () => {
+          if (draft) return updateChoice(draft,{add:[choice(item,select.value)]});
+          formats.set(id,select.value);
+        });
         label.append(select);
         if (draft && !draft.settled_at && !draft.expired) {
           const hint = element('p', 'Checking available dates…', 'notes');
@@ -349,7 +400,10 @@ export function setupCampaigns(user) {
         const draft = current();
         try {
           const fresh = (await auth.fetch(base + 'drafts')).data.find(d => d.id === draft.id);
-          if (fresh && fresh.draft_version === draft.draft_version) Object.assign(draft, fresh);
+          if (fresh && fresh.draft_version === draft.draft_version) {
+            Object.assign(draft, fresh);
+            await refreshCatalog(draft);
+          }
         } catch { /* Retain the selection and show the original conflict. */ }
         render();
       }
@@ -362,20 +416,36 @@ export function setupCampaigns(user) {
 
   function load() {
     return run('campaign-status', async () => {
-      const [drafts, platforms] = await Promise.all([
-        auth.fetch(base + 'drafts'),
-        ids.size ? auth.fetch('/api/platforms/search?limit=20&ids=' + [...ids].join(',')) : { data: [] }
-      ]);
-      catalog = new Map(platforms.data.map(item => [item.id, item]));
-      campaigns = drafts.data;
+      // A failed refresh must not leave the previous campaign's send button
+      // or object editor attached to a different campaign in the picker.
+      ++generation;
+      byId('send').disabled = true;
+      byId('retry-campaigns').hidden = true;
       const previous = picker.value || chosenCampaign(user);
-      picker.replaceChildren(...campaigns.map(item => new Option(item.title, item.id)));
-      if (campaigns.some(c => c.id === Number(previous))) picker.value = previous;
-      if (!campaigns.length && editor.hidden) newDraft();
-      else render();
+      let creating;
+      try {
+        const { data } = await auth.fetch(base + 'drafts');
+        const target = data.find(c => c.id === Number(previous)) || data[0];
+        creating = !target || (previous === 'new' && selected(user).size);
+        await refreshCatalog(creating ? null : target);
+        campaigns = data;
+        picker.replaceChildren(...campaigns.map(item => new Option(item.title, item.id)));
+        if (target) picker.value = target.id;
+        form.hidden = false;
+      } catch (error) {
+        byId('campaign-choice').hidden = form.hidden = true;
+        byId('retry-campaigns').hidden = false;
+        throw error;
+      }
+      if (creating && editor.hidden) newDraft();
+      else {
+        if (editor.hidden) rememberCampaign(user,picker.value);
+        render();
+      }
     });
   }
 
+  byId('retry-campaigns').addEventListener('click',load);
   byId('recheck-dates').addEventListener('click', () => {
     status('send-status');
     load();
@@ -385,32 +455,46 @@ export function setupCampaigns(user) {
     rememberCampaign(user, picker.value);
     status('send-status');
     form.reset();
-    render();
+    load();
   });
   byId('edit-campaign').addEventListener('click', () => {
     newDraft(current());
     editor.elements.title.focus();
   });
   byId('new-campaign').addEventListener('click', () => {
-    newDraft();
-    editor.elements.title.focus();
+    run('campaign-status',async () => {
+      await refreshCatalog(null);
+      newDraft();
+      editor.elements.title.focus();
+    });
   });
   byId('cancel-campaign').addEventListener('click', () => {
     editor.hidden = true;
+    rememberCampaign(user,picker.value);
     status('campaign-status');
-    render();
+    load();
   });
   editor.addEventListener('submit', event => {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(editor));
     fields.budget_total = Number(fields.budget_total);
     run('campaign-status', async () => {
+      if (!editing && ids.size) {
+        fields.selection = [...ids].map(id => {
+          const item = catalog.get(id);
+          if (!item || !item.formats.length) throw new Error('Remove unavailable platforms before creating a campaign.');
+          return choice(item,formats.get(id));
+        });
+      }
       const { data } = editing
         ? await auth.fetch(base + 'drafts/' + editing.id, {
           method: 'PUT', body: JSON.stringify({ ...fields, draft_version: editing.draft_version })
         })
         : await post('drafts', fields);
-      const saved = { ...data, ad_object: editing?.ad_object, requested: [] };
+      const saved = { ...data, ad_object: editing?.ad_object, requested: [],
+        selection: editing?.selection || data.selection || {revision:0,items:[]} };
+      if (!editing) saveSelection(user,new Set());
+      restore(saved);
       if (editing) {
         campaigns[campaigns.findIndex(item => item.id === data.id)] = saved;
         picker.querySelector('option[value="' + data.id + '"]').textContent = data.title;
@@ -435,10 +519,10 @@ export function setupCampaigns(user) {
     });
     run('send-status', async () => {
       const { data } = await post('requests', {
-        campaignId: current().id, object_version: current().ad_object.version, draft_version: current().draft_version, platforms, message: form.elements.message.value
+        campaignId: current().id, selection_revision: current().selection.revision, object_version: current().ad_object.version, draft_version: current().draft_version, platforms, message: form.elements.message.value
       });
       ids.clear();
-      saveSelection(user, ids);
+      current().selection.items = [];
       form.reset();
       render();
       inbox.sent(data.length);

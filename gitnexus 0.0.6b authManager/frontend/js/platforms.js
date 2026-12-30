@@ -189,6 +189,18 @@ function editRates(item, page) {
   return panel;
 }
 
+function catalogSteps(item) {
+  const steps = [];
+  if (!auth.user?.email_verified) steps.push('Confirm your email in Profile.');
+  if (item.status === 'draft') steps.push('Check the details and submit the listing for review.');
+  if (item.status === 'rejected') steps.push('Use Edit to correct the details and save a new draft.');
+  if (item.status === 'pending_review') steps.push('A moderator is checking the listing.');
+  if (!item.is_verified) steps.push('Confirm control of this address under Verify ownership.');
+  if (item.orders_paused) steps.push('Resume orders when you are ready.');
+  if (item.accepting_orders) return 'In the catalog. You can receive placement requests.';
+  return 'Before your listing can take orders · ' + (steps.join(' ') || 'Check the review and access status.');
+}
+
 function loadMine(page = 1, message = '') {
   return run('platform-status', async () => {
     const result = await auth.fetch(base + '?page=' + page);
@@ -199,6 +211,7 @@ function loadMine(page = 1, message = '') {
     owner.replaceChildren();
     for (const item of result.data) {
       const card = listing(item);
+      card.append(element('p', catalogSteps(item), 'catalog-steps'));
       if (['draft', 'rejected'].includes(item.status)) card.append(draftActions(item));
       if (item.status === 'active') {
         card.append(intakeControls(item, page));

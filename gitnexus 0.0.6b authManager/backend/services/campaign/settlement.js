@@ -286,6 +286,7 @@ async function closeCampaign(user, id) {
     const result = await database.get(`UPDATE campaigns SET settled_at=clock_timestamp()
       WHERE id=$1 AND settled_at IS NULL AND ${closable} RETURNING id,settled_at`, [id]);
     if (!result) throw conflict('Campaign closed or placements still outstanding');
+    await database.run('DELETE FROM campaign_selections WHERE campaign_id=$1',[id]);
     await database.run(`UPDATE ad_object_reports SET state='archived', decided_at=clock_timestamp()
       WHERE campaign_id=$1 AND state='pending'`, [id]);
     return result;

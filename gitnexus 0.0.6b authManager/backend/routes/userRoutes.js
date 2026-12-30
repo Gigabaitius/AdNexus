@@ -3,6 +3,7 @@
 
 const express = require('express');
 const router = express.Router();
+const { registration } = require('../middleware/pilot');
 const UserController = require('../controllers/userController');
 const AuthService = require('../services/user/authService');
 const AuthController = require('../controllers/authController');
@@ -36,7 +37,7 @@ router.post('/forgot-password', limit(20), validate(forgotPasswordSchema), AuthC
 router.post('/reset-password', attempts(), validate(resetPasswordSchema), AuthController.resetPassword);
 
 // Public routes
-router.post('/register', limit(100), validate(createUserSchema), preventRoleEscalation, UserController.create);
+router.post('/register', registration, limit(100), validate(createUserSchema), preventRoleEscalation, UserController.create);
 router.post('/login', attempts(), validate(loginSchema), AuthController.login);
 router.post('/refresh', AuthController.refreshToken);
 router.post('/logout', AuthController.logout);
@@ -53,7 +54,7 @@ router.delete('/sessions/:sessionId', AuthController.endSession);
 router.post('/revoke-all', AuthController.revokeAllSessions); 
 
 // User management routes
-router.post('/', requireAdmin, validate(createUserSchema), UserController.create);
+router.post('/', requireAdmin, registration, validate(createUserSchema), UserController.create);
 router.get('/all', requireAdmin, validate(paginationSchema, 'query'), UserController.getAll);
 router.get('/:id', UserController.getById);
 router.put('/:id', attempts(), validate(updateUserSchema), UserController.update);

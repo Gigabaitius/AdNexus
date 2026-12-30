@@ -35,7 +35,17 @@ exports.availability = Joi.object({
   draft_version: id.optional()
 });
 exports.edit = exports.draft.keys({ draft_version: id });
+const selectionRevision = Joi.number().integer().min(0).max(2147483647).strict();
+exports.selection = Joi.object({
+  revision: selectionRevision.required(),
+  add: Joi.array().min(1).max(20).unique('id').items(Joi.object({
+    id: id.strict(), platform_version: id.strict(), format: Joi.string().valid(...formats).required()
+  }).prefs({stripUnknown:false})),
+  remove: id.strict().optional()
+}).xor('add','remove').prefs({stripUnknown:false});
+exports.createDraft = exports.draft.keys({ selection: exports.selection.extract('add') });
 exports.send = Joi.object({
+  selection_revision: selectionRevision,
   object_version: id,
   draft_version: id.optional().default(1),
   campaignId: id,
