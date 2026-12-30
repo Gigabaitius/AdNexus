@@ -44,6 +44,19 @@ async function list(userId, { page, id, role, status, creative, publication: pub
       x.delay, x.kind AS execution_status, to_char(x.check_due, 'YYYY-MM-DD') AS check_due, t.proof_method, t.acceptance, t.material_days,
       to_char(b.start_date - coalesce(t.material_days, 1), 'YYYY-MM-DD') AS material_due, ${effectiveState} AS status, (${canChange}) AS editable,
       window_rules.published, p.access_lost,
+      (SELECT json_build_object(
+        'status', CASE WHEN p.access_lost THEN 'lost'
+                       WHEN t.platform_version IS DISTINCT FROM p.reputation_version
+                         OR t.platform_url IS DISTINCT FROM p.url OR r.recipient_id <> p.user_id THEN 'changed'
+                       ELSE cv.verification_status END,
+        'method', CASE WHEN cv.ownership_verified AND t.platform_version=p.reputation_version
+                       AND t.platform_url=p.url AND r.recipient_id=p.user_id AND NOT p.access_lost
+                       THEN cv.ownership_method END,
+        'valid_until', CASE WHEN cv.ownership_verified AND t.platform_version=p.reputation_version
+                       AND t.platform_url=p.url AND r.recipient_id=p.user_id AND NOT p.access_lost
+                       THEN v.expires_at AT TIME ZONE 'UTC' END)
+        FROM platform_verification v JOIN current_platform_verification cv USING (platform_id)
+        WHERE v.platform_id=p.id) AS platform_proof,
       ((${canChange}) AND change_window.can_reschedule) AS can_reschedule,
       to_char(move.first_start,'YYYY-MM-DD') AS move_from,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,

@@ -125,6 +125,14 @@ function card(item, refresh, params, target) {
     element('p', facts.join(' · ')), summary);
   let terms = obligations(item);
   article.append(terms);
+  const proof = item.platform_proof;
+  const control = proof?.method === 'dns_record' ? 'DNS TXT' : 'manual public code review';
+  const proofStatus = proof?.status === 'verified' && proof.valid_until
+    ? 'verified by ' + control + ' until ' + new Date(proof.valid_until).toUTCString()
+    : ({ lost: 'access lost', changed: 'listing changed', expired: 'verification expired',
+      pending: 'verification pending' }[proof?.status] || 'access unverified');
+  article.append(element('p', 'Platform access · ' + (item.platform_url || 'original address unavailable') +
+    ' · ' + proofStatus, 'notes'));
   const deadline = element('p', null, 'notes booking-deadline');
   deadline.setAttribute('role', 'status');
   function showDeadline(current) {

@@ -7,6 +7,7 @@ const { plain, destination } = require('../validation/contentFields');
 const { draftId } = require('../validation/placementSchemas');
 const objects = require('../services/campaign/adObject');
 
+const domain = require('../services/campaign/adDomain');
 const reports = require('../services/campaign/adReports');
 
 const campaign = validate(draftId, 'params');
@@ -40,7 +41,7 @@ const decision = Joi.object({
     is: 'approved', then: Joi.string().valid('').default(''), otherwise: plain(500).required()
   }),
   ...Object.fromEntries(['reachable', 'matches', 'authorized'].map(key => [key, Joi.when('decision', {
-    is: 'approved', then: Joi.boolean().valid(true).required(), otherwise: Joi.boolean()
+    is: 'approved', then: Joi.boolean().strict().valid(true).required(), otherwise: Joi.boolean()
   })]))
 });
 
@@ -68,6 +69,17 @@ router.post('/reports/:id', reportId, validate(report), async (req,res) => {
 });
 router.post('/reports/:id/resolve', reviewer, reportId, validate(resolution), async (req,res) => {
   res.json({success:true,data:await reports.resolve(req.user.id, req.params.id, req.body)});
+});
+const versioned = Joi.object({ version: number.required() }).prefs({ stripUnknown: false });
+const challenge = versioned.keys({ challenge_id: Joi.string().guid().required() });
+router.get('/:draftId/domain', campaign, validate(versioned, 'query'), async (req, res) => {
+  res.json({ success: true, data: await domain.status(req.user.id, req.params.draftId, req.query.version) });
+});
+router.post('/:draftId/domain', campaign, validate(versioned), async (req, res) => {
+  res.json({ success: true, data: await domain.issue(req.user.id, req.params.draftId, req.body.version) });
+});
+router.post('/:draftId/domain/check', campaign, validate(challenge), async (req, res) => {
+  res.json({ success: true, data: await domain.check(req.user.id, req.params.draftId, req.body) });
 });
 router.post('/:draftId/evidence', reviewer, campaign, validate(opened), async (req,res) => {
   res.json({success:true,data:await objects.evidence(req.user.id, req.params.draftId, req.body)});

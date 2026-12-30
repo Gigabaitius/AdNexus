@@ -374,6 +374,7 @@ const platformValidation = {
   verificationPage: Joi.object({ page: Joi.number().integer().positive().max(1000000).default(1) }),
   checkProof: Joi.object({ challenge_id: Joi.string().guid().required() }),
   reviewProof: Joi.object({
+    owner_field: Joi.boolean().strict(),
     challenge_id: Joi.string().guid().required(),
     decision: Joi.string().valid('approved', 'rejected').required(),
     code: Joi.string().trim().max(80).when('decision', { is: 'approved', then: Joi.required() }),

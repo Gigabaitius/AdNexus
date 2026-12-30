@@ -63,6 +63,9 @@ test('client representative corrects private proof and an independent reviewer c
   const result = page.locator('#object-current');
   await expect(result).toContainText('Page and offer checked');
   await expect(result).toContainText('Authority to represent this client checked');
+  await result.getByText('Checks at review · v2').click();
+  await expect(result).toContainText('Page · manual review · confirmed');
+  await expect(result).toContainText('Authority · private evidence · confirmed');
   await expect(result).not.toContainText('Mandate 42');
   await fits(page);
 });
@@ -101,4 +104,34 @@ test('a stale review cannot approve an unavailable page after the retry window o
   await approve();
   await expect(page.locator('#object-review-status')).toHaveText('Approved');
   await expect(card).toHaveCount(0);
+});
+
+test('buyer verifies an exact advertising host without listing it for sale', async ({page,baseURL}) => {
+  const { member, api } = marketplace(baseURL);
+  const buyer = await member('Shop');
+  const draft = await api('campaigns/drafts',buyer.token,{title:unique('Brand'),currency:'EUR',budget_total:250,
+    objective:'traffic',start_date:day(0),end_date:day(12)});
+  const id = draft.data.id;
+  expect((await api('campaigns/objects/'+id,buyer.token,{...details,destination:'https://shop.example.org/offer'})).status).toBe(201);
+  await login(page,buyer.username);
+  await expect(page.locator('#username')).toHaveText(buyer.username);
+  await page.getByRole('link',{name:'Campaigns',exact:true}).click();
+  const panel = page.locator('#object-current');
+  await panel.getByText('Verify advertising domain').click();
+  await panel.getByText('Get TXT code').click();
+  await expect(panel).toContainText('_adnexus-ad.shop.example.org');
+  const code = await panel.locator('.proof-code').last().textContent();
+  await fits(page);
+  const { Resolver } = require('node:dns/promises');
+  const resolve = Resolver.prototype.resolveTxt;
+  try {
+    Resolver.prototype.resolveTxt = async name => name === '_adnexus-ad.shop.example.org.' ? [[code]] : [];
+    await panel.getByText('Check TXT').click();
+    await expect(panel).toContainText('Advertiser DNS · shop.example.org');
+  } finally {
+    Resolver.prototype.resolveTxt = resolve;
+  }
+  await expect(panel).toContainText('Awaiting review');
+  await expect(panel).not.toContainText(code);
+  await fits(page);
 });

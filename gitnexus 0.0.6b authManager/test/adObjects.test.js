@@ -177,6 +177,9 @@ test('DNS renewal only confirms the exact host and cannot replace review of an o
     return [[txt]];
   });
   assert.equal((await check(first)).status,200);
+  const proofStatus = await api('campaigns/objects/'+id+'/domain?version=1',buyer.token);
+  assert.equal(proofStatus.data.source,'platform_dns');
+  assert.equal(proofStatus.data.can_start,false);
   assert.equal((await pending(id)).domain_verified,true);
   assert.equal((await pending(sub)).domain_verified,false);
   assert.equal((await send(id)).status,409);

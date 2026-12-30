@@ -1,3 +1,4 @@
+import { domainPanel, describeDomain } from './adDomain.js';
 import auth from './authManager.js';
 import { button, element, paginate } from './listing.js';
 
@@ -28,6 +29,18 @@ export function objectSummary(item, booked = false) {
       element('p', item.represented_by === 'client' ? 'Authority to represent this client checked.' : 'Advertiser acting on its own behalf.'),
       element('p', 'Review does not guarantee product availability or delivery.', 'notes'));
   }
+  if (item.checks) {
+    const { domain, page, offer, authority } = item.checks;
+    const details = element('details');
+    const result = check => (check.confirmed ? 'confirmed' : 'not confirmed') + ' · ' + new Date(check.checked_at).toUTCString();
+    const source = authority.source === 'private_evidence' ? 'private evidence' : 'self-declaration';
+    details.append(element('summary', 'Checks at review · v' + item.version),
+      element('p', 'Domain at review · ' + new Date(domain.checked_at).toUTCString() + ' · ' + describeDomain(domain)),
+      element('p', 'Page · manual review · ' + result(page)),
+      element('p', 'Offer · manual review · ' + result(offer)),
+      element('p', 'Authority · ' + source + ' · ' + result(authority)));
+    box.append(details);
+  }
   if (item.page_review) {
     box.append(element('p', alerts[item.page_review], 'error'));
     if (booked) box.append(element('p', 'Existing dates, terms and deadlines still apply. Check the destination before publishing.', 'notes'));
@@ -55,6 +68,7 @@ export function objectEditor(draft, run, refresh, load) {
   form.hidden = !!item;
   if (item) {
     summary.append(element('p', item.page_review ? 'New placements paused' : labels[item.status], 'metrics'), objectSummary(item));
+    summary.append(domainPanel(draft.id, item.version));
     if (item.comment) summary.append(element('p', item.comment, 'notes'));
     if (item.retry_at) summary.append(element('p', 'Back in the review queue from ' + new Date(item.retry_at).toLocaleString()));
     for (const field of form.querySelectorAll('[name]')) field.value = item[field.name] ?? '';
@@ -134,7 +148,7 @@ function reviewCard(item, page) {
   const card = element('article', null, 'listing');
   card.append(element('h4', item.title + ' · ' + item.username), objectSummary(item));
   if (item.comment) card.append(element('p', 'Previous check · ' + item.comment, 'notes'));
-  card.append(element('p', item.domain_verified ? 'Advertiser has current DNS proof for this host. It confirms domain control only.' : 'No matching DNS proof. Check authority separately.'),
+  card.append(element('p', describeDomain(item.domain)),
     item.has_evidence ? evidencePanel(item) : element('p','No private evidence supplied.','notes'));
   const form = element('form', null, 'proof-form');
   for (const [name, text] of [['reachable', 'The public page opens at the exact final URL'],

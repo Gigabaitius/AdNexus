@@ -157,7 +157,7 @@ class PlatformVerificationService {
     return { data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
-  static async review(id, moderator, { challenge_id, decision, code, notes }) {
+  static async review(id, moderator, { challenge_id, decision, code, notes, owner_field }) {
     return database.withTransaction(async () => {
       const row = await getProof(id, null, true);
       await lockReviewer(moderator);
@@ -166,6 +166,9 @@ class PlatformVerificationService {
       checkActive(row, challenge_id);
       if (row.method !== 'manual' || !row.submitted_at) throw new AppError('No pending review', 409);
       if (decision === 'approved' && code !== row.code) throw new BusinessError('The published code does not match');
+      if (decision === 'approved' && row.type !== 'website' && owner_field !== true) {
+        throw new BusinessError('Confirm the code in the owner-controlled public channel description');
+      }
       return finish(row, moderator, decision === 'approved', notes || null);
     });
   }

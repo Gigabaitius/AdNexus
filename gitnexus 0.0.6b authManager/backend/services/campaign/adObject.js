@@ -3,19 +3,20 @@ const { requireVerified } = require('../user/accountAccess');
 const { NotFoundError } = require('../../utils/errors');
 const { conflict } = require('./bookingScope');
 const { eligible, checkReviewer, hold } = require('./adReviewScope');
+const domain = require('./adDomain');
 const notifications = require('../notification/notificationService');
 
 // Explicit allowlist for both participants. Evidence and moderator comments stay private.
 const snapshot = `(SELECT json_build_object('version', a.version, 'kind', a.kind, 'name', a.name,
   'offer', a.offer, 'destination', a.destination, 'represented_by', a.represented_by,
-  'principal', a.principal, 'reviewed_at', a.reviewed_at, 'page_review', ${hold('a.campaign_id','a.version')})
+  'principal', a.principal, 'reviewed_at', a.reviewed_at, 'checks', a.review_checks, 'page_review', ${hold('a.campaign_id','a.version')})
   FROM campaign_ad_objects a WHERE a.campaign_id = r.campaign_id
   AND a.version = r.object_version AND a.status = 'approved')`;
 
 const latest = `(SELECT json_build_object('campaign_id', o.campaign_id, 'version', o.version,
   'kind', o.kind, 'name', o.name, 'offer', o.offer, 'destination', o.destination,
   'represented_by', o.represented_by, 'principal', o.principal, 'status', o.status,
-  'comment', o.comment, 'reviewed_at', o.reviewed_at, 'submitted_at', o.submitted_at,
+  'comment', o.comment, 'reviewed_at', o.reviewed_at, 'checks', o.review_checks, 'submitted_at', o.submitted_at,
   'retry_at', o.retry_at, 'page_review', ${hold('o.campaign_id','o.version')})
   FROM campaign_ad_objects o
   WHERE o.campaign_id = campaigns.id ORDER BY o.version DESC LIMIT 1)`;
@@ -32,6 +33,7 @@ async function submit(user, id, input) {
     if (previous?.status === 'pending' || (previous?.version ?? 0) !== input.previous_version) {
       throw conflict('Object changed or already pending. Refresh the campaign.');
     }
+    await database.run(`DELETE FROM ad_domain_proofs WHERE campaign_id=$1`, [id]);
     const { kind, name, offer, destination, represented_by, principal, evidence } = input;
     return database.get(`INSERT INTO campaign_ad_objects
       (campaign_id, version, kind, name, offer, destination, represented_by, principal, evidence)
@@ -62,18 +64,14 @@ async function queue(user, page) {
   const { total } = await database.get(`SELECT count(*)::int AS total ${source}`, [user]);
   const data = await database.all(`SELECT o.campaign_id,o.version,o.review_round,o.kind,o.name,o.offer,
     o.destination,o.represented_by,o.principal,o.status,o.comment,o.retry_at,o.submitted_at,
-    length(o.evidence)>0 AS has_evidence,c.title,u.username,
-    ARRAY(SELECT p.url FROM platforms p JOIN current_platform_verification cv ON cv.platform_id = p.id
-      WHERE p.user_id = c.user_id AND p.deleted_at IS NULL AND NOT p.access_lost AND p.type = 'website'
-        AND cv.ownership_verified AND cv.ownership_method = 'dns_record') AS verified_sites
+    coalesce(length(o.evidence)>0,false) AS has_evidence,c.title,u.username,c.user_id AS owner_id
     ${source} ORDER BY coalesce(o.retry_at, o.submitted_at), o.campaign_id LIMIT $2 OFFSET $3`,
   [user, limit, (page - 1) * limit]);
-  for (const item of data) {
-    item.domain_verified = item.verified_sites.some(address => {
-      try { return new URL(address).hostname === new URL(item.destination).hostname; }
-      catch { return false; }
-    });
-    delete item.verified_sites;
+  const proofs = await domain.forReview(data);
+  for (const [index, item] of data.entries()) {
+    item.domain = proofs[index];
+    item.domain_verified = item.domain.verified;
+    delete item.owner_id;
   }
   return { data, pagination: { total, page, limit, totalPages: Math.ceil(total / limit) } };
 }
@@ -102,6 +100,10 @@ async function evidence(user, id, { version, review_round }) {
 async function decide(user, id, { version, review_round, decision, comment }) {
   return database.withTransaction(async () => {
     const draft = await lockReview(user, id);
+    const object = await database.get(`SELECT campaign_id,version,kind,destination,represented_by
+      FROM campaign_ad_objects o WHERE campaign_id=$1 AND version=$2 AND review_round=$3 AND ${due}`,
+    [id,version,review_round]);
+    if (!object) throw conflict('Review changed. Refresh the queue before deciding.');
     if (decision === 'approved') {
       const unopened = await database.get(`SELECT 1 FROM campaign_ad_objects o
         WHERE o.campaign_id=$1 AND o.version=$2 AND o.review_round=$3 AND o.represented_by='client'
@@ -110,11 +112,20 @@ async function decide(user, id, { version, review_round, decision, comment }) {
       [id,version,review_round,user]);
       if (unopened) throw conflict('Open the current proof of authority before approving this client.');
     }
+    const proof = await domain.current(draft.user_id, object);
+    const { checked_at } = await database.get('SELECT now() AS checked_at');
+    const manual = source => ({ source, checked_at, confirmed: decision === 'approved' ? true : null });
+    const checks = {
+      domain: { ...proof, checked_at },
+      page: manual('manual_page'),
+      offer: manual('manual_offer'),
+      authority: manual(object.represented_by === 'client' ? 'private_evidence' : 'self_declaration')
+    };
     const result = await database.get(`UPDATE campaign_ad_objects o SET status = $3, reviewed_by = $4,
-      reviewed_at = now(), comment = $5, review_round = review_round + 1,
+      reviewed_at = now(), review_checks = $7::jsonb, comment = $5, review_round = review_round + 1,
       retry_at = CASE WHEN $3 = 'unavailable' THEN now() + interval '1 hour' END
       WHERE campaign_id = $1 AND version = $2 AND review_round = $6 AND ${due}
-      RETURNING version, status, reviewed_at, retry_at`, [id, version, decision, user, comment, review_round]);
+      RETURNING version, status, reviewed_at, retry_at`, [id, version, decision, user, comment, review_round, JSON.stringify(checks)]);
     if (!result) throw conflict('Review changed. Refresh the queue before deciding.');
     await notifications.send(draft.user_id, 'ad_object_review', 'Advertising object ' + decision.replaceAll('_', ' '),
       'Version ' + version + ' · ' + draft.title, 'campaigns');
