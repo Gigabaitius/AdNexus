@@ -355,6 +355,22 @@
           <p>Changes take effect when the other party approves. All dates are in UTC.</p>
           <a id="back-to-calendar" href="#calendar" hidden>← Back to calendar</a>
           <a id="all-bookings" href="#bookings" hidden>← All bookings</a>
+          <details id="reliability-history" class="reputation">
+            <summary>My reliability history</summary>
+            <div class="row">
+              <label>Reliability history by role
+                <select id="reliability-role">
+                  <option value="">All roles</option>
+                  <option value="advertiser">As advertiser</option>
+                  <option value="publisher">As publisher</option>
+                </select>
+              </label>
+              <button type="button" class="secondary" id="reliability-refresh">Refresh history</button>
+            </div>
+            <p id="reliability-period"></p>
+            <div id="reliability-list"></div>
+            <p id="reliability-status" role="status"></p>
+          </details>
           <details id="booking-search">
             <summary>Filter bookings</summary>
             <form id="booking-filters">

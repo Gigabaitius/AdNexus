@@ -4,7 +4,7 @@ const { reserve } = require('./reservations');
 
 async function approvedBooking(market, buyer, publisher, revise = false, options = {}) {
   const { api, publish } = market;
-  const site = await publish(publisher, options.platform);
+  const site = options.site ?? await publish(publisher, options.platform);
   const item = await reserve(api, buyer, publisher, site, 5, options.length ?? 1, 'native', options);
   const creative = 'campaigns/bookings/' + item.id + '/creative';
   const ad = { action: 'submit', headline: 'City guide', body: 'Walk the old town',

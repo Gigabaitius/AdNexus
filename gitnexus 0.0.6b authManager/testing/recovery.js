@@ -10,7 +10,8 @@ const upgrades = [
   '015_email_change.sql', '016_dispute_assignments.sql', '017_platform_access_interruptions.sql',
   '018_placement_verification.sql', '019_ad_object_reviews.sql', '020_publication_timing.sql',
   '021_platform_capacity.sql', '022_delivery_evidence.sql', '023_review_order.sql', '024_budget_acceptance.sql',
-  '025_advertiser_verification.sql', '026_campaign_selections.sql', '027_campaign_replacements.sql'
+  '025_advertiser_verification.sql', '026_campaign_selections.sql', '027_campaign_replacements.sql',
+  '028_reliability_history.sql'
 ];
 const pathFor = id => 'campaigns/bookings/'+id+'/creative';
 async function attachment(origin,id,token) {
@@ -73,7 +74,7 @@ async function resume({buyer,host,active,late,bytes}) {
     assert.deepEqual(await database.all('SELECT source_id FROM campaign_replacements'),[]);
     assert.deepEqual(await database.all('SELECT campaign_id FROM campaign_ad_objects WHERE review_checks IS NOT NULL OR evidence_removed_at IS NOT NULL'),[]);
     assert.equal((await database.all('SELECT id FROM dispute_assignments')).length,0);
-    assert.deepEqual(await database.all('SELECT on_time_material FROM placement_facts'),[]);
+    assert.deepEqual(await database.all('SELECT on_time_material,material_result,proof_result,response_events FROM placement_facts'),[]);
     const origin = 'http://127.0.0.1:'+server.address().port;
     const {api} = marketplace(origin);
     await deadlines.run();

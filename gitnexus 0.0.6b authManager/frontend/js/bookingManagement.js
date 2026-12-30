@@ -1,3 +1,4 @@
+import { setupReliability } from './reliability.js';
 import { feedbackPanel } from './reputation.js';
 import { bookingRecovery } from './bookingRecovery.js';
 import { settlementPanel, deadlineNotice } from './settlement.js';
@@ -236,6 +237,7 @@ function card(item, refresh, params, target) {
 }
 
 export function setupBookings() {
+  const history = setupReliability();
   const list = byId('booking-list');
   const search = byId('booking-search');
   const summary = search.querySelector('summary');
@@ -280,7 +282,10 @@ export function setupBookings() {
     }
   }
 
-  byId('refresh-bookings').addEventListener('click', () => load(page));
+  byId('refresh-bookings').addEventListener('click', () => {
+    if (byId('reliability-history').open) byId('reliability-refresh').click();
+    load(page);
+  });
   filters.addEventListener('submit', event => {
     event.preventDefault();
     params = new URLSearchParams([...new FormData(filters)].filter(([, value]) => value));
@@ -295,6 +300,7 @@ export function setupBookings() {
     load();
   });
   return (id, section) => {
+    history(id);
     target = section;
     search.hidden = Boolean(id);
     search.open = !id && !compact.matches;

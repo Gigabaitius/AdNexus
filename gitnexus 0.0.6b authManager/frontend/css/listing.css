@@ -274,3 +274,13 @@
 .replacement-option h5 { font-size: 1rem; }
 .replacement-confirm { margin-top: 12px; padding: 14px; border-left: 3px solid #5039b7; background: #f5f4fe; }
 .replacement-actions button { max-width: 100%; margin-top: 8px; margin-right: 6px; white-space: normal; }
+
+#reliability-history > .row { margin: 14px 0; }
+#reliability-history label { max-width: 100%; }
+.reliability-entry { border-top: 1px solid #d5dee8; padding: 16px 0; margin-top: 14px; }
+.reliability-entry h3 { font-size: 1rem; }
+.reliability-entry ul { padding: 0; margin: 12px 0; list-style: none; background: #f5f4fe; border-radius: 10px; }
+.reliability-entry li { padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 5px 14px; justify-content: space-between; }
+.reliability-entry li + li { border-top: 1px solid #e0def3; }
+.reliability-entry small { flex: 1 0 100%; font-size: .82rem; color: #505574; }
+.reliability-note { border-left: 3px solid #7565b7; padding-left: 10px; }

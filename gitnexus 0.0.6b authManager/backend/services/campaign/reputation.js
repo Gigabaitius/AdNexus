@@ -3,6 +3,7 @@ const { NotFoundError, ValidationError, AuthorizationError } = require('../../ut
 const { today, tables, visible, conflict, lockReviewPair } = require('./bookingScope');
 const { activeReviewer, lockReviewer } = require('../user/reviewerAccess');
 
+const since = `${today}-364`;
 // A complaint alone cannot suppress a published review.
 const published = "released AND moderation IN ('normal','approved','reported')";
 
@@ -22,7 +23,7 @@ async function summaries(ids, platform) {
       SELECT ${key} AS subject, ${columns}
       FROM placement_facts
       WHERE ${key}=ANY($1) AND ${platform ? 'same_listing AND' : ''}
-        final_day BETWEEN ${today}-364 AND ${today}
+        final_day BETWEEN ${since} AND ${today}
       GROUP BY 1
     ), ranked AS (
       SELECT ${key} AS subject, score, owner_score, body,
@@ -37,7 +38,7 @@ async function summaries(ids, platform) {
       FROM ranked GROUP BY subject
     )
     SELECT w.subject, rating, owner_rating, coalesce(count,0) AS count, coalesce(latest,'[]') AS latest,
-      to_char(${today}-364,'YYYY-MM-DD') AS since, to_char(${today},'YYYY-MM-DD') AS until,
+      to_char(${since},'YYYY-MM-DD') AS since, to_char(${today},'YYYY-MM-DD') AS until,
       coalesce(to_jsonb(f)-'subject','{}') AS facts
     FROM wanted w LEFT JOIN reviews USING(subject) LEFT JOIN facts f USING(subject)`, [ids]);
   return new Map(rows.map(({subject,...summary}) => [subject,summary]));
@@ -172,4 +173,4 @@ async function act(user,id,{action,revision,reason},reviewer=false) {
   });
 }
 
-module.exports = { attachPlatforms, attachAdvertisers, read, submit, queue, act };
+module.exports = { published, since, attachPlatforms, attachAdvertisers, read, submit, queue, act };
