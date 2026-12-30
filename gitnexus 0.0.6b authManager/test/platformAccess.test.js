@@ -27,8 +27,8 @@ const setExpiry = (id, days) => database.run(`UPDATE platform_verification
 async function manual(owner, id) {
   const { challenge_id, code } = (await proof(owner, id, 'manual')).data;
   assert.equal((await api(path(id) + '/verify/check', owner.token, { challenge_id })).status, 200);
-  return (token, decision = 'approved') => api('platforms/verification/' + id, token,
-    decision === 'approved' ? { challenge_id, code, decision } : { challenge_id, notes: 'Code removed', decision });
+  return (token, decision = 'approved', owner_field = true) => api('platforms/verification/' + id, token,
+    decision === 'approved' ? { challenge_id, code, decision, owner_field } : { challenge_id, notes: 'Code removed', decision });
 }
 
 async function selection(id) {
@@ -139,6 +139,8 @@ test('duplicate aliases serialize across owners, distinct channels remain separa
   assert.equal((await decide(admin)).status, 409);
   assert.equal((await proof(owner, id)).data.status, 'verified');
   await setExpiry(id, -1);
+  assert.equal((await decide(admin, 'approved', false)).status, 400);
+  assert.equal((await decide(admin, 'approved', 'true')).status, 400);
   assert.equal((await decide(admin)).status, 200);
   assert.equal((await proof(claimant, other)).data.status, 'verified');
 });

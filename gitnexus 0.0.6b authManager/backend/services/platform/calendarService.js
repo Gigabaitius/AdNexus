@@ -4,20 +4,16 @@ const { failed } = require('../campaign/bookingScope');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
 
 const dayMs = 86400000;
-const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const rules = require('./freePeriod');
 const today = () => new Date().toISOString().slice(0, 10);
 const iso = time => new Date(time).toISOString().slice(0, 10);
 const dayCount = (start, end) => (Date.parse(end) - Date.parse(start)) / dayMs + 1;
 
-// The baseline stores exceptions as JSON text. Never publish notes or booking identifiers.
-function inRange(day, range) {
-  const start = range.start_date ?? range.start;
-  const end = range.end_date ?? range.end;
-  return day >= start.slice(0, 10) && day <= end.slice(0, 10);
-}
-
-async function availability(id, start, end, excludeBooking = null) {
-  const row = await database.get(`SELECT av.availability_type, av.availability_schedule,
+// One read for the entire selection. Keep calendar notes and booking identities private.
+async function inventory(ids, start, end, excludeBooking = null) {
+  const rows = await database.all(`SELECT p.id, p.url, p.reputation_version, pp.currency, ${offer.period} AS period,
+      to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS today,
+      av.availability_type, av.availability_schedule,
       av.advance_booking_days, av.max_booking_duration_days, av.blackout_dates, av.booked_dates,
       pp.minimum_duration_days, pp.minimum_budget,
       ARRAY(SELECT to_char(day, 'YYYY-MM-DD') FROM platform_blocked_days
@@ -27,34 +23,42 @@ async function availability(id, start, end, excludeBooking = null) {
         AND status NOT IN ('cancelled','rejected') AND NOT ${failed}
         AND start_date <= $3 AND end_date >= $2) AS reserved
     ${offer.joins} JOIN platform_availability av ON av.platform_id = p.id
-    WHERE p.id = $1 AND ${offer.tradable}`, [id, start, end, excludeBooking]);
-  if (!row) throw new NotFoundError('Platform unavailable');
+    WHERE p.id = ANY($1::int[]) AND ${offer.tradable}`, [ids, start, end, excludeBooking]);
+  return new Map(rows.map(row => [row.id, {platform_version: row.reputation_version, period: row.period, currency: row.currency, ...rules(row)}]));
+}
 
-  const first = iso(Date.parse(today()) + (row.advance_booking_days ?? 1) * dayMs);
-  const closed = JSON.parse(row.blackout_dates || '[]');
-  const schedule = JSON.parse(row.availability_schedule || '{}');
-  const bookings = row.reserved.concat(JSON.parse(row.booked_dates || '[]')
-    .filter(b => !['cancelled', 'rejected'].includes(b.status)));
-
-  function status(day, time) {
-    if (bookings.some(b => inRange(day, b))) return 'booked';
-    if (row.blocked.includes(day)) return 'blocked';
-    if (day < first) return 'too_soon';
-    if (closed.some(b => inRange(day, b))) return 'closed';
-    if (row.availability_type === 'scheduled') {
-      const hours = schedule[weekdays[new Date(time).getUTCDay()]];
-      if (!hours || hours.closed) return 'closed';
+async function suggestions(items, materialDays) {
+  if (!items.length) return [];
+  const first = items.map(i => i.start_date).sort()[0];
+  const last = items.map(i => i.end_date).sort().at(-1);
+  const calendars = await inventory(items.map(i => i.platform_id), first, last);
+  return items.map(item => {
+    const calendar = calendars.get(item.platform_id);
+    if (!calendar || (item.platform_version && item.platform_version !== calendar.platform_version)) {
+      return {slot: null, reason: 'unavailable', conflicts: ['unavailable']};
     }
-    return 'available';
-  }
+    // An accepted request keeps the original billing period even if the owner edits the listing.
+    const period = item.price_period === undefined ? calendar.period : item.price_period;
+    const option = calendar.suggest(item.start_date, item.end_date, offer.periodDays[period] || 1,
+      materialDays ?? item.proposal?.material_days ?? 1, item.proposal, item.currency);
+    const previous = item.proposal ? item.proposal.platform_version : item.requested_version;
+    if (item.platform_version && previous !== item.platform_version && !option.conflicts.includes('address')) {
+      option.conflicts.push('listing');
+    }
+    return option;
+  });
+}
 
+async function availability(id, start, end, excludeBooking = null) {
+  const row = (await inventory([id], start, end, excludeBooking)).get(id);
+  if (!row) throw new NotFoundError('Platform unavailable');
+  const {first, min_days, max_days, minimum_budget, currency, status} = row;
   const days = [];
   for (let time = Date.parse(start); time <= Date.parse(end); time += dayMs) {
     const day = iso(time);
-    days.push({ day, status: status(day, time) });
+    days.push({ day, status: status(day) });
   }
-  return { first, min_days: row.minimum_duration_days || 1,
-    max_days: Math.min(366, row.max_booking_duration_days || 366), minimum_budget: row.minimum_budget, days };
+  return { first, min_days, max_days, minimum_budget, currency, days };
 }
 
 async function month(id, month = today().slice(0, 7), excludeBooking) {
@@ -72,8 +76,8 @@ async function check(id, start, end, excludeBooking) {
     throw new ValidationError(`Choose between ${calendar.min_days} and ${calendar.max_days} days`);
   }
   const busy = calendar.days.find(slot => slot.status !== 'available');
-  if (busy) throw new AppError(busy.day + ' is unavailable. Check the calendar.', 409);
-  return { count, minimum: Number(calendar.minimum_budget) };
+  if (busy) throw new AppError(busy.day + ' is unavailable. Check available dates and propose a different period.', 409);
+  return { count, minimum: Number(calendar.minimum_budget), currency: calendar.currency };
 }
 
 // The exclusion constraint works on stored statuses. Retire only overlapping
@@ -101,4 +105,4 @@ async function block(id, owner, { day, blocked }) {
   });
 }
 
-module.exports = { month, block, check, releaseFailed };
+module.exports = { suggestions, month, block, check, releaseFailed };

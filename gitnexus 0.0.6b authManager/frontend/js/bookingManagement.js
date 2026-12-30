@@ -1,6 +1,8 @@
 import { feedbackPanel } from './reputation.js';
-import { settlementPanel } from './settlement.js';
+import { bookingRecovery } from './bookingRecovery.js';
+import { settlementPanel, deadlineNotice } from './settlement.js';
 import { executionPanel } from './execution.js';
+import { reportPage } from './adPageReviews.js';
 import { objectSummary } from './adObjects.js';
 import { obligations } from './negotiation.js';
 import auth from './authManager.js';
@@ -28,13 +30,13 @@ function changeForm(item, send) {
   const panel = element('details', null, 'change-form');
   const form = element('form');
   const kind = element('select');
-  if (item.published) kind.add(new Option('Reschedule', 'reschedule'));
+  if (item.can_reschedule) kind.add(new Option('Reschedule', 'reschedule'));
   kind.add(new Option('Cancel booking', 'cancel'));
   const dateFields = element('div', null, 'fields');
   const start = element('input');
   const end = element('input');
   const offset = (item.duration - 1) * 86400000;
-  Object.assign(start, { type: 'date', min: item.first, max: new Date(Date.parse(item.last) - offset).toISOString().slice(0, 10), required: true });
+  Object.assign(start, { type: 'date', min: item.move_from, max: new Date(Date.parse(item.last) - offset).toISOString().slice(0, 10), required: true });
   Object.assign(end, { type: 'date', readOnly: true });
 
   function preview() {
@@ -44,7 +46,7 @@ function changeForm(item, send) {
 
   start.addEventListener('input', preview);
   const pick = day => { start.value = day; preview(); };
-  const picker = calendar(null, { bookingId: item.id, start: item.first, end: item.last, pick, range: { start, end } });
+  const picker = calendar(null, { bookingId: item.id, start: item.move_from, end: item.last, pick, range: { start, end } });
   dateFields.append(field('New start date', start), field('New end date', end));
   const note = element('textarea');
   note.maxLength = 500;
@@ -82,16 +84,27 @@ function pendingPanel(item, send) {
   const title = cancel ? 'Cancel booking' : 'Move to ' + dates(change);
   panel.append(element('strong', title));
   if (change.note) panel.append(element('p', change.note, 'notes'));
+  const blocked = {
+    platform_unavailable: 'Rescheduling is unavailable while the platform is closed to new orders.',
+    too_late: 'The proposed start no longer allows enough time for the agreed preparation period.',
+    dates_unavailable: 'The proposed dates are no longer available.'
+  }[change.blocked_reason];
+  if (blocked) {
+    panel.append(element('p', blocked + ' The original dates and budget remain reserved. ' +
+      (change.mine ? 'Withdraw this request to propose another change.' : 'Decline this request to allow another change.'), 'notes'));
+  } else if (change.due_on) {
+    panel.append(element('p', (change.mine ? 'Response requested by ' : 'Respond by ') + change.due_on + ' UTC.'));
+  }
   const actions = element('div', null, 'listing-actions');
   const answer = decision => send('decision', { decision, change_id: change.id });
   if (change.mine) {
-    panel.append(element('p', 'Waiting for the other party. Your current dates remain reserved.'));
+    if (!blocked) panel.append(element('p', 'Waiting for the other party. Your current dates remain reserved.'));
     actions.append(button('Withdraw change', () => answer('withdrawn')));
   } else {
-    panel.append(element('p', cancel ? 'Approval releases the dates and restores the campaign budget.'
+    if (!blocked) panel.append(element('p', cancel ? 'Approval releases the dates and restores the campaign budget.'
       : 'Approval replaces the original dates. The price stays the same.'));
-    actions.append(button('Decline change', () => answer('declined')),
-      button(cancel ? 'Approve cancellation' : 'Approve reschedule', () => answer('approved'),
+    actions.append(button('Decline change', () => answer('declined')));
+    if (!blocked) actions.append(button(cancel ? 'Approve cancellation' : 'Approve reschedule', () => answer('approved'),
         cancel ? 'secondary danger' : 'primary'));
   }
   panel.append(actions);
@@ -100,6 +113,8 @@ function pendingPanel(item, send) {
 
 function card(item, refresh, params, target) {
   const article = element('article', null, 'listing reservation');
+  const recover = bookingRecovery(article, item.id, (current, section) =>
+    card(current, refresh, params, section));
   const top = element('div', null, 'row');
   top.append(element('h3', item.title), element('span', labels[item.status], 'badge ' + item.status));
   const facts = [item.platform_name, item.ad_format];
@@ -108,10 +123,57 @@ function card(item, refresh, params, target) {
   summary.append(element('strong', dates(item)), element('strong', item.agreed_price + ' ' + item.currency));
   article.append(element('div', 'Booking #' + item.id + ' · ' + item.role, 'booking-ref'), top,
     element('p', facts.join(' · ')), summary);
-  article.append(obligations(item));
-  if (item.ad_object) article.append(objectSummary(item.ad_object));
-  if (item.access_lost) article.append(element('p', 'Publisher reported loss of access. This booking requires review.', 'notes'));
-  else if (!item.published && item.editable) article.append(element('p', 'Rescheduling unavailable while new orders are closed.'));
+  let terms = obligations(item);
+  article.append(terms);
+  const proof = item.platform_proof;
+  const control = proof?.method === 'dns_record' ? 'DNS TXT' : 'manual public code review';
+  const proofStatus = proof?.status === 'verified' && proof.valid_until
+    ? 'verified by ' + control + ' until ' + new Date(proof.valid_until).toUTCString()
+    : ({ lost: 'access lost', changed: 'listing changed', expired: 'verification expired',
+      pending: 'verification pending' }[proof?.status] || 'access unverified');
+  article.append(element('p', 'Platform access · ' + (item.platform_url || 'original address unavailable') +
+    ' · ' + proofStatus, 'notes'));
+  const deadline = element('p', null, 'notes booking-deadline');
+  deadline.setAttribute('role', 'status');
+  function showDeadline(current) {
+    deadline.textContent = deadlineNotice(current);
+    deadline.hidden = !deadline.textContent;
+  }
+  showDeadline(item);
+  article.append(deadline);
+  if (item.ad_object) article.append(objectSummary(item.ad_object, true));
+  if (item.can_report_page) article.append(reportPage(item.request_id, item.ad_object.version, refresh));
+  if (item.settlement_status === 'open' && !item.review_pending) {
+    if (item.latest_change_status === 'expired') {
+      article.append(element('p','Change expired at placement start. The original dates and price apply.','notes'));
+    }
+    if (item.access_lost) {
+      const owner = item.role === 'publisher';
+      const notice = element('div',null,'notes access-loss');
+      notice.append(element('strong','Publisher reported loss of access.'));
+      if (['submitted','confirmed'].includes(item.publication_status)) {
+        notice.append(element('p','Existing evidence and reports remain available for review.'));
+      } else {
+        notice.append(element('p', 'Ad work and new publication evidence are paused. The full amount stays reserved. ' +
+          (item.editable ? 'You can agree on cancellation or open a dispute.' : 'Use Settlement and disputes to request review.')));
+      }
+      if (owner) {
+        const link = element('a','Verify restored access in Platforms');
+        link.href = '#platforms';
+        notice.append(link,element('p','A new public code and independent review are required.'));
+      }
+      article.append(notice);
+    } else if (item.editable && !item.pending && !item.can_reschedule) {
+      article.append(element('p', item.published
+        ? 'No other dates fit the campaign and preparation period. You can agree on cancellation.'
+        : 'Rescheduling unavailable while new orders are closed. You can agree on cancellation.'));
+    }
+    if (item.editable && !item.pending && item.delay && ['ongoing','past'].includes(item.status) && !item.access_lost) {
+      article.append(element('p','No approved ad at placement start. ' +
+        (item.can_reschedule ? 'Agree on new dates or cancellation. ' : '') +
+        'The full amount stays reserved. Resolve by ' + item.settlement_due + ' UTC or await independent review.','notes'));
+    }
+  }
   if (item.budget_remaining != null) {
     article.append(element('p', 'Remaining budget ' + item.budget_remaining + ' ' + item.currency, 'budget'));
   }
@@ -129,8 +191,7 @@ function card(item, refresh, params, target) {
       await auth.fetch(base + '/' + item.id + '/' + action, { method: 'POST', body: JSON.stringify(body) });
       await refresh(action === 'changes' ? 'Change requested' : 'Change ' + body.decision);
     } catch (error) {
-      if (error.status === 401) return location.replace('login.html');
-      message.textContent = error.message;
+      if (!await recover(error, 'change')) message.textContent = error.message;
     } finally {
       controls.forEach(control => { control.disabled = false; });
       busy = false;
@@ -140,21 +201,32 @@ function card(item, refresh, params, target) {
   if (item.pending) article.append(pendingPanel(item, send));
   else if (item.editable) article.append(changeForm(item, send));
   if (target === 'change' && item.editable && !item.pending) article.querySelector('.change-form').open = true;
-  const execution = executionPanel(item, target === 'execution', refresh);
+  const execution = executionPanel(item, target === 'execution', refresh, false, recover);
   article.append(execution);
-  const settlement = settlementPanel(item, refresh);
-  if (params.has('id') && ['appealable','disputed','appeal'].includes(item.settlement_status)) settlement.panel.open = true;
+  const settlement = settlementPanel(item, refresh, false, recover);
+  if (target === 'settlement' || item.review_pending ||
+      ((target || params.has('id')) && ['appealable','disputed','appeal'].includes(item.settlement_status))) {
+    settlement.panel.open = true;
+  }
   const direct = params.has('id') && !target;
   const reviewingReport = ['submitted', 'changes_requested', 'confirmed'].includes(item.report_status);
-  const report = reportPanel(item, direct, (state, notice) => {
+  const report = reportPanel(item, direct, (state, notice, current) => {
+    showDeadline(current);
     if (state === 'confirmed') return refresh(notice);
     if (params.has('report') && params.get('report') !== state) refresh(notice);
-  });
-  const publication = publicationPanel(item, direct && !reviewingReport, (state, notice) => {
+  }, recover);
+  const publication = publicationPanel(item, direct && !reviewingReport, (state, notice, current) => {
+    showDeadline(current);
     if (params.has('publication') && params.get('publication') !== state) return refresh(notice);
     if (state === 'confirmed') report.reload();
-  });
-  const creative = creativePanel(item, publication.reload);
+  }, recover);
+  const creative = creativePanel(item, state => {
+    item.creative_status = state;
+    const updated = obligations(item);
+    terms.replaceWith(updated);
+    terms = updated;
+    if (state === 'approved') publication.reload();
+  }, recover);
   const panels = { creative, publication: publication.panel, report: report.panel };
   if (panels[target]) panels[target].open = true;
   article.append(message, creative, publication.panel, report.panel, settlement.panel,
@@ -187,7 +259,7 @@ export function setupBookings() {
       if (version !== generation) return;
       if (!result.data.length && number > 1) return load(number - 1, notice);
       page = number;
-      const refresh = text => load(page, text);
+      const refresh = text => { if (version === generation) return load(page, text); };
       list.append(...result.data.map(row => card(row, refresh, params, target)));
       if (target && !byId('bookings').hidden) {
         const panel = list.querySelector(target === 'change' ? '.pending-change, .change-form' : '.' + target);

@@ -96,6 +96,19 @@ class AuthController {
     res.json({ success: true });
   }
 
+  static async confirmEmailChange(req, res) {
+    try {
+      if (!await access.confirmEmailChange(req.user.id, req.body)) {
+        return res.status(400).json({ error: 'Invalid or expired code. Check the email and use the newest code.' });
+      }
+      clearSession(req, res);
+      res.json({ success: true });
+    } catch (error) {
+      if (error.code === '23505') return res.status(409).json({ error: 'Email unavailable.' });
+      throw error;
+    }
+  }
+
   static async changePassword(req, res) {
     const ok = await access.change(req.user.id, req.body.currentPassword, req.body.password);
     if (!ok) return res.status(400).json({ error: 'Incorrect current password.' });

@@ -19,6 +19,7 @@ async function history(userId, requestId, page) {
     UNION ALL
     SELECT 3, t.id, 0, 'proposed', t.author_id, t.created_at,
       json_build_object('start_date', t.start_date, 'end_date', t.end_date,
+        'acceptance_basis', t.acceptance_basis, 'measurement_source', t.measurement_source, 'fixed_total', t.fixed_total,
         'volume', t.volume, 'calculated_total', t.calculated_total, 'agreed_price', t.agreed_price,
         'position_name', t.position_name, 'valid_until', t.valid_until,
         'material_days', t.material_days, 'material_due', t.start_date - t.material_days,

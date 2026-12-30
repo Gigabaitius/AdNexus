@@ -1,3 +1,4 @@
+import { proofWindow } from './proofWindow.js';
 import { element } from './listing.js';
 import { field, timestamp, appendDecision, reviewPanel } from './bookingReview.js';
 
@@ -11,7 +12,7 @@ function guidance(result) {
   const publisher = result.role === 'publisher';
   const hints = {
     awaiting_ad: 'The publisher must approve an ad in Ad creative before the booking starts.',
-    scheduled: 'The publisher can send a link from ' + result.start_date + ' through ' + result.end_date + ' (UTC).',
+    scheduled: 'The publisher can send evidence once placement starts.',
     ready: publisher ? 'Publish the approved ad on your platform, then share a direct link to the post.'
       : 'Waiting for the publisher to send a link to the live ad.',
     submitted: publisher ? 'The advertiser will review your link.'
@@ -29,7 +30,13 @@ function guidance(result) {
 function submission(entry, { platform_url: platform }) {
   const card = element('div', null, 'publication-entry');
   const sent = element('div', null, 'row');
-  sent.append(element('strong', 'Publisher · Ad version ' + entry.creative_version), timestamp(entry.submitted_at));
+  if (entry.published_at) {
+    const published = element('div', null, 'row');
+    published.append(element('strong', 'Published · Verified by reviewer'), timestamp(entry.published_at));
+    card.append(published, element('p', entry.publication_source));
+  } else card.append(element('p', 'Publication time · Not independently verified'));
+  sent.append(element('strong', 'Publisher · Ad version ' + entry.creative_version + ' · Evidence submitted'),
+    timestamp(entry.submitted_at));
   card.append(sent);
   if (entry.platform_url) card.append(element('p', 'Booked platform · ' + entry.platform_url));
   if (entry.evidence_reference) {
@@ -96,13 +103,18 @@ function render(content, result, send) {
   }
   if (result.allow_reference && ['ready','changes_requested'].includes(result.publication_status)) {
     content.append(element('p', 'The agreed evidence may include a post ID or private proof. Record it before the post disappears.'));
+  } else if (current && result.publication_status === 'unavailable' && result.settlement_status !== 'open') {
+    content.append(element('p', 'Read-only history · See Settlement and disputes for the decision.'));
   } else content.append(element('p', guidance(result)));
+  if (!current && ['scheduled', 'ready'].includes(result.publication_status)) {
+    content.append(element('p', proofWindow(result.start_date, result.end_date), 'proof-window'));
+  }
   if (current) content.append(submission(current, result));
   if (result.role === 'publisher' && ['ready', 'changes_requested'].includes(result.publication_status)) {
     content.append(linkForm(result, send));
   }
 }
 
-export function publicationPanel(item, direct, onChange) {
-  return reviewPanel(item, direct, onChange, { kind: 'publication', title: 'Publication', labels, render, submission });
+export function publicationPanel(item, direct, onChange, recover) {
+  return reviewPanel(item, direct, onChange, { kind: 'publication', title: 'Publication', labels, render, submission, recover });
 }

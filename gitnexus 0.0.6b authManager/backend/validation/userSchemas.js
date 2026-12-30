@@ -141,6 +141,7 @@ const updateUserSchema = Joi.object({
 
   email: Joi.string()
     .email()
+    .max(255)
     .optional()
     .messages({
       'string.email': 'Please provide a valid email address'
@@ -598,6 +599,10 @@ module.exports = {
   loginSchema,
   forgotPasswordSchema,
   verifyEmailSchema,
+  confirmEmailChangeSchema: Joi.object({
+    email: Joi.string().email().max(255).required(),
+    code: Joi.string().trim().uppercase().pattern(/^[A-F0-9]{16}$/).required()
+  }),
   resetPasswordSchema,
   changePasswordSchema: resetPasswordSchema.keys({
     token: Joi.forbidden(),
