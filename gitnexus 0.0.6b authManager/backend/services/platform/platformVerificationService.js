@@ -2,6 +2,7 @@ const resource = require('../../models/platform/resource');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { Resolver } = require('node:dns/promises');
 const { isIP } = require('node:net');
+const { lockReviewer } = require('../user/reviewerAccess');
 const { database } = require('../../config/database');
 const { AppError, NotFoundError, BusinessError } = require('../../utils/errors');
 const notifications = require('../notification/notificationService');
@@ -57,7 +58,11 @@ function checkActive(row, challenge) {
 async function finish(row, moderatorId, approved, notes) {
   if (approved) {
     await resource.checkApproval(row, moderatorId);
-    if (row.access_lost) await database.run('UPDATE platforms SET access_lost = false WHERE id = $1', [row.id]);
+    if (row.access_lost) {
+      await database.run(`UPDATE platform_access_interruptions SET restored_on=(now() AT TIME ZONE 'UTC')::date
+        WHERE platform_id=$1 AND restored_on IS NULL`, [row.id]);
+      await database.run('UPDATE platforms SET access_lost = false WHERE id = $1', [row.id]);
+    }
   }
   const status = approved ? 'verified' : 'failed';
   const result = await database.run(`UPDATE platform_verification SET verification_status = CASE WHEN $7 THEN verification_status ELSE $2 END,
@@ -155,6 +160,7 @@ class PlatformVerificationService {
   static async review(id, moderator, { challenge_id, decision, code, notes }) {
     return database.withTransaction(async () => {
       const row = await getProof(id, null, true);
+      await lockReviewer(moderator);
       if (row.user_id === moderator || await database.get(`SELECT 1 FROM platforms p JOIN platforms other
         ON ${resource.competing} WHERE p.id = $1 AND other.user_id = $2`, [id, moderator])) throw new AppError('Another moderator must verify your platform', 403);
       checkActive(row, challenge_id);

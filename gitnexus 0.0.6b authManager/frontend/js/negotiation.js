@@ -1,16 +1,27 @@
+import { proofWindow } from './proofWindow.js';
 import auth from './authManager.js';
 import { button, element } from './listing.js';
 
 export function obligations(terms) {
   const box = element('div', null, 'obligations');
-  if (!terms.position_name) return box;
-  const late = terms.status === 'confirmed' && ['empty', 'draft', 'changes_requested'].includes(terms.creative_status)
+  const timing = element('p', proofWindow(terms.start_date, terms.end_date), 'proof-window');
+  if (!terms.position_name) {
+    box.append(timing);
+    return box;
+  }
+  const late = !terms.access_lost && terms.status === 'confirmed' && terms.settlement_status === 'open' && !terms.review_pending
+    && ['empty', 'draft', 'changes_requested'].includes(terms.creative_status)
     && terms.material_due < new Date().toISOString().slice(0, 10);
-  if (late) box.append(element('p', 'Material deadline missed. Send the ad before placement starts or agree on a date change.', 'notes'));
+  if (late) {
+    const next = terms.role === 'publisher' ? 'Waiting for the advertiser to send the ad.' : 'Send the ad before placement starts.';
+    box.append(element('p', 'Material deadline missed. ' + next +
+      (terms.can_reschedule ? ' You can agree on new dates.' : ''), 'notes'));
+  }
   if (terms.platform_url) box.append(element('p', 'Platform · ' + terms.platform_url));
   box.append(element('strong', terms.position_name),
     element('p', 'Advertiser sends materials by ' + terms.material_due + ' UTC · ' + terms.material_days + (terms.material_days === 1 ? ' day' : ' days') + ' before placement'),
     element('p', 'Publication proof · ' + terms.proof_method + (terms.allow_reference ? ' · Post ID or private proof also accepted' : ' · Public link required')),
+    timing,
     element('p', 'Acceptance · ' + terms.acceptance),
     element('p', 'Response and report · ' + terms.response_days + ' days · Corrections · ' + terms.correction_days +
       ' days · Dispute and appeal · ' + terms.dispute_days + ' days'));
@@ -18,6 +29,9 @@ export function obligations(terms) {
 }
 
 export function nextStep(item) {
+  if (item.availability?.conflicts.length) {
+    return element('p', 'Review the changed conditions before ' + item.negotiate_until + ' UTC.', 'notes');
+  }
   if (item.close_reason) return element('p', 'Closed without booking · ' + item.close_reason, 'notes');
   if (!['pending','accepted'].includes(item.status)) return document.createDocumentFragment();
   const offer = item.proposal;
@@ -74,15 +88,19 @@ function editor(caption, label, maxLength, submit) {
   return panel;
 }
 
-export function discussion(item, reload) {
-  let pending;
-  return editor('Private message to the other party', 'Send message', 1500, async body => {
-    if (pending?.body !== body) pending = { body, client_id: messageId() };
+export function discussion(item, reload, draft = {}) {
+  const form = editor('Private message to the other party', 'Send message', 1500, async body => {
+    if (draft.pending?.body !== body) draft.pending = { body, client_id: messageId() };
     await auth.fetch('/api/campaigns/requests/' + item.id + '/messages',
-      { method: 'POST', body: JSON.stringify(pending) });
-    pending = null;
+      { method: 'POST', body: JSON.stringify(draft.pending) });
+    draft.pending = null;
+    draft.text = '';
     await reload();
   });
+  const input = form.querySelector('textarea');
+  input.value = draft.text || '';
+  input.addEventListener('input', () => { draft.text = input.value; });
+  return form;
 }
 
 export function closePanel(item, refresh) {

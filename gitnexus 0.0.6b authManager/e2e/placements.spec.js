@@ -72,7 +72,9 @@ test('filter, inspect, select, create a campaign, request placement and track a 
   await page.getByRole('link', { name: 'Requests', exact: true }).click();
   await expect(guide).toContainText(advertiser);
   await expect(guide).toContainText('Summer travel routes');
-  await expect(guide).toContainText('Moderator checked the page, offer and authority');
+  await expect(guide).toContainText('Page and offer checked');
+  await expect(guide).toContainText('Advertiser acting on its own behalf');
+  await expect(guide).toContainText('Requested platform');
   await expect(guide.getByRole('link', { name: 'https://example.com/guide' })).toBeVisible();
   await expect(guide).toContainText('Are these dates available?');
   await expect(guide.locator('.reputation summary')).toHaveText('Advertiser · Not enough data');

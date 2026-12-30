@@ -192,7 +192,7 @@
 
 .object-summary { margin: 12px 0; padding: 10px 14px; border-left: 3px solid #337c75; overflow-wrap: anywhere; }
 .object-summary p { margin: 6px 0; }
-#object-queue input[type=checkbox] { width: auto; margin: 0 8px 0 0; }
+#page-review-queue input[type=checkbox], #object-queue input[type=checkbox] { width: auto; margin: 0 8px 0 0; }
 #object-queue .notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 #ad-object .fields { margin: 16px 0; }
 
@@ -219,6 +219,11 @@
 .settlement-event time { color: #53647b; font-size: .88rem; }
 .settlement form { display: grid; gap: 12px; margin-block: 12px; }
 .settlement form > * { min-width: 0; }
+.publication-timing { padding: 12px; border: 1px solid #d5dee8; border-radius: 8px; }
+.publication-timing fieldset { margin: 12px 0 0; padding: 0; border: 0; min-width: 0; }
+.publication-timing time { display: block; margin-bottom: 8px; }
+.publication-timing input[type=checkbox] { width: auto; margin-inline-start: 8px; }
+.publication-timing input[type=datetime-local], .publication-timing textarea { min-width: 0; max-width: 100%; }
 .settlement form button { justify-self: start; }
 .settlement-evidence { margin: 12px 0; padding: 12px; background: #f3f6fa; border-radius: 8px; }
 
@@ -231,3 +236,17 @@
 .feedback form > * { min-width: 0; }
 .feedback form button { justify-self: start; }
 .feedback textarea, .feedback select { display: block; width: 100%; margin-top: 5px; }
+
+.delivery-record, #account .delivery-basis {
+  border: 1px solid #d5dee8;
+  border-radius: 8px;
+  padding: 12px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+#account .delivery-basis label { display: block; margin: 10px 0; min-width: 0; }
+.delivery-basis :is(select, input, textarea) { width: 100%; max-width: 100%; min-width: 0; }
+.delivery-interval { padding: 8px 0; border-top: 1px solid #d5dee8; }
+.delivery-record time { display: inline; }
+.report label.accept-amount { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.report label.accept-amount input { flex: 0 0 18px; order: -1; }

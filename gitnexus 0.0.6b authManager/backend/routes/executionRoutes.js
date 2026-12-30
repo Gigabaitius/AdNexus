@@ -2,7 +2,7 @@ const router = require('express').Router();
 const Joi = require('joi');
 const { requireRole } = require('../middleware/authMiddleware');
 const validate = require('../middleware/validate');
-const { plain } = require('../validation/contentFields');
+const { plain, destination } = require('../validation/contentFields');
 const { id } = require('../validation/bookingReviewSchemas');
 const { history, bookingId } = require('../validation/placementSchemas');
 const execution = require('../services/campaign/execution');
@@ -13,7 +13,10 @@ const page = validate(history, 'query');
 const body = validate(Joi.object({
   previous_id: id.allow(null), publication_id: id.allow(null),
   start_date: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).required(),
-  kind: Joi.string().valid('checked','unreachable','issue','reply','resolved','escalated','assessment').required(),
+  kind: Joi.string().valid('checked','unreachable','issue','reply','resolved','escalated','assessment',
+    'removed','republished','live_again').required(),
+  replacement_url: Joi.when('kind', {is:'republished',then:destination,otherwise:Joi.forbidden()}),
+  created_at: Joi.forbidden(), observation: Joi.forbidden(),
   note: plain(1000).required()
 }));
 
