@@ -18,6 +18,12 @@ const deadlines = {
   moderator: 'Reviewer decision', appeal: 'Last day to appeal'
 };
 export function deadlineNotice(item) {
+  if (item.settlement_status === 'appealable') {
+    return 'Appeal optional through ' + item.settlement_due + ' UTC. The full amount stays reserved.';
+  }
+  if (item.settlement_status === 'appeal') {
+    return 'Awaiting an independent appeal decision. The full amount stays reserved.';
+  }
   if (item.review_pending) {
     return 'Deadline passed on ' + item.settlement_due +
       ' UTC. Awaiting independent review. The full amount stays reserved. Check Settlement and disputes.';
@@ -140,7 +146,7 @@ function formFor(data, reviewer, save) {
   } else if (data.state === 'appealable') {
     action = 'appeal';
     title = 'Appeal decision';
-    form.append(element('p','Either party may appeal once. A different reviewer will make the final decision.'));
+    form.append(element('p','Either party can start the single appeal. A different reviewer will make the final decision. Choosing not to appeal does not affect your rating.'));
   } else if (['appeal','disputed'].includes(data.state) && !last.statements.some(s => s.mine)) {
     action = 'statement';
     title = 'Add statement';

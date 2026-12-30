@@ -1,3 +1,4 @@
+import { proofWindow } from './proofWindow.js';
 import { periodHint, changedTerms } from './availability.js';
 import { obligations } from './negotiation.js';
 import auth from './authManager.js';
@@ -64,6 +65,7 @@ function offerForm(item, send, recheck) {
       if (days > 0) end.setCustomValidity(rule.trim());
       return;
     }
+    cutoff.textContent += ' ' + proofWindow(start.value, end.value);
     const cents = n => BigInt(Math.round(Number(n) * 100));
     let total = period ? cents(item.unit_price) * BigInt(days / period) : 0n;
     if (unit) {
@@ -153,7 +155,8 @@ export function bookingPanel(item, refresh, incoming) {
     const volume = offer.volume ? ' · ' + offer.volume + ' ' + unit.toLowerCase() : '';
     panel.append(element('strong', heading + ' · ' + offer.agreed_price.toFixed(2) + ' ' + item.currency),
       element('p', (item.booking_start || offer.start_date) + ' — ' + (item.booking_end || offer.end_date) + volume));
-    panel.append(obligations(offer));
+    panel.append(obligations({ ...offer, start_date: item.booking_start || offer.start_date,
+      end_date: item.booking_end || offer.end_date }));
     if (item.booking_id) {
       const link = element('a', 'View booking');
       link.href = '#bookings/' + item.booking_id;

@@ -20,12 +20,12 @@ async function send(to, type, token) {
     'If you did not request this, ignore this email.'].join('\n'));
 }
 
-async function deadline(to, subject, due, section, key) {
+async function deadline(to, subject, due, section, key, timing) {
   // A retry after an ambiguous SMTP disconnect should carry the same Message-ID.
   const base = origin();
   const id = createHash('sha256').update(JSON.stringify([base, to, key])).digest('hex');
   const messageId = '<' + id + '@' + new URL(base).hostname + '>';
-  return deliver(to, subject, [subject, 'Due by the end of ' + due + ' UTC.',
+  return deliver(to, subject, [subject, timing || 'Due by the end of ' + due + ' UTC.',
     base + '/pages/account.html#' + section].join('\n'), messageId);
 }
 

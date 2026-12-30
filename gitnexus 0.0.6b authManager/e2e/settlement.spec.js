@@ -54,6 +54,8 @@ test('publisher proposes a partial amount, advertiser accepts and closes the cam
 });
 
 test('both sides see the dispute, evidence, ruling and appeal option', async ({ page,baseURL }) => {
+  // Four sign-ins across three roles, including a return via an old decision link.
+  test.setTimeout(60000);
   const { buyer,publisher,item } = await prepare(baseURL);
   await require('../testing/app').database.run(`UPDATE booking_creatives SET submitted_at=now()-interval '3 days',
     reviewed_at=now()-interval '2 days' WHERE booking_id=$1`,[item.id]);
@@ -94,7 +96,15 @@ test('both sides see the dispute, evidence, ruling and appeal option', async ({ 
   await dispute.getByText('Record decision').click();
   await expect(dispute).toHaveCount(0);
   await logout(page);
-  await booking(page,publisher,item.id);
+  await login(page,publisher.username);
+  await page.getByRole('link', {name:'Tasks', exact:true}).click();
+  await page.locator('#task-stage').selectOption('settlement');
+  const task = page.locator('#task-list').getByRole('link',{name:/Appeal optional/});
+  await expect(task).toContainText('Last day to appeal');
+  const link = '#bookings/' + item.id + '/settlement';
+  await expect(task).toHaveAttribute('href', link);
+  await task.click();
+  await expect(card.locator('.booking-deadline')).toContainText('Appeal optional through');
   await expect(panel).toContainText('Partial delivery verified');
   await expect(panel).toContainText('Documented time · 1 h 0 min 1 s');
   await expect(panel).toContainText('Last day to appeal');
@@ -104,6 +114,14 @@ test('both sides see the dispute, evidence, ruling and appeal option', async ({ 
   await panel.getByText('Appeal decision',{exact:true}).click();
   await expect(panel).toContainText('Appeal under review');
   await expect(panel).toContainText('Original decision under appeal');
+  await expect(card.locator('.booking-deadline')).toContainText('The full amount stays reserved');
+  await logout(page);
+  await login(page,buyer.username);
+  await page.getByRole('link', {name:'Tasks', exact:true}).click();
+  await expect(page.locator('#task-list')).toContainText('all caught up');
+  await page.goto('/pages/account.html' + link);
+  await expect(card.locator('.booking-deadline')).toContainText('Awaiting an independent appeal decision');
+  await expect(panel.getByText('Appeal decision',{exact:true})).toHaveCount(0);
   await expect(panel).toContainText('Partial delivery verified');
   await fits(page);
 });

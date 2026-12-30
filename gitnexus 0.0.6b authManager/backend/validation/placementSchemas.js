@@ -67,7 +67,7 @@ exports.results = Joi.object({
 exports.tasks = Joi.object({
   page,
   role: Joi.string().valid('advertiser', 'publisher'),
-  stage: Joi.string().valid('request', 'terms', 'change', 'creative', 'publication', 'report')
+  stage: Joi.string().valid('request', 'terms', 'change', 'creative', 'publication', 'report', 'settlement')
 });
 
 exports.bookingList = Joi.object({

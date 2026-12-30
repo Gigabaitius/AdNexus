@@ -1,3 +1,4 @@
+import { proofWindow } from './proofWindow.js';
 import auth from './authManager.js';
 import { element, paginate } from './listing.js';
 
@@ -27,7 +28,8 @@ const labels = {
   publication_review: 'Review publication',
   report_submit: 'Send performance report',
   report_revise: 'Revise performance report',
-  report_review: 'Review performance report'
+  report_review: 'Review performance report',
+  settlement_appeal: 'Review decision · Appeal optional'
 };
 
 function deadline(date, today) {
@@ -52,8 +54,12 @@ function task(item, today) {
   const ref = item.booking_id ? 'Booking #' + item.booking_id : 'Request #' + item.request_id;
   const meta = element('span', null, 'task-meta');
   meta.append(element('span', buyer ? 'Advertiser' : 'Publisher', item.role), document.createTextNode(ref));
-  link.append(meta, element('strong', labels[item.action]),
-    element('span', item.title + ' · ' + item.platform_name, 'task-placement'), deadline(item.due_on, today));
+  const placement = element('span', item.title + ' · ' + item.platform_name, 'task-placement');
+  const proof = item.proof_window;
+  const note = proof ? proofWindow(proof.on_time_by, proof.submit_until) :
+    item.action === 'settlement_appeal' ? 'Last day to appeal · ' + item.due_on + ' UTC' : '';
+  if (note) placement.append(element('span', note, 'task-timing'));
+  link.append(meta, element('strong', labels[item.action]), placement, deadline(item.due_on, today));
   entry.append(link);
   return entry;
 }

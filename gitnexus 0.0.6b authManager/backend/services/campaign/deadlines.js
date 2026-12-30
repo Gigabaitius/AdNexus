@@ -27,7 +27,8 @@ const subjects = {
   report_submit: 'Submit the final placement report',
   report_review: 'Review the final report and accepted amount',
   report_revise: 'Revise the placement report',
-  publication_submit: 'Submit the publication link before the booking ends'
+  publication_submit: 'Submit publication evidence before the booking ends',
+  settlement_appeal: 'Review the placement decision'
 };
 
 // Take only task keys, never a batch of potentially stale addresses. The
@@ -66,12 +67,24 @@ async function sendReminder(task) {
     ON CONFLICT (request_id, user_id, action, revision, due_on) DO UPDATE SET retry_at = excluded.retry_at
       WHERE m.sent_at IS NULL AND m.retry_at <= now()
     RETURNING retry_at::text AS lease
-  ) SELECT next.email, next.booking_id, next.role, claimed.lease FROM next CROSS JOIN claimed`, key);
+  ) SELECT next.email, next.booking_id, next.role, next.proof_window, claimed.lease FROM next CROSS JOIN claimed`, key);
   if (!row) return;
-  const link = row.booking_id ? 'bookings/' + row.booking_id :
+  let link = row.booking_id ? 'bookings/' + row.booking_id :
     (row.role === 'advertiser' ? 'requests-sent/' : 'requests/') + task.request_id;
+  let timing;
+  if (task.action === 'settlement_appeal') {
+    link += '/settlement';
+    timing = 'An appeal is optional. Last day to appeal: ' + task.due + ' UTC.';
+  } else if (row.proof_window) {
+    link += '/publication';
+    const { on_time_by, submit_until } = row.proof_window;
+    if (task.due === on_time_by) {
+      timing = 'For the on-time measure, submit evidence by the end of ' + on_time_by + ' UTC. Only the accepted version counts.';
+      if (submit_until !== on_time_by) timing += ' Last day to submit: ' + submit_until + ' UTC.';
+    }
+  }
   try {
-    await mail.deadline(row.email, subjects[task.action], task.due, link, key);
+    await mail.deadline(row.email, subjects[task.action], task.due, link, key, timing);
   } catch {
     logger.warn('Placement deadline email unavailable', { requestId: task.request_id });
     return;

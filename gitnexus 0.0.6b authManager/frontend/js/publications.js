@@ -1,3 +1,4 @@
+import { proofWindow } from './proofWindow.js';
 import { element } from './listing.js';
 import { field, timestamp, appendDecision, reviewPanel } from './bookingReview.js';
 
@@ -11,7 +12,7 @@ function guidance(result) {
   const publisher = result.role === 'publisher';
   const hints = {
     awaiting_ad: 'The publisher must approve an ad in Ad creative before the booking starts.',
-    scheduled: 'The publisher can send a link from ' + result.start_date + ' through ' + result.end_date + ' (UTC).',
+    scheduled: 'The publisher can send evidence once placement starts.',
     ready: publisher ? 'Publish the approved ad on your platform, then share a direct link to the post.'
       : 'Waiting for the publisher to send a link to the live ad.',
     submitted: publisher ? 'The advertiser will review your link.'
@@ -105,6 +106,9 @@ function render(content, result, send) {
   } else if (current && result.publication_status === 'unavailable' && result.settlement_status !== 'open') {
     content.append(element('p', 'Read-only history · See Settlement and disputes for the decision.'));
   } else content.append(element('p', guidance(result)));
+  if (!current && ['scheduled', 'ready'].includes(result.publication_status)) {
+    content.append(element('p', proofWindow(result.start_date, result.end_date), 'proof-window'));
+  }
   if (current) content.append(submission(current, result));
   if (result.role === 'publisher' && ['ready', 'changes_requested'].includes(result.publication_status)) {
     content.append(linkForm(result, send));
