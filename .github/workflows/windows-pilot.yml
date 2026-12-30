@@ -1,0 +1,60 @@
+name: Windows pilot
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pilot:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Проверка AdNexus/gitnexus 0.0.6b authManager
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '55439'
+      DB_USER: postgres
+      DB_SSL: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Проверка AdNexus
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm.cmd ci
+      - run: npx.cmd playwright install chromium
+      - name: Start an isolated PostgreSQL 17 cluster
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $bin = Join-Path $env:ProgramFiles 'PostgreSQL\17\bin'
+          if (!(Test-Path "$bin\initdb.exe")) { throw "PostgreSQL 17 is required" }
+          $env:PATH = "$bin;$env:PATH"
+          $bin >> $env:GITHUB_PATH
+          $data = Join-Path $env:RUNNER_TEMP 'pilot-pg'
+          $password = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+          Write-Host "::add-mask::$password"
+          "DB_PASSWORD=$password" >> $env:GITHUB_ENV
+          $file = Join-Path $env:RUNNER_TEMP 'pilot-initial-password'
+          Set-Content -LiteralPath $file -Value $password -Encoding ascii
+          try {
+            initdb -D $data -U postgres --auth=scram-sha-256 "--pwfile=$file" -E UTF8 --locale=C
+          } finally {
+            Remove-Item -LiteralPath $file
+          }
+          pg_ctl -D $data -l "$env:RUNNER_TEMP\pilot-pg.log" -o "-h 127.0.0.1 -p $env:DB_PORT" -w start
+          node --version
+          pg_restore --version
+          Get-TimeZone
+      - run: npm.cmd run test:pilot
+      - name: Stop the temporary database
+        if: always()
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP 'pilot-pg'
+          if (Test-Path "$data\postmaster.pid") { pg_ctl -D $data -m fast -w stop }

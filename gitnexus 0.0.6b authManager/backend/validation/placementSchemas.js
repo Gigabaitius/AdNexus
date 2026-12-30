@@ -30,13 +30,28 @@ exports.draft = Joi.object({
 });
 
 exports.draftId = Joi.object({ draftId: id });
+exports.availability = Joi.object({
+  platforms: Joi.array().items(id).min(1).max(20).unique().required(),
+  draft_version: id.optional()
+});
 exports.edit = exports.draft.keys({ draft_version: id });
+const selectionRevision = Joi.number().integer().min(0).max(2147483647).strict();
+exports.selection = Joi.object({
+  revision: selectionRevision.required(),
+  add: Joi.array().min(1).max(20).unique('id').items(Joi.object({
+    id: id.strict(), platform_version: id.strict(), format: Joi.string().valid(...formats).required()
+  }).prefs({stripUnknown:false})),
+  remove: id.strict().optional()
+}).xor('add','remove').prefs({stripUnknown:false});
+exports.createDraft = exports.draft.keys({ selection: exports.selection.extract('add') });
 exports.send = Joi.object({
+  selection_revision: selectionRevision,
   object_version: id,
   draft_version: id.optional().default(1),
   campaignId: id,
   platforms: Joi.array().items(Joi.object({
     id,
+    platform_version: id.optional().default(1),
     format: Joi.string().valid(...formats).required(),
     model: Joi.string().valid('cpm', 'cpc', 'cpa', 'flat_rate', 'hybrid').required(),
     rate: money.required(),
@@ -62,7 +77,7 @@ exports.results = Joi.object({
 exports.tasks = Joi.object({
   page,
   role: Joi.string().valid('advertiser', 'publisher'),
-  stage: Joi.string().valid('request', 'terms', 'change', 'creative', 'publication', 'report')
+  stage: Joi.string().valid('request', 'terms', 'change', 'creative', 'publication', 'report', 'settlement')
 });
 
 exports.bookingList = Joi.object({
@@ -95,6 +110,7 @@ const { plain } = require('./contentFields');
 exports.discuss = Joi.object({ client_id: Joi.string().uuid().required(), body: plain(1500).required() });
 exports.closeNegotiation = Joi.object({ proposal_id: id.allow(null), reason: plain(500).required() });
 exports.propose = Joi.object({
+  platform_version: id.optional().default(1),
   position_name: plain(180).default('Standard placement for the selected format'),
   response_days: Joi.number().integer().min(1).max(30).default(3),
   correction_days: Joi.number().integer().min(1).max(30).default(3),
@@ -102,6 +118,10 @@ exports.propose = Joi.object({
   material_days: Joi.number().integer().min(1).max(90).default(1),
   allow_reference: Joi.boolean().strict().default(false),
   proof_method: plain(300).default('Direct public link to the placement'),
+  acceptance_basis: Joi.string().valid('placement','volume').default('placement'),
+  measurement_source: Joi.when('acceptance_basis', {
+    is: 'volume', then: plain(200).required(), otherwise: plain(200).default('Publisher declaration')
+  }),
   acceptance: plain(500).default('Approved ad at the agreed position for the entire booked period'),
   valid_until: date.optional(),
   previous_id: id.allow(null),
@@ -123,6 +143,7 @@ exports.calendar = exports.month.keys({
 exports.block = Joi.object({ day: date, blocked: Joi.boolean().strict().required() });
 exports.decision = Joi.object({ status: Joi.string().valid('accepted', 'declined').required() });
 exports.inbox = Joi.object({
+  material_days: Joi.number().integer().min(1).max(90),
   id: id.optional(),
   box: Joi.string().valid('incoming', 'sent').required(),
   page

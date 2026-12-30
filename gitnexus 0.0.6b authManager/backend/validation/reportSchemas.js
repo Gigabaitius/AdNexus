@@ -15,4 +15,14 @@ exports.submit = Joi.object({
   note: plain(500).allow('').default('')
 });
 
-exports.review = review;
+exports.review = review.keys({
+  acceptance: Joi.when('decision', {
+    is:'confirmed',
+    then:Joi.object({
+      reviewed:Joi.boolean().strict().valid(true).required(),
+      amount:Joi.number().strict().precision(2).positive().max(99999999.99).required(),
+      event_id:id.strict().allow(null)
+    }).prefs({stripUnknown:false}),
+    otherwise:Joi.forbidden()
+  })
+});

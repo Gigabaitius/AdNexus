@@ -1,6 +1,8 @@
 // Mounted after authentication, before the generic /:id campaign routes.
 const router = require('express').Router();
 const validate = require('../middleware/validate');
+const pilot = require('../middleware/pilot');
+const selection = require('../services/campaign/campaignSelection');
 const schema = require('../validation/placementSchemas');
 const calendar = require('../services/campaign/placementCalendar');
 const calendarIcs = require('../services/campaign/calendarIcs');
@@ -72,9 +74,22 @@ router.get('/drafts/:draftId/results.csv', ...resultFilters, async (req, res) =>
 });
 
 router.get('/drafts', async (req, res) => {
-  res.json({ success: true, data: await placements.listDrafts(req.user.id) });
+  res.set('Cache-Control', 'private, no-store').json({ success: true, data: await placements.listDrafts(req.user.id) });
 });
-router.post('/drafts', validate(schema.draft), async (req, res) => {
+router.get('/drafts/selections', async (req,res) => {
+  const data = await selection.destinations(req.user.id);
+  res.set('Cache-Control', 'private, no-store').json({success:true,data});
+});
+router.post('/drafts/:draftId/selection', validate(schema.draftId, 'params'), validate(schema.selection), async (req,res) => {
+  const data = await selection.change(req.user.id, req.params.draftId, req.body);
+  res.set('Cache-Control', 'private, no-store').json({success:true,data});
+});
+router.post('/drafts/:draftId/availability', validate(schema.draftId, 'params'), validate(schema.availability),
+  async (req, res) => {
+    const data = await placements.preview(req.user.id, req.params.draftId, req.body);
+    res.set('Cache-Control', 'private, no-store').json({ success: true, data });
+  });
+router.post('/drafts', validate(schema.createDraft), async (req, res) => {
   res.status(201).json({ success: true, data: await placements.createDraft(req.user.id, req.body) });
 });
 router.put('/drafts/:draftId', validate(schema.draftId, 'params'), validate(schema.edit), async (req, res) => {
@@ -89,12 +104,12 @@ router.post('/requests/:requestId/close', validate(schema.requestId, 'params'), 
   async (req, res) => {
     res.json({ success: true, data: await negotiation.close(req.user.id, req.params.requestId, req.body) });
   });
-router.post('/requests/:requestId/proposals', validate(schema.requestId, 'params'), validate(schema.propose),
+router.post('/requests/:requestId/proposals', pilot.placement, validate(schema.requestId, 'params'), validate(schema.propose),
   async (req, res) => {
     const data = await bookings.propose(req.user.id, req.params.requestId, req.body);
     res.status(201).json({ success: true, data });
   });
-router.post('/requests/:requestId/book', validate(schema.requestId, 'params'), validate(schema.book),
+router.post('/requests/:requestId/book', pilot.placement, validate(schema.requestId, 'params'), validate(schema.book),
   async (req, res) => {
     const data = await bookings.book(req.user.id, req.params.requestId, req.body.proposal_id);
     res.status(201).json({ success: true, data });
@@ -106,10 +121,10 @@ router.post('/requests/:requestId/withdraw', validate(schema.requestId, 'params'
 router.get('/requests', validate(schema.inbox, 'query'), async (req, res) => {
   res.json({ success: true, ...await placements.list(req.user.id, req.query) });
 });
-router.post('/requests', validate(schema.send), async (req, res) => {
+router.post('/requests', pilot.placement, validate(schema.send), async (req, res) => {
   res.status(201).json({ success: true, data: await placements.send(req.user.id, req.body) });
 });
-router.post('/requests/:requestId', validate(schema.requestId, 'params'), validate(schema.decision),
+router.post('/requests/:requestId', validate(schema.requestId, 'params'), validate(schema.decision), pilot.decision,
   async (req, res) => {
     const data = await placements.decide(req.user.id, req.params.requestId, req.body.status);
     res.json({ success: true, data });

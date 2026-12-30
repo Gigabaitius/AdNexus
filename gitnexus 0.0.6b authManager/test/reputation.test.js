@@ -1,10 +1,13 @@
+const { login } = require('../testing/pilotChecks');
+const { priceApproval } = require('../testing/reports');
 const { before, after, beforeEach, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
-const { marketplace, password } = require('../testing/marketplace');
+const { marketplace, password, day } = require('../testing/marketplace');
 const { approvedBooking, setWindow } = require('../testing/publications');
 const { addResult } = require('../testing/results');
 const { attachPlatforms } = require('../backend/services/campaign/reputation');
+const whileBlocked = require('../testing/whileBlocked');
 const { sweep } = require('../backend/services/campaign/settlement');
 
 let market, api, buyer, host, other, admin;
@@ -12,9 +15,10 @@ before(async () => {
   market = marketplace(await start());
   api = market.api;
   other = await market.member('Other');
-  admin = (await api('users/login', null, { usernameOrEmail: 'DemoAdmin', password })).accessToken;
 });
 beforeEach(async () => {
+  // A slow run can outlast the access token from the first placement.
+  admin = await login(api, 'DemoAdmin');
   buyer = await market.member('Buyer');
   host = await market.member('Host');
 });
@@ -148,8 +152,53 @@ test('UTC deadlines, denominator, delayed materials, interruption and 365-day cu
   await database.run(`INSERT INTO booking_execution_events(booking_id,original_start,original_end,actor_id,kind,note)
     SELECT id,start_date,end_date,$2,'unreachable','Temporary interruption' FROM campaign_platforms WHERE id=$1`,
   [item.id,buyer.id]);
-  assert.deepEqual((await platform(item)).facts,{});
-  assert.deepEqual((await advertiser(item)).facts,{});
+  assert.deepEqual((await platform(item)).facts,{completed:1,completed_total:1,proof:0,proof_total:0,failures:0});
+  assert.deepEqual((await advertiser(item)).facts,{material:0,material_total:1,decision:1,decision_total:2,failures:0});
+});
+
+test('only an actual block at the UTC deadline excuses a missed handoff',async () => {
+  const item = await finish();
+  await setWindow(database,item,-8,-6);
+  await database.run(`INSERT INTO booking_changes
+    (booking_id,author_id,kind,original_start,original_end,created_at,status,decided_at,decided_by)
+    SELECT id,$2,'cancel',start_date,end_date,$3,'withdrawn',$4,$2 FROM campaign_platforms WHERE id=$1`,
+  [item.id,buyer.id,day(-9)+'T23:59:59Z',day(-8)+'T00:00:00Z']);
+  assert.equal((await advertiser(item)).facts.material_total,0);
+  assert.equal((await platform(item)).facts.completed,1);
+  await database.run('UPDATE booking_changes SET decided_at=created_at WHERE booking_id=$1',[item.id]);
+  assert.equal((await advertiser(item)).facts.material_total,1);
+  await database.run("UPDATE booking_creatives SET submitted_at=now()-interval '9 days' WHERE booking_id=$1",[item.id]);
+  assert.equal((await platform(item)).facts.proof_total,1);
+  assert.equal((await platform(item)).facts.proof,0);
+  await database.run(`INSERT INTO platform_access_interruptions(platform_id,lost_on,restored_on)
+    VALUES ($1,$2,$3)`,[item.siteId,day(-8),day(-7)]);
+  assert.equal((await platform(item)).facts.proof_total,0);
+  assert.equal((await advertiser(item)).facts.material,1);
+  await database.run("UPDATE booking_publications SET submitted_at=now()-interval '8 days' WHERE booking_id=$1",[item.id]);
+  assert.equal((await platform(item)).facts.proof,1);
+  assert.equal((await advertiser(item)).facts.decision_total,1);
+});
+
+test('appeal does not turn a response frozen during the first dispute into a missed deadline',async t => {
+  const item = await finish({pending:true});
+  const path = 'campaigns/settlement/';
+  const first = (await api(path+item.id,buyer.token,{action:'open',case_id:null,note:'Check delivery'})).data.id;
+  const rule = (token,case_id) => api(path+'reviews/'+item.id,token,
+    {case_id,outcome:'partial',delivery_basis:{method:'other',source:'Accepted campaign metrics'},amount:20,fault:'advertiser',note:'Late material'});
+  assert.equal((await rule(admin,first)).status,200);
+  const appeal = await api(path+item.id,host.token,{case_id:first,action:'appeal',note:'Please recheck'});
+  const second = await moderator(t,other);
+  await sweep();
+  assert.equal((await rule(second,appeal.data.id)).status,200);
+  const final = await database.get(`SELECT o.final_at=d.ruled_at AS exact FROM reputation_outcomes o
+    JOIN booking_disputes d USING(booking_id) WHERE d.id=$1`,[appeal.data.id]);
+  assert.equal(final.exact,true);
+  await database.run("UPDATE booking_reports SET submitted_at=now()-interval '5 days' WHERE booking_id=$1",[item.id]);
+  await database.run("UPDATE booking_disputes SET opened_at=now()-interval '4 days' WHERE id=$1",[first]);
+  assert.equal((await advertiser(item)).facts.decision_total,0);
+  await database.run("UPDATE booking_disputes SET opened_at=now()-interval '1 day' WHERE id=$1",[first]);
+  assert.equal((await advertiser(item)).facts.decision_total,1);
+  assert.equal((await advertiser(item)).facts.decision,0);
 });
 
 test('open case and preliminary finding do not count, final responsibility counts once even without reviews',async t => {
@@ -178,7 +227,7 @@ test('open case and preliminary finding do not count, final responsibility count
   [item.id,buyer.id]);
   const after = await platform(item);
   assert.equal(after.facts.failures,1);
-  assert.equal(after.facts.proof_total,0);
+  assert.equal(after.facts.proof_total,1);
   assert.equal((await rate(item)).status,404);
 });
 
@@ -198,11 +247,14 @@ test('partial ruling opens reviews only after appeal time, then counts one incom
   assert.equal(opened.status,201);
   const case_id = opened.data.id;
   const ruling = await api(path+'reviews/'+item.id,admin,
-    {case_id,outcome:'partial',amount:15,fault:'publisher',note:'Partial evidence confirmed'});
+    {case_id,outcome:'partial',delivery_basis:{method:'other',source:'Accepted campaign metrics'},amount:15,fault:'publisher',note:'Partial evidence confirmed'});
   assert.equal(ruling.status,200);
   assert.equal((await rate(item)).status,404);
   assert.deepEqual((await platform(item)).facts,{});
   await database.run("UPDATE booking_disputes SET appeal_until=(now() AT TIME ZONE 'UTC')::date-1 WHERE id=$1",[case_id]);
+  const final = await database.get(`SELECT final_at=final_day::timestamp AT TIME ZONE 'UTC' AS midnight
+    FROM reputation_outcomes WHERE booking_id=$1`,[item.id]);
+  assert.equal(final.midnight,true);
   assert.equal((await rate(item)).status,201);
   assert.equal((await rate(item,host,right)).status,201);
   const site = await platform(item);
@@ -212,14 +264,122 @@ test('partial ruling opens reviews only after appeal time, then counts one incom
   assert.equal(site.facts.failures,0);
 });
 
-test('same-day repeat check is independent of booking number and submission order',async () => {
+test('same-day reviews follow final acceptance, even in reverse booking and submission order',async () => {
+  const last = await finish({pending:true});
   const first = await finish();
+  const early = await rate(first);
+  assert.equal(early.data.own.moderation,'normal');
+  const second = await finish();
+  const accepted = await api('campaigns/bookings/'+last.id+'/report/review',buyer.token,
+    {submission_id:last.submission,decision:'confirmed',...priceApproval()});
+  assert.equal(accepted.status,200);
+  const review = (await rate(last)).data.own;
+  assert.equal(review.moderation,'held');
+  const queued = async () => (await api(root+'reviews',admin)).data.find(r=>r.id===review.id);
+  assert.equal(await queued(),undefined);
+  assert.equal((await rate(second,host,right)).data.own.moderation,'normal');
+  assert.equal((await rate(second)).data.own.moderation,'normal');
+  assert.equal((await rate(first,host,right)).data.own.moderation,'normal');
+  assert.equal((await rate(last,host,right)).data.own.moderation,'held');
+  assert.equal((await platform(first)).count,1);
+  assert.equal((await platform(second)).count,1);
+  assert.equal((await platform(last)).count,0);
+  assert.equal((await advertiser(last)).count,2);
+  assert.deepEqual((await queued()).repeat,{placements:3,reversed:0});
+  assert.doesNotMatch(JSON.stringify([await read(last,buyer),await platform(last)]),/reversed|placements|author_id/);
+});
+
+test('a moderator who lost the role while waiting cannot hide a reported review',async t => {
+  const item = await finish();
+  await rate(item);
+  await rate(item,host,right);
+  const review = (await read(item,host)).received;
+  const reported = await act(review,host.token,'reported');
+  const reviewer = await moderator(t,other);
+  const denied = await whileBlocked(database,
+    client=>client.query('SELECT id FROM placement_feedback WHERE id=$1 FOR UPDATE',[review.id]),
+    ()=>act({...review,revision:reported.data.revision},reviewer,'hidden'),
+    client=>client.query('UPDATE users SET is_moderator=0 WHERE id=$1',[other.id]));
+  assert.equal(denied.status,403);
+  const pending = (await api(root+'reviews',admin)).data.find(r=>r.id===review.id);
+  assert.equal(pending.moderation,'reported');
+  assert.deepEqual(pending.history.map(a=>a.action),['reported']);
+  assert.equal((await platform(item)).rating,4);
+});
+
+const reversed = (options={}) => addResult(database,market,host,buyer,
+  {impressions:100,clicks:20,conversions:3},options);
+
+test('a late review cannot use the eligibility seen before a wait on the pair',async () => {
+  const item = await finish();
+  const response = await whileBlocked(database,
+    client=>client.query('SELECT pg_advisory_xact_lock($1::int,$2::int)',[buyer.id,host.id]),
+    ()=>rate(item),
+    client=>client.query("UPDATE booking_reports SET reviewed_at=now()-interval '15 days' WHERE id=$1",[item.submission]));
+  assert.equal(response.status,409);
+  assert.equal((await read(item,buyer)).own,undefined);
+});
+
+for (const age of [6,7]) {
+  test(`same pair with roles reversed and a placement ${age} UTC days earlier`,async t => {
+    const first = await finish();
+    const swap = await reversed();
+    const last = await finish();
+    const timestamp = async (item,offset,time) => {
+      await setWindow(database,item,offset-1);
+      await database.run('UPDATE booking_reports SET reviewed_at=$2 WHERE booking_id=$1',
+        [item.id,day(offset)+'T'+time+'Z']);
+    };
+    await timestamp(first,-age,age===6?'00:00:00':'23:59:59.999999');
+    await timestamp(swap,-1,'12:00:00');
+    await timestamp(last,0,'00:00:00');
+    // Both earlier placements count even if neither partner reviewed them.
+    const expected = age===6?'held':'normal';
+    const reviews = await Promise.all([rate(last),rate(last,host,right)]);
+    for (const review of reviews) assert.equal(review.data.own.moderation,expected);
+    if (age===7) return assert.equal((await platform(last)).rating,4);
+    const id = reviews[0].data.own.id;
+    const queued = async token => (await api(root+'reviews',token)).data.find(r=>r.id===id);
+    const held = await queued(admin);
+    assert.deepEqual(held.repeat,{placements:3,reversed:1});
+    const facts = (await platform(last)).facts;
+    assert.equal((await act(held,admin,'hidden')).status,200);
+    assert.equal((await act((await read(last,buyer)).own,buyer.token,'appeal')).status,200);
+    assert.equal(await queued(admin),undefined);
+    const second = await moderator(t,other);
+    const appeal = await queued(second);
+    assert.deepEqual(appeal.history.map(a=>a.action),['hidden','appeal']);
+    assert.equal((await act(appeal,second,'approved')).status,200);
+    const restored = await platform(last);
+    assert.equal(restored.rating,4);
+    assert.deepEqual(restored.facts,facts);
+    assert.equal((await advertiser(last)).count,0);
+  });
+}
+
+test('simultaneous final decisions use a stable tie break and exclude other formats',async () => {
+  const orders = [await finish(),await finish(),await reversed(),await finish()];
+  const ids = orders.map(o=>o.id);
+  await database.run('UPDATE booking_reports SET reviewed_at=now() WHERE booking_id=ANY($1)',[ids]);
+  await database.run("UPDATE campaign_platforms SET ad_format='banner' WHERE id=$1",[ids[0]]);
+  assert.equal((await rate(orders[3])).data.own.moderation,'held');
+  assert.equal((await rate(orders[2],host,left)).data.own.moderation,'normal');
+  assert.equal((await rate(orders[1])).data.own.moderation,'normal');
+  assert.equal((await rate(orders[0])).data.own.moderation,'normal');
+});
+
+test('acceptance waits for a concurrent decision on another campaign with the same pair',async () => {
   await finish();
-  await finish();
-  const result = await rate(first);
-  assert.equal(result.data.own.moderation,'held');
-  assert.equal((await api(root+'reviews',admin)).data.some(r=>r.id===result.data.own.id),false);
-  await rate(first,host,right);
-  assert.equal((await platform(first)).count,0);
-  assert.equal((await api(root+'reviews',admin)).data.some(r=>r.id===result.data.own.id),true);
+  const prior = await finish({pending:true});
+  const last = await reversed({pending:true});
+  // Pause one acceptance before commit, then confirm in the opposite role.
+  const confirmed = await whileBlocked(database,async client => {
+    await client.query('SELECT pg_advisory_xact_lock($1::int,$2::int)',[buyer.id,host.id]);
+    await client.query(`UPDATE booking_reports SET reviewed_at=clock_timestamp(),status='confirmed',
+      reviewed_by=$2 WHERE id=$1`,[prior.submission,buyer.id]);
+  },()=>api('campaigns/bookings/'+last.id+'/report/review',host.token,
+    {submission_id:last.submission,decision:'confirmed',...priceApproval()}));
+  assert.equal(confirmed.status,200);
+  assert.equal((await rate(last,host,left)).data.own.moderation,'held');
+  assert.equal((await rate(prior)).data.own.moderation,'normal');
 });
