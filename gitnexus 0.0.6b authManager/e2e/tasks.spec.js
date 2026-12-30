@@ -66,9 +66,12 @@ test('direct links lead from initial terms to a booking change and return to cur
   const form = page.locator('#request-list .booking');
   await form.getByLabel('Placement start').fill(day(6));
   await form.getByLabel('Placement end').fill(day(7));
+  await expect(form).toContainText('On-time evidence · ' + day(6) + ' UTC');
+  await expect(form).toContainText('Last day to submit · ' + day(7) + ' UTC');
   await form.getByLabel('Impressions').fill('1000');
   await form.getByRole('button', { name: 'Send offer' }).click();
   await expect(form).toContainText('Your offer');
+  await expect(form.locator('.proof-window').first()).toContainText(day(7) + ' UTC');
   const latest = (await market.api('campaigns/requests?box=incoming', publisher.token)).data[0];
   const booking = await market.api(path + '/book', publisher.token, { proposal_id: latest.proposal.id });
   expect(booking.status).toBe(201);
@@ -93,6 +96,8 @@ test('due today opens the publication form, refresh finds the report and opens t
   await open(page);
   const tasks = page.locator('#task-list');
   await expect(tasks).toContainText('Due today');
+  await expect(tasks).toContainText('Submit publication evidence on ' + day(0) + ' UTC');
+  await expect(tasks).not.toContainText('Last day to submit');
   await link(page, /Send publication link/).click();
   const panel = page.locator('#booking-list .publication');
   await panel.getByLabel('Publication URL').fill('https://example.com/post');
@@ -134,5 +139,29 @@ test('a task beyond the first page opens by ID and completing it restores the la
   await expect(list.locator('li')).toHaveCount(10);
   await expect(list).not.toContainText(oldest.title);
   await expect(list.getByRole('button', { name: 'Previous' })).toHaveCount(0);
+  await fits(page);
+});
+
+test('proof task shows the first-day target and keeps late submission available', async ({page, baseURL}) => {
+  const { market, buyer, publisher } = await prepare(baseURL);
+  const { database } = require('../testing/app');
+  const item = await approvedBooking(market, buyer, publisher, false, { length: 3 });
+  await setWindow(database, item, 0, 2);
+  await login(page, publisher.username);
+  await open(page);
+  const task = link(page, /Send publication link/);
+  await expect(task.locator('time')).toHaveAttribute('datetime', day(0));
+  await expect(task).toContainText('On-time evidence · ' + day(0) + ' UTC');
+  await expect(task).toContainText('Last day to submit · ' + day(2) + ' UTC');
+  await fits(page);
+  await setWindow(database, item, -1, 1);
+  await page.locator('#refresh-tasks').click();
+  await expect(task.locator('time')).toHaveAttribute('datetime', day(1));
+  await expect(task).toContainText('On-time evidence · ' + day(-1) + ' UTC');
+  await task.click();
+  const booking = page.locator('#booking-list');
+  await expect(booking.locator('.obligations .proof-window')).toContainText(day(-1) + ' UTC');
+  await expect(booking.locator('.publication .proof-window')).toContainText(day(1) + ' UTC');
+  await expect(booking.getByLabel('Publication URL')).toBeEditable();
   await fits(page);
 });

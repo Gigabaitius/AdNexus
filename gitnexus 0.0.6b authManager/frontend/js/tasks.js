@@ -1,3 +1,4 @@
+import { proofWindow } from './proofWindow.js';
 import auth from './authManager.js';
 import { element, paginate } from './listing.js';
 
@@ -8,6 +9,11 @@ const labels = {
   terms_review: 'Review proposed terms',
   terms_revise: 'Suggest new dates',
   change_recover: 'Agree on new dates or cancellation',
+  change_cancel_only: 'Review cancellation options',
+  change_access: 'Review booking after loss of platform access',
+  publication_access: 'Review placement after loss of platform access',
+  change_decline: 'Review blocked date change',
+  change_withdraw: 'Review your blocked date change',
   publication_check: 'Recheck live placement',
   publication_respond: 'Respond to placement problem',
   publication_missing: 'Review missing publication evidence',
@@ -22,7 +28,8 @@ const labels = {
   publication_review: 'Review publication',
   report_submit: 'Send performance report',
   report_revise: 'Revise performance report',
-  report_review: 'Review performance report'
+  report_review: 'Review performance report',
+  settlement_appeal: 'Review decision · Appeal optional'
 };
 
 function deadline(date, today) {
@@ -41,13 +48,18 @@ function task(item, today) {
   const link = element('a', null, 'task-link');
   const buyer = item.role === 'advertiser';
   const folder = buyer ? '#requests-sent/' : '#requests/';
-  const stage = ['publication_respond', 'publication_missing', 'publication_check'].includes(item.action) ? 'execution' : item.stage;
+  const stage = item.action === 'publication_access' ? 'settlement' :
+    ['publication_respond', 'publication_missing', 'publication_check'].includes(item.action) ? 'execution' : item.stage;
   link.href = item.booking_id ? '#bookings/' + item.booking_id + '/' + stage : folder + item.request_id;
   const ref = item.booking_id ? 'Booking #' + item.booking_id : 'Request #' + item.request_id;
   const meta = element('span', null, 'task-meta');
   meta.append(element('span', buyer ? 'Advertiser' : 'Publisher', item.role), document.createTextNode(ref));
-  link.append(meta, element('strong', labels[item.action]),
-    element('span', item.title + ' · ' + item.platform_name, 'task-placement'), deadline(item.due_on, today));
+  const placement = element('span', item.title + ' · ' + item.platform_name, 'task-placement');
+  const proof = item.proof_window;
+  const note = proof ? proofWindow(proof.on_time_by, proof.submit_until) :
+    item.action === 'settlement_appeal' ? 'Last day to appeal · ' + item.due_on + ' UTC' : '';
+  if (note) placement.append(element('span', note, 'task-timing'));
+  link.append(meta, element('strong', labels[item.action]), placement, deadline(item.due_on, today));
   entry.append(link);
   return entry;
 }

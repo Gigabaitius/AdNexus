@@ -19,7 +19,8 @@ async function results(userId, campaignId, { from, to, format, sort, page }, all
     ), matched AS (
       SELECT b.id AS booking_id, p.id AS platform_id, p.name AS platform_name, r.ad_format,
         to_char(b.start_date, 'YYYY-MM-DD') AS start_date, to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
-        b.agreed_price::text AS agreed_price, r.currency, r.pricing_model, r.metric, t.volume,
+        b.agreed_price::text AS agreed_price, coalesce(rep.proposed_amount,b.agreed_price)::text AS accepted_amount,
+        r.currency, r.pricing_model, r.metric, t.volume,
         rep.version, rep.impressions, rep.clicks, rep.conversions
       FROM owned c JOIN campaign_platforms b ON b.campaign_id = c.id
       JOIN platforms p ON p.id = b.platform_id

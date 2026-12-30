@@ -56,6 +56,8 @@ test('publisher reports a live link, advertiser requests a correction and confir
   await expect(link).toHaveAttribute('rel', /noopener noreferrer/);
   await expect(publication.locator('.host-warning')).toContainText('posts.example.org');
   await expect(publication).toContainText('First attempt');
+  await expect(publication).toContainText('Not independently verified');
+  await expect(publication).toContainText('Evidence submitted');
   await expect(publication.locator('time')).toContainText('UTC');
   await publication.getByText('Request corrections').click();
   await expect(publication.getByLabel('Advertiser comment')).toBeFocused();

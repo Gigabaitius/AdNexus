@@ -1,7 +1,7 @@
 const nodemailer = require('nodemailer');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 
 function origin() {
   const env = process.env;
@@ -20,17 +20,21 @@ async function send(to, type, token) {
     'If you did not request this, ignore this email.'].join('\n'));
 }
 
-async function deadline(to, subject, due, section) {
-  return deliver(to, subject, [subject, 'Due by the end of ' + due + ' UTC.',
-    origin() + '/pages/account.html#' + section].join('\n'));
+async function deadline(to, subject, due, section, key, timing) {
+  // A retry after an ambiguous SMTP disconnect should carry the same Message-ID.
+  const base = origin();
+  const id = createHash('sha256').update(JSON.stringify([base, to, key])).digest('hex');
+  const messageId = '<' + id + '@' + new URL(base).hostname + '>';
+  return deliver(to, subject, [subject, timing || 'Due by the end of ' + due + ' UTC.',
+    base + '/pages/account.html#' + section].join('\n'), messageId);
 }
 
-async function deliver(to, subject, text) {
+async function deliver(to, subject, text, messageId) {
   const env = process.env;
   const production = env.NODE_ENV === 'production';
   const message = {
     from: env.MAIL_FROM || 'AdNexus <no-reply@localhost>',
-    to: { address: to }, subject: 'AdNexus · ' + subject, text
+    to: { address: to }, subject: 'AdNexus · ' + subject, text, messageId
   };
   if (env.NODE_ENV === 'development' && env.MAIL_MODE === 'file') {
     const folder = path.resolve(__dirname, '../../local-mail');
@@ -50,4 +54,11 @@ async function deliver(to, subject, text) {
   await transport.sendMail(message);
 }
 
-module.exports = { send, deadline };
+function changeCode(to, code) {
+  return deliver(to, 'Confirm your new email address', [
+    'Enter this code in your AdNexus profile within 30 minutes.', '', code, '',
+    'If you did not request this change, ignore this email. Do not share the code.'
+  ].join('\n'));
+}
+
+module.exports = { send, deadline, changeCode };

@@ -10,7 +10,8 @@ async function addResult(db, market, buyer, publisher, counts, options = {}) {
   assert.equal(sent.status, 201, sent.message);
   if (!options.pending) {
     const confirmed = await market.api(url + '/review', buyer.token,
-      { submission_id: sent.data.id, decision: 'confirmed', comment: 'Private review comment' });
+      { submission_id: sent.data.id, decision: 'confirmed', comment: 'Private review comment',
+        acceptance: { amount: 40.25, event_id: null, reviewed: true } });
     assert.equal(confirmed.status, 200);
   }
   return { ...item, submission: sent.data.id };

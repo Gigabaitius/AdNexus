@@ -1,5 +1,6 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const whileBlocked = require('../testing/whileBlocked');
 const { Resolver } = require('node:dns/promises');
 const { start, stop, database } = require('../testing/app');
 const { marketplace, unique, password } = require('../testing/marketplace');
@@ -164,3 +165,30 @@ test('legacy flags and expired ownership do not grant the catalog badge', async 
   assert.equal((await api(path, owner.token)).data.status, 'expired');
   assert.equal((await api(path, owner.token, { method: 'manual' })).data.status, 'pending');
 });
+
+for (const stage of ['listing','proof']) {
+  test('revocation while waiting on a platform prevents approving its '+stage,async () => {
+    const owner = await member('Owner');
+    const site = await makeDraft(owner);
+    const reviewer = await member('Reviewer');
+    await database.run('UPDATE users SET is_moderator=1 WHERE id=$1',[reviewer.id]);
+    const token = (await api('users/login',null,{usernameOrEmail:reviewer.username,password})).accessToken;
+    const platform = 'platforms/'+site.id;
+    const fields = {decision:'approved'};
+    let url = 'platforms/moderation/'+site.id;
+    if (stage==='listing') {
+      assert.equal((await api(platform+'/submit-moderation',owner.token,{})).status,200);
+    } else {
+      const {challenge_id,code} = (await api(platform+'/verify',owner.token,{method:'manual'})).data;
+      assert.equal((await api(platform+'/verify/check',owner.token,{challenge_id})).status,200);
+      Object.assign(fields,{challenge_id,code});
+      url = 'platforms/verification/'+site.id;
+    }
+    const result = await whileBlocked(database,
+      client=>client.query('SELECT id FROM platforms WHERE id=$1 FOR UPDATE',[site.id]),
+      ()=>api(url,token,fields),
+      client=>client.query('UPDATE users SET is_moderator=0 WHERE id=$1',[reviewer.id]));
+    assert.equal(result.status,403);
+    assert.equal((await api(url,admin.token,fields)).status,200);
+  });
+}

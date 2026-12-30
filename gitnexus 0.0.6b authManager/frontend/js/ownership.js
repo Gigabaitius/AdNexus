@@ -61,7 +61,7 @@ export function ownershipPanel(item, refresh) {
         body.append(element('p', 'Add a TXT record to your DNS zone using this name.'),
           element('code', proof.record), element('p', 'TXT value'));
       } else {
-        body.append(element('p', 'Publish this code in the public profile or site description. Keep it visible until review is complete.'));
+        body.append(element('p', 'Publish this code in the public description controlled by the owner. Keep it there until review. Comments and visitor posts do not count.'));
       }
       body.append(element('code', proof.code, 'proof-code'), element('p', expires(proof.expires_at)));
       if (proof.submitted) {
@@ -133,7 +133,15 @@ function proofCard(item, page) {
   const reject = element('button', 'Reject proof', 'secondary');
   const confirm = element('button', 'Verify code', 'primary');
   actions.append(reject, confirm);
-  form.append(codeLabel, noteLabel, status, actions);
+  form.append(codeLabel);
+  const ownerField = element('input');
+  ownerField.type = 'checkbox';
+  if (item.type !== 'website') {
+    const label = element('label', 'I saw the code in the public channel description controlled by the owner');
+    label.prepend(ownerField);
+    form.append(label);
+  }
+  form.append(noteLabel, status, actions);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (form.inert || !event.submitter) return;
@@ -145,7 +153,7 @@ function proofCard(item, page) {
       field.focus();
       return;
     }
-    const data = approving ? { decision: 'approved', code: code.value.trim() } : { decision: 'rejected', notes: note.value.trim() };
+    const data = approving ? { decision: 'approved', code: code.value.trim(), owner_field: ownerField.checked } : { decision: 'rejected', notes: note.value.trim() };
     form.inert = true;
     try {
       await post(base + 'verification/' + item.id, { ...data, challenge_id: item.challenge_id });

@@ -1,3 +1,4 @@
+const { priceApproval } = require('../testing/reports');
 const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -161,7 +162,7 @@ test('first links have a cutoff, timely links and reports can be reviewed and co
   await only(buyer);
   const final = await report(original.id);
   await only(buyer, 'report_review', day(3));
-  await write(buyer, path + '/report/review', { submission_id: final.id, decision: 'confirmed' });
+  await write(buyer, path + '/report/review', { submission_id: final.id, decision: 'confirmed', ...priceApproval() });
   await only(host);
   await only(buyer);
 });

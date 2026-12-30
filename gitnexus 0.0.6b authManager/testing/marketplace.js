@@ -33,7 +33,7 @@ function marketplace(origin) {
     const { challenge_id, code } = challenge.data;
     const submitted = await api(path + '/check', owner.token, { challenge_id });
     assert.equal(submitted.status, 200, submitted.message);
-    const review = await api('platforms/verification/' + id, moderator, { challenge_id, code, decision: 'approved' });
+    const review = await api('platforms/verification/' + id, moderator, { challenge_id, code, decision: 'approved', owner_field: true });
     assert.equal(review.status, 200, review.message);
   }
 
