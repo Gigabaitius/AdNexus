@@ -71,3 +71,59 @@ test('independent assessment is visible to both participants and leaves the queu
   }
   await fits(page);
 });
+
+test('a publisher provides a new link and the advertiser rechecks before accepting the report',async ({page,baseURL}) => {
+  test.setTimeout(75000);
+  const market = marketplace(baseURL);
+  const db = require('../testing/app').database;
+  const buyer = await market.member('Brand');
+  const owner = await market.member('Host');
+  const item = await require('../testing/reports').confirmedPlacement(db,market,buyer,owner);
+  await setWindow(db,item,-2,0);
+  const url = '/pages/account.html#bookings/'+item.id;
+  const panel = page.locator('#booking-list .execution');
+  const replacement = 'https://example.com/new-post/'+item.id;
+  async function open(user) {
+    await login(page,user.username);
+    await expect(page.locator('#username')).toHaveText(user.username);
+    await page.goto(url+'/execution');
+  }
+  async function logout() {
+    await menu(page,'Log out');
+    await expect(page).toHaveURL(/index\.html$/);
+  }
+  async function record(kind,note) {
+    await panel.getByRole('combobox',{name:'Action',exact:true}).selectOption(kind);
+    if (kind==='republished') await panel.getByLabel('Replacement publication URL').fill(replacement);
+    await panel.getByLabel('Details or evidence').fill(note);
+    await panel.getByRole('button',{name:'Save update'}).click();
+    await expect(panel.locator('.execution-entry').first()).toContainText(note);
+  }
+  await open(buyer);
+  await record('removed','Original post was removed');
+  await logout();
+  await open(owner);
+  await record('republished','Reposted on the same channel');
+  await logout();
+  await open(buyer);
+  await expect(panel).toContainText(replacement);
+  await record('live_again','Post visible at this check');
+  await expect(panel.locator('.execution-entry')).toHaveCount(3);
+  await fits(page);
+  await setWindow(db,item,-3,-1);
+  const reportPath = 'campaigns/bookings/'+item.id+'/report';
+  const submitted = await market.api(reportPath,owner.token,{publication_id:item.publicationId,previous_id:null,
+    impressions:300,clicks:6,conversions:2,source:'Daily stats',proposed_amount:25,note:'Time offline excluded'});
+  expect(submitted.status).toBe(201);
+  await page.goto(url+'/report');
+  const report = page.locator('#booking-list .report');
+  await expect(report).toContainText('Removal reported');
+  await expect(report).toContainText(replacement);
+  await expect(report).toContainText('Visible again at check');
+  await report.getByLabel('Advertiser comment').fill('Agreed amount reflects reduced delivery');
+  await report.getByLabel('I reviewed the evidence').check();
+  await report.getByRole('button',{name:'Confirm report'}).click();
+  await expect(page.locator('#booking-list')).toContainText('Remaining budget 75.00 EUR');
+  await expect(report).toContainText('Amount explicitly accepted');
+  await fits(page);
+});

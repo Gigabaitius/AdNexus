@@ -36,6 +36,7 @@ const platformRoutes = require('./routes/platformRoutes');
 
 // Создание экземпляра Express-приложения
 const app = express();
+app.use(require('./middleware/pilot').network);
 const PORT = process.env.PORT || 3000;
 
 /** Настройка middleware

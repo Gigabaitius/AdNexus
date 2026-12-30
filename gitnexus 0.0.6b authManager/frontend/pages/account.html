@@ -60,6 +60,7 @@
               <option value="creative">Ad creatives</option>
               <option value="publication">Publications</option>
               <option value="report">Reports</option>
+              <option value="settlement">Appeals</option>
             </select>
           </div>
           <p id="task-status" role="status"></p>
@@ -75,6 +76,14 @@
             </div>
             <p id="email-help">Check your inbox. Verify your email before submitting a platform or sending a placement request.</p>
             <p id="email-result" role="status"></p>
+          </div>
+          <div class="first-order" id="first-order" hidden>
+            <h3>What would you like to do?</h3>
+            <p>Use this account for either task. You can switch at any time.</p>
+            <div class="row">
+              <a href="#campaigns">Place an ad</a>
+              <a href="#platforms">Offer a platform</a>
+            </div>
           </div>
           <form id="profile-form" method="post">
             <div class="fields">
@@ -100,6 +109,22 @@
               <button class="primary" type="submit">Save changes</button>
             </div>
           </form>
+          <details id="email-settings">
+            <summary>Change email</summary>
+            <p>Your current address stays active until you confirm the new one. Confirmation signs you out on all devices.</p>
+            <form method="post" id="change-email">
+              <div class="fields">
+                <label>New email address<input type="email" name="email" autocomplete="email" maxlength="255" required></label>
+                <label>Password for email change<input type="password" name="currentPassword" autocomplete="current-password" required></label>
+                <label hidden>Confirmation code<input name="code" autocomplete="one-time-code" maxlength="16" minlength="16" required disabled></label>
+              </div>
+              <div class="actions">
+                <button class="secondary" type="button" id="email-switch">I have a code</button>
+                <button class="primary" type="submit">Send code</button>
+              </div>
+              <p role="status" id="change-email-result"></p>
+            </form>
+          </details>
           <details id="password-settings">
             <summary>Change password</summary>
             <p>Use at least 8 characters with uppercase and lowercase letters, a number and a symbol (@$!%*?&amp;). You will be signed out on all devices.</p>
@@ -118,6 +143,7 @@
         </section>
         <section id="platforms" class="view" hidden>
           <div class="row"><h2>My platforms</h2><button class="primary" id="add-platform">+ Add platform</button></div>
+          <p class="notes" id="platform-capacity"></p>
           <p role="status" id="platform-status"></p>
           <div id="owner-list"></div>
           <form id="platform-form" method="post" hidden>
@@ -169,6 +195,7 @@
           <div class="row"><h2>Campaigns</h2><button class="secondary" id="new-campaign" hidden>+ New campaign</button></div>
           <p>Plan a campaign and ask publishers about placement. No funds are reserved.</p>
           <p role="status" id="campaign-status"></p>
+          <button type="button" class="secondary" id="retry-campaigns" hidden>Reload campaigns</button>
           <form id="campaign-form" method="post" hidden>
             <div class="fields">
               <label class="wide">Campaign name<input name="title" minlength="3" maxlength="100" required placeholder="Spring collection"></label>
@@ -210,7 +237,7 @@
                   <label>Advertiser or client name<input name="principal" maxlength="150" required></label>
                   <label class="wide"><span id="evidence-label"></span><textarea name="evidence" maxlength="2000" aria-describedby="object-help"></textarea></label>
                 </div>
-                <p id="object-help">For moderators only. Provide a verifiable authorization reference or a contact at the company. Do not include passwords or identity documents.</p>
+                <p id="object-help">For independent review only. In this pilot use fictional references. Do not enter real contacts, passwords or identity documents.</p>
                 <div class="listing-actions"><button class="primary">Submit object for review</button></div>
               </form>
               <p role="status" id="object-status"></p>
@@ -247,11 +274,12 @@
           </div>
           <div class="row selection-title"><h3>Selected platforms</h3><a href="index.html#catalog">Browse catalog</a></div>
           <form id="placement-form" method="post">
+            <p id="selection-guide" class="notes"></p>
             <div id="chosen"></div>
             <div id="send-panel" hidden>
               <label>Message to publishers (optional)<textarea name="message" rows="2" maxlength="1000"></textarea></label>
               <p>Each publisher receives your username, campaign name, brief, reviewed object, destination, objective, dates, terms and message. Your total budget stays private.</p>
-              <div class="actions"><button id="send" class="primary">Send requests</button></div>
+              <div class="actions"><button type="button" class="secondary" id="recheck-dates">Refresh dates and rates</button><button id="send" class="primary" disabled>Send requests</button></div>
             </div>
           </form>
           <p id="send-status" role="status"></p>
@@ -327,6 +355,22 @@
           <p>Changes take effect when the other party approves. All dates are in UTC.</p>
           <a id="back-to-calendar" href="#calendar" hidden>← Back to calendar</a>
           <a id="all-bookings" href="#bookings" hidden>← All bookings</a>
+          <details id="reliability-history" class="reputation">
+            <summary>My reliability history</summary>
+            <div class="row">
+              <label>Reliability history by role
+                <select id="reliability-role">
+                  <option value="">All roles</option>
+                  <option value="advertiser">As advertiser</option>
+                  <option value="publisher">As publisher</option>
+                </select>
+              </label>
+              <button type="button" class="secondary" id="reliability-refresh">Refresh history</button>
+            </div>
+            <p id="reliability-period"></p>
+            <div id="reliability-list"></div>
+            <p id="reliability-status" role="status"></p>
+          </details>
           <details id="booking-search">
             <summary>Filter bookings</summary>
             <form id="booking-filters">
@@ -382,7 +426,24 @@
           <h3 class="proof-title">Advertising objects</h3>
           <p>Check the destination in an isolated browser. Do not sign in or download anything. Confirm client authority independently.</p>
           <p role="status" id="object-review-status"></p><div id="object-queue"></div>
+          <h3 class="proof-title">Reported advertising pages</h3>
+          <p>Check the exact address and offer in isolation. Leave the report open if the page is temporarily unavailable.</p>
+          <p role="status" id="page-review-status"></p><div id="page-review-queue"></div>
+          <div id="assignment-queue" hidden>
+            <h3 class="proof-title">Disputes needing attention</h3>
+            <p>Cases you participate in are excluded. An overdue case may also be waiting for a reviewer.</p>
+            <label>Filter dispute assignments
+              <select>
+                <option value="all">All flagged cases</option>
+                <option value="unassigned">Without an active reviewer</option>
+                <option value="overdue">Overdue</option>
+              </select>
+            </label>
+            <p role="status" tabindex="-1"></p>
+            <div class="assignment-list"></div>
+          </div>
           <h3 class="proof-title">Settlement disputes</h3>
+          <p role="status" id="dispute-update"></p>
           <div id="dispute-queue"></div>
           <h3 class="proof-title">Placement reviews</h3>
           <div id="feedback-queue"></div>

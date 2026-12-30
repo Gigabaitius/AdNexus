@@ -108,7 +108,7 @@ test('publisher withdraws then repeats cancellation and buyer sees the released 
   await expect(card).toContainText('Cancellation withdrawn');
   await fits(page);
   await section(page, 'Campaigns');
-  await expect(page.locator('#campaign-brief')).toContainText('Booked 0.00 EUR · Remaining 100.00 EUR');
+  await expect(page.locator('#campaign-brief')).toContainText('Accepted 0.00 EUR · Reserved 0.00 EUR · Remaining 100.00 EUR');
   await section(page, 'Requests');
   await page.getByRole('button', { name: 'Sent', exact: true }).click();
   await expect(page.locator('#request-list article')).toContainText('Booking cancelled. Dates released.');

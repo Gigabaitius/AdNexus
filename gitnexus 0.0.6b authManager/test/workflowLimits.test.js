@@ -116,10 +116,12 @@ test('report cannot inflate its agreed value, overflow counts or invert the conv
   assert.equal((await send({},buyer)).status,403);
   assert.equal((await send({proposed_amount:40.26})).status,409);
   assert.equal((await send({proposed_amount:40.24,note:'  '})).status,409);
-  const sent = await send({proposed_amount:40.24,note:'One cent discount'});
+  assert.equal((await send({proposed_amount:40.24,note:'One cent discount'})).status,409);
+  const sent = await send({proposed_amount:40.24,note:'One cent discount',source:'Agreed correction'});
   assert.equal(sent.status,201);
   assert.equal((await send({})).status,409);
-  const accept = user => api(path+'/review',user.token,{submission_id:sent.data.id,decision:'confirmed'});
+  const accept = user => api(path+'/review',user.token,{submission_id:sent.data.id,decision:'confirmed',
+    comment:'Agreed reduction for shortfall', acceptance:{amount:40.24,event_id:null,reviewed:true}});
   assert.equal((await accept(owner)).status,403);
   assert.equal((await accept(buyer)).status,200);
   assert.equal((await accept(buyer)).status,409);
@@ -211,4 +213,79 @@ test('two submissions at the 20-listing limit commit one complete batch and one 
   const notices = await database.all("SELECT id FROM notifications WHERE type='placement_requested' AND message LIKE $1",
     [saved.title+'%']);
   assert.equal(notices.length,20);
+});
+
+async function createDraftSite(member) {
+  const name = unique('Gazette');
+  return api('platforms',member.token,{name,type:'website',url:'https://example.com/'+name,
+    pricing_model:'cpm',pricing:{cpm:10},currency:'EUR',audience_size:2000,
+    ad_formats:{supports_native:true,supports_banner:true}});
+}
+
+test('removing a draft at the pilot limit releases exactly one place across concurrent tabs',async () => {
+  const member = await market.member('News');
+  const drafts = [];
+  for (let i=0;i<3;i++) {
+    const next = await createDraftSite(member);
+    assert.equal(next.status,201);
+    drafts.push(next.data.id);
+  }
+  assert.equal((await createDraftSite(member)).status,400);
+  const remove = token => api('platforms/'+drafts[0],token,undefined,'DELETE');
+  assert.equal((await remove(buyer.token)).status,404);
+  assert.equal((await remove(member.token)).status,200);
+  const both = await Promise.all([createDraftSite(member),createDraftSite(member)]);
+  assert.deepEqual(both.map(r=>r.status).sort(),[201,400]);
+  assert.equal((await api('platforms',member.token)).data.length,3);
+  assert.equal((await database.get('SELECT count(*)::int AS n FROM platforms WHERE user_id=$1',[member.id])).n,4);
+});
+
+test('the discard action requires the latest draft and stops once moderation starts',async () => {
+  const author = await market.member('Gazette');
+  const draft = (await createDraftSite(author)).data;
+  const path = 'platforms/'+draft.id;
+  const read = async () => (await api('platforms',author.token)).data[0];
+  const discard = (revision,token=author.token) => api(path+'/draft',token,{revision},'DELETE');
+  const first = (await read()).draft_revision;
+  assert.ok(first);
+  assert.equal((await discard(first,buyer.token)).status,404);
+  assert.equal((await discard(undefined)).status,400);
+  assert.equal((await api(path,author.token,{audience_size:8200},'PUT')).status,200);
+  assert.equal((await discard(first)).status,400);
+  const updated = (await read()).draft_revision;
+  assert.notEqual(updated,first);
+  assert.equal((await api(path+'/submit-moderation',author.token,{})).status,200);
+  assert.equal((await discard(updated)).status,400);
+  assert.equal((await read()).id,draft.id);
+  const another = (await createDraftSite(author)).data;
+  const current = await read();
+  assert.equal(current.id,another.id);
+  const replies = await Promise.all([discardCurrent(),discardCurrent()]);
+  function discardCurrent() {
+    return api('platforms/'+current.id+'/draft',author.token,{revision:current.draft_revision},'DELETE');
+  }
+  assert.deepEqual(replies.map(r=>r.status).sort(),[200,404]);
+});
+
+test('the private platform limit counts all drafts regardless of search and page size',async () => {
+  const member = await market.member('Gazette');
+  const path = 'users/'+member.id+'/subscription/features';
+  const empty = await api(path,member.token);
+  assert.equal(empty.status,200);
+  assert.equal(empty.platforms_limit,3);
+  assert.equal(empty.platforms_used,0);
+  assert.equal((await api(path,buyer.token)).status,403);
+  assert.equal((await api(path)).status,401);
+  assert.equal((await api(path.replace(member.id,member.id+'x'),member.token)).status,400);
+  for (let i=1;i<=3;i++) {
+    assert.equal((await createDraftSite(member)).status,201);
+    const info = await api(path,member.token);
+    const list = await api('platforms?limit=1&search=nonexistent',member.token);
+    assert.equal(list.data.length,0);
+    assert.equal(info.platforms_used,i);
+    assert.equal(info.platforms_remaining,3-i);
+    assert.equal(list.capacity.platforms_limit,info.platforms_limit);
+    assert.equal(list.capacity.platforms_used,i);
+    assert.equal(list.capacity.platforms_remaining,3-i);
+  }
 });

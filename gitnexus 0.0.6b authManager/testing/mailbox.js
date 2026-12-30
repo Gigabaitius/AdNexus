@@ -23,7 +23,14 @@ async function start() {
           const body = message.split('\n\n').slice(1).join('\n\n');
           const text = /encoding: base64/i.test(message) ? Buffer.from(body, 'base64').toString()
             : body.replace(/=\n/g, '').replace(/=3D/g, '=');
-          letters.push({ to, text });
+          const messageId = message.match(/^Message-ID:\s*(<[^>]+>)/im)?.[1];
+          if (module.exports.disconnectOnce) {
+            module.exports.disconnectOnce = false;
+            module.exports.interruptedId = messageId;
+            socket.destroy();
+            return;
+          }
+          letters.push({ to, text, messageId });
           data = null;
           reply('250 accepted');
         } else if (line.startsWith('RCPT TO:')) {

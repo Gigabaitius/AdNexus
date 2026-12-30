@@ -51,7 +51,7 @@ export function listing(item) {
   const size = item.metrics?.audience_size ?? item.audience?.size ?? item.audience_size;
   const summary = [item.type.replaceAll('_', ' '), 'Audience ' + Number(size || 0).toLocaleString(), rate(item.pricing || item)];
   card.append(element('p', summary.filter(Boolean).join('  ·  '), 'metrics'));
-  if (item.verification_status === 'verified') card.append(element('p', '✓ Ownership verified', 'owner-verified'));
+  if (item.verification_status === 'verified') card.append(element('p', '✓ Ownership verified · Access to this platform only', 'owner-verified'));
   if (item.moderation_notes) card.append(element('p', item.moderation_notes, 'notes'));
   return card;
 }
@@ -83,7 +83,7 @@ export function reputationSummary(data, advertiser = false) {
   panel.append(element('summary',subject + ' · ' + rating),
     element('p','Reliability · ' + data.since + ' – ' + data.until + ' UTC','metrics'));
   const stats = advertiser ? [['material','Materials on time'],['decision','Decisions on time']]
-    : [['proof','Publication evidence on time'],['completed','Fulfilled in full']];
+    : [['proof','Publication evidence on time'],['completed','Price accepted in full']];
   for (const [key,label] of stats) {
     const total = data.facts[key + '_total'];
     const fraction = total ? data.facts[key] + ' of ' + total : 'Not enough data';

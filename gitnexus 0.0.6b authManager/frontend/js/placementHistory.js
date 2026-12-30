@@ -39,7 +39,7 @@ function entry(item) {
   return row;
 }
 
-export function historyPanel(requestId, item) {
+export function historyPanel(requestId, item, draft = {}) {
   const panel = element('details', null, 'placement-history');
   const content = element('div');
   const summary = element('summary', 'Negotiation history');
@@ -50,8 +50,16 @@ export function historyPanel(requestId, item) {
       item.message_count++;
       summary.textContent = 'Discussion and negotiation history · ' + item.message_count + ' messages';
       return load();
-    }));
+    }, draft));
+  } else if (draft.text) {
+    const label = element('label', 'Unsent message · Discussion closed');
+    const text = element('textarea');
+    text.readOnly = true;
+    text.value = draft.text;
+    label.append(text);
+    panel.append(label);
   }
+  if (draft.text) panel.open = true;
   panel.append(content);
   let generation = 0;
   async function load(page = 1) {

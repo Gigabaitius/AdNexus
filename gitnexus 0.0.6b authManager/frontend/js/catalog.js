@@ -1,6 +1,7 @@
 import { calendar } from './calendar.js';
 import { listing, reputationSummary, element, button, paginate } from './listing.js';
-import { selected, limit, saveSelection } from './selection.js';
+import auth from './authManager.js';
+import { selected, limit, saveSelection, chosenCampaign, rememberCampaign, changeSelection, choice } from './selection.js';
 
 const byId = id => document.getElementById(id);
 const form = byId('search');
@@ -20,7 +21,7 @@ function details(item) {
     ['Language', item.language?.toUpperCase()],
     ['Ad formats', item.formats.join(', ') || 'Unspecified'],
     ['Audience source', 'Reported by the owner'],
-    ['Verification', item.verification_status?.replaceAll('_', ' ')],
+    ['Platform access', item.verification_status?.replaceAll('_', ' ')],
     ['Availability', item.availability_type],
     ['Advance notice', duration(item.advance_booking_days, 'day')],
     ['Creative review', duration(item.approval_time_hours, 'hour')],
@@ -36,8 +37,37 @@ function details(item) {
   return panel;
 }
 
-export function mountCatalog(user) {
-  const ids = user ? selected(user) : new Set();
+export async function mountCatalog(user) {
+  const picker = byId('catalog-campaign');
+  const notice = byId('destination-status');
+  let ids = new Set();
+  let draft;
+  let writing = false;
+  if (user) {
+    byId('destination-choice').hidden = false;
+    picker.disabled = true;
+    picker.add(new Option('A new campaign', 'new'));
+    try {
+      const {data:drafts} = await auth.fetch('/api/campaigns/drafts/selections');
+      for (const d of drafts) picker.add(new Option(d.title, d.id));
+      const previous = chosenCampaign(user);
+      if (drafts.some(d => String(d.id) === previous)) picker.value = previous;
+      else if (!previous && !selected(user).size && drafts.length === 1) picker.value = drafts[0].id;
+      function choose() {
+        draft = drafts.find(d => d.id === Number(picker.value));
+        ids = draft ? new Set(draft.selection.items.map(i => i.id)) : selected(user);
+        rememberCampaign(user, picker.value);
+        notice.textContent = draft ? 'Changes are saved to this campaign across devices.'
+          : 'Create the campaign to save these platforms across devices. Until then they stay in this tab.';
+        updateSelection();
+      }
+      picker.disabled = false;
+      picker.onchange = choose;
+      choose();
+    } catch (error) {
+      notice.textContent = error.message + ' Reload to choose a campaign.';
+    }
+  }
   let current;
   let filters;
 
@@ -45,10 +75,12 @@ export function mountCatalog(user) {
     byId('selection').hidden = !ids.size;
     byId('selection-count').textContent = ids.size + ' of ' + limit + ' platforms selected';
     for (const action of list.querySelectorAll('[data-select]')) {
-      const added = ids.has(Number(action.dataset.select));
+      const id = Number(action.dataset.select);
+      const added = ids.has(id);
+      const requested = draft?.requested.includes(id);
       action.setAttribute('aria-pressed', String(added));
-      action.textContent = added ? 'Remove from selection' : 'Add to campaign';
-      action.disabled = !added && ids.size >= limit;
+      action.textContent = requested ? 'Already requested' : added ? 'Remove from selection' : 'Add to campaign';
+      action.disabled = writing || picker.disabled || requested || (!added && ids.size >= limit);
     }
   }
 
@@ -61,11 +93,27 @@ export function mountCatalog(user) {
     } else if (!(item.pricing.rate > 0) || !item.formats.length) {
       actions.append(element('span', 'Online requests unavailable', 'badge'));
     } else if (user) {
-      const action = button('', () => {
-        if (ids.has(item.id)) ids.delete(item.id);
-        else ids.add(item.id);
-        saveSelection(user, ids);
+      const action = button('', async () => {
+        if (writing) return;
+        const remove = ids.has(item.id);
+        if (!draft) {
+          if (remove) ids.delete(item.id);
+          else ids.add(item.id);
+          saveSelection(user, ids);
+          return updateSelection();
+        }
+        writing = picker.disabled = byId('selection').inert = true;
         updateSelection();
+        try {
+          await changeSelection(draft, remove ? {remove:item.id} : {add:[choice(item)]});
+          ids = new Set(draft.selection.items.map(i => i.id));
+          notice.textContent = 'Saved to ' + draft.title + '. Review dates and rates before sending.';
+        } catch (error) {
+          notice.textContent = error.message + ' Reload before making other changes.';
+        } finally {
+          writing = picker.disabled = byId('selection').inert = false;
+          updateSelection();
+        }
       }, 'primary');
       action.dataset.select = item.id;
       actions.append(action);

@@ -6,6 +6,7 @@ const { plain } = require('../validation/contentFields');
 const { id } = require('../validation/bookingReviewSchemas');
 const { history, bookingId } = require('../validation/placementSchemas');
 const reputation = require('../services/campaign/reputation');
+const reliability = require('../services/campaign/reliability');
 
 const reviewer = requireRole(['admin','moderator']);
 const params = validate(bookingId,'params');
@@ -20,6 +21,12 @@ const action = (...choices) => validate(Joi.object({
 router.use((req,res,next) => {
   res.set('Cache-Control', 'private, no-store');
   next();
+});
+const filters = Joi.object({
+  role:Joi.string().valid('advertiser','publisher'), id:id.optional(), before:id.optional()
+}).oxor('id','before').prefs({stripUnknown:false});
+router.get('/history', validate(filters,'query'), async (req,res) => {
+  res.json({success:true,...await reliability.history(req.user.id,req.query)});
 });
 router.get('/reviews', reviewer, validate(history,'query'), async (req,res) => {
   res.json({success:true,...await reputation.queue(req.user.id,req.query.page)});

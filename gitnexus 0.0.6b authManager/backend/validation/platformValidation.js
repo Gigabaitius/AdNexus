@@ -369,10 +369,12 @@ const platformValidation = {
   /** Схема валидации для верификации
    * @type {import('joi').ObjectSchema}
    */
+  discardDraft: Joi.object({ revision: Joi.string().max(64).required() }).required(),
   platformId: Joi.object({ id: Joi.number().integer().positive().max(2147483647).required() }),
   verificationPage: Joi.object({ page: Joi.number().integer().positive().max(1000000).default(1) }),
   checkProof: Joi.object({ challenge_id: Joi.string().guid().required() }),
   reviewProof: Joi.object({
+    owner_field: Joi.boolean().strict(),
     challenge_id: Joi.string().guid().required(),
     decision: Joi.string().valid('approved', 'rejected').required(),
     code: Joi.string().trim().max(80).when('decision', { is: 'approved', then: Joi.required() }),
