@@ -1,3 +1,5 @@
+import { incidentHistory } from './delivery.js';
+import { acceptanceTerms, volumeSummary, completionText } from './acceptanceTerms.js';
 import { element } from './listing.js';
 import { field, timestamp, appendDecision, reviewPanel } from './bookingReview.js';
 
@@ -34,15 +36,16 @@ function comparison(plan, stats) {
   const block = element('div', null, 'report-goal');
   const row = element('div', null, 'row');
   const delta = stats.difference;
+  const rate = completionText(stats);
   const difference = delta === 0 ? 'Target met'
     : number(Math.abs(delta)) + (delta > 0 ? ' above target' : ' below target');
   row.append(element('strong', name + ' · ' + number(stats.actual) + ' of ' + number(plan.target)),
-    element('strong', percent(stats.completion), delta >= 0 ? 'met' : 'below'));
+    element('strong', rate, delta >= 0 ? 'met' : 'below'));
   const progress = element('progress');
   progress.max = plan.target;
   progress.value = Math.min(stats.actual, plan.target);
   progress.setAttribute('aria-label', name + ' target');
-  progress.setAttribute('aria-valuetext', percent(stats.completion) + ' · ' + difference);
+  progress.setAttribute('aria-valuetext', rate + ' · ' + difference);
   block.append(row, progress, element('span', difference));
   return block;
 }
@@ -53,7 +56,11 @@ function submission(entry, result) {
   sent.append(element('strong', 'Publisher · Report ' + entry.version), timestamp(entry.submitted_at));
   card.append(sent, figures(entry), element('p','Source · ' + entry.source),
     element('strong', 'Amount for acceptance · ' + Number(entry.proposed_amount ?? result.agreed_price).toFixed(2) + ' ' + result.currency));
-  if (entry.comparison) card.append(comparison(result.plan, entry.comparison));
+  if (entry.acceptance_checked) card.append(element('p','Amount explicitly accepted' +
+    (entry.acceptance_event_id ? ' · Reviewed through event #' + entry.acceptance_event_id : ''),'notes'));
+  if (entry.comparison) {
+    card.append(element('p', volumeSummary(result, entry)), comparison(result.plan, entry.comparison));
+  }
   appendDecision(card, entry);
   return card;
 }
@@ -74,13 +81,22 @@ function reportForm(result, send) {
     conversions.setCustomValidity(conversions.valueAsNumber > clicks.valueAsNumber ? 'Actions cannot exceed clicks.' : '');
   });
   const source = field(form, 'Source of figures', 'input', { maxLength:200, required:true,
-    value: previous?.source || 'Publisher declaration' });
+    value: previous?.source || result.measurement_source || 'Publisher declaration' });
+  if (result.acceptance_basis === 'volume') source.readOnly = true;
   const amount = field(form, 'Amount for acceptance (' + result.currency + ')', 'input',
     { type:'number', step:0.01, min:0.01, max:result.agreed_price, required:true,
       value:previous?.proposed_amount ?? result.agreed_price });
-  form.append(element('p','For partial fulfilment, lower the amount and explain the difference. Approval releases the balance.'));
+  form.append(element('p','For a reduced amount, identify the records or agreement in Source of figures and explain the difference below.'));
   const note = field(form, 'Publisher note (optional)', 'textarea', { rows: 2, maxLength: 500,
     placeholder: 'Required for a reduced amount', value: previous?.note || '' });
+  function checkAmount() {
+    const reduced = amount.valueAsNumber < Number(result.agreed_price);
+    note.required = reduced;
+    source.setCustomValidity(reduced && source.value.trim().toLowerCase() === 'publisher declaration'
+      ? 'Identify the records or agreement supporting the reduced amount.' : '');
+  }
+  form.addEventListener('input',checkAmount);
+  checkAmount();
   const actions = element('div', null, 'listing-actions');
   actions.append(element('button', previous ? 'Resubmit report' : 'Send report', 'primary'));
   form.append(actions);
@@ -110,14 +126,16 @@ function render(content, result, send) {
     confirmed: 'These figures are included in the campaign results. Confirmation does not trigger a payment.',
     unavailable: 'Reporting is unavailable for this booking.'
   };
+  content.append(acceptanceTerms(result));
   if (!plan) content.append(element('p', 'Fixed fee · No volume target'));
   else if (!current) content.append(element('h4',
     'Target · ' + number(plan.target) + ' ' + names[plan.field].toLowerCase(), 'ad-version'));
   content.append(element('p', hints[state]));
   if (current) content.append(submission(current, result));
+  if (result.incident) content.append(incidentHistory(result.incident));
   if (publisher && ['ready', 'changes_requested'].includes(state)) content.append(reportForm(result, send));
 }
 
-export function reportPanel(item, direct, onChange) {
-  return reviewPanel(item, direct, onChange, { kind: 'report', title: 'Performance report', labels, render, submission });
+export function reportPanel(item, direct, onChange, recover) {
+  return reviewPanel(item, direct, onChange, { kind: 'report', title: 'Performance report', labels, render, submission, recover });
 }

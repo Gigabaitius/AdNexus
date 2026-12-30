@@ -1,3 +1,4 @@
+const { priceApproval } = require('../testing/reports');
 const { test, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -26,7 +27,7 @@ const counts = { impressions: 3600, clicks: 90, conversions: 12 };
 const submit = (item, overrides = {}, user = owner) => api(path(item), user.token,
   { publication_id: item.publicationId, previous_id: null, ...counts, ...overrides });
 const decide = (item, id, overrides = {}, user = buyer) => api(path(item) + '/review', user.token,
-  { submission_id: id, decision: 'confirmed', ...overrides });
+  { submission_id: id, decision: 'confirmed', ...(overrides.decision ? {} : priceApproval()), ...overrides });
 const corrections = { decision: 'changes_requested', comment: 'Please include Sunday.' };
 const totals = async item => (await api('campaigns/drafts', buyer.token)).data.find(row => row.id === item.campaignId);
 const stored = item => database.get('SELECT impressions, clicks, conversions FROM campaign_platforms WHERE id = $1', [item.id]);

@@ -1,3 +1,5 @@
+import { periodHint } from './availability.js';
+import { reportPage } from './adPageReviews.js';
 import { objectSummary, objectEditor } from './adObjects.js';
 import { nextStep, closePanel } from './negotiation.js';
 import auth from './authManager.js';
@@ -27,23 +29,81 @@ function fail(id, error) {
   byId(id).scrollIntoView({ block: 'nearest' });
 }
 
-function requestCard(item, incoming, decide, refresh) {
+function requestCard(item, incoming, refresh, isCurrent, draft = {}) {
   const card = element('article', null, 'listing');
   const top = element('div', null, 'row');
-  top.append(element('h3', item.title), element('span', item.status, 'badge ' + item.status));
+  const badge = element('span', item.status, 'badge ' + item.status);
+  top.append(element('h3', item.title), badge);
   card.append(top, element('p', item.platform_name + ' · ' + dates(item), 'metrics'),
     element('p', terms(item)));
-  if (item.ad_object) card.append(objectSummary(item.ad_object));
+  if (item.requested_url && !item.booking_id) card.append(element('p', 'Requested platform · ' + item.requested_url));
+  if (item.ad_object) card.append(objectSummary(item.ad_object, !!item.booking_id));
+  if (incoming && item.can_report_page) card.append(reportPage(item.id, item.ad_object.version, refresh));
   if (incoming) card.append(element('p', 'From ' + item.advertiser), reputationSummary(item.advertiser_reputation,true));
   if (item.description) card.append(element('p', item.description));
   if (item.message) card.append(element('p', item.message, 'notes'));
   card.append(nextStep(item));
   if (item.unavailable_reason) card.append(element('p', item.unavailable_reason, 'notes'));
+  // Only refresh the affected card. A competing decision, or a lost response
+  // after committing, must never cause us to submit the decision a second time.
+  async function decide(row, value) {
+    row.replaceChildren(element('p', 'Checking request…'));
+    let confirmed = false;
+    const valid = () => card.isConnected && isCurrent();
+    function reenter() {
+      const section = incoming ? '#requests/' : '#requests-sent/';
+      sessionStorage.setItem('adnexus.resume', section + item.id);
+      location.replace('login.html');
+    }
+    const path = 'requests/' + item.id;
+    try {
+      if (value === 'withdrawn') await post(path + '/withdraw', {});
+      else await post(path, { status: value });
+      confirmed = true;
+    } catch (error) {
+      if (!valid()) return;
+      if (error.status === 401) return reenter();
+      // Even if the POST response was lost, read the current decision first.
+    }
+    if (valid()) await readStatus();
+
+    async function readStatus() {
+      row.replaceChildren(element('p', 'Checking request…'));
+      const query = new URLSearchParams({box: incoming ? 'incoming' : 'sent', id:item.id});
+      let current;
+      try {
+        const { data } = await auth.fetch(base + 'requests?' + query);
+        current = data[0];
+      } catch (error) {
+        if (!valid()) return;
+        if (error.status === 401) return reenter();
+        badge.textContent = 'Status unknown';
+        badge.className = 'badge';
+        row.replaceChildren(element('p', 'Could not check the current status.', 'error'),
+          button('Retry update', readStatus));
+        return;
+      }
+      if (!valid()) return;
+      if (!current) {
+        card.replaceChildren(element('p','Request not found.'));
+        return;
+      }
+      const updated = requestCard(current, incoming, refresh, isCurrent, draft);
+      card.replaceWith(updated);
+      const pending = current.status === 'pending';
+      const note = pending ? 'No decision recorded. The request is still pending. Try again.' :
+        confirmed && value === current.status ? 'Request ' + value :
+        'The current request status is ' + current.status + '.';
+      status('request-status', note, pending);
+      if (!confirmed) updated.firstElementChild.after(element('p', note, pending ? 'error' : 'notes'));
+    }
+  }
+
   if (!incoming && item.can_withdraw) {
     const row = element('div', null, 'listing-actions');
     const withdraw = button('Withdraw request', () => {
       const cancel = button('Keep request', () => row.replaceChildren(withdraw));
-      const confirm = button('Confirm withdrawal', () => decide(item.id, 'withdrawn'), 'secondary danger');
+      const confirm = button('Confirm withdrawal', () => decide(row, 'withdrawn'), 'secondary danger');
       row.replaceChildren(element('p', 'You cannot resend this request for the same campaign.'), cancel, confirm);
       cancel.focus();
     });
@@ -52,12 +112,12 @@ function requestCard(item, incoming, decide, refresh) {
   }
   if (incoming && item.status === 'pending') {
     const row = element('div', null, 'listing-actions');
-    row.append(button('Decline', () => decide(item.id, 'declined')),
-      button('Accept', () => decide(item.id, 'accepted'), 'primary'));
+    row.append(button('Decline', () => decide(row, 'declined')),
+      button('Accept', () => decide(row, 'accepted'), 'primary'));
     card.append(row);
   }
-  if (item.status === 'accepted' || item.booking_id) card.append(bookingPanel(item, refresh));
-  card.append(historyPanel(item.id, item));
+  if (item.status === 'accepted' || item.booking_id) card.append(bookingPanel(item, refresh, incoming));
+  card.append(historyPanel(item.id, item, draft));
   if (item.can_close) card.append(closePanel(item, refresh));
   return card;
 }
@@ -70,35 +130,27 @@ function setupInbox() {
   let requestId;
   let generation = 0;
 
-  async function load(page = 1, decision) {
+  async function load(page = 1) {
     const version = ++generation;
     const controls = document.querySelectorAll('#requests button');
     for (const control of controls) control.disabled = true;
     for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.box === box));
     status('request-status', 'Loading…');
     try {
-      if (decision) {
-        const path = 'requests/' + decision.id;
-        if (decision.value === 'withdrawn') await post(path + '/withdraw', {});
-        else await post(path, { status: decision.value });
-        if (version !== generation) return;
-        notice = 'Request ' + decision.value;
-      }
       const query = new URLSearchParams({ box, page });
       if (requestId) query.set('id', requestId);
       const result = await auth.fetch(base + 'requests?' + query);
       if (version !== generation) return;
-      const decide = (id, value) => load(page, { id, value });
-      list.replaceChildren(...result.data.map(item => requestCard(item, box === 'incoming', decide, () => {
-        if (version === generation) return load(page);
-      })));
+      const isCurrent = () => version === generation;
+      const refresh = () => { if (isCurrent()) return load(page); };
+      list.replaceChildren(...result.data.map(item => requestCard(item, box === 'incoming', refresh, isCurrent)));
       if (!result.data.length) {
         list.append(element('p', requestId ? 'Request not found.' : 'No ' + box + ' requests yet.', 'empty'));
       }
       if (requestId && result.data[0]?.status === 'accepted' && !result.data[0].proposal) {
         list.querySelector('.booking details').open = true;
       }
-      if (requestId && !decision && !byId('requests').hidden) {
+      if (requestId && !byId('requests').hidden) {
         const heading = list.querySelector('h3');
         if (heading) {
           heading.tabIndex = -1;
@@ -147,11 +199,6 @@ function problem(item, draft, user) {
   if (!draft) return '';
   if (draft.requested.includes(item.id)) return 'Already requested for this campaign.';
   if (item.pricing.currency !== draft.currency) return 'Select a campaign in ' + item.pricing.currency + '.';
-  const first = draft.start_date > item.earliest_start ? draft.start_date : item.earliest_start;
-  const days = (Date.parse(draft.end_date) - Date.parse(first)) / 86400000 + 1;
-  if (item.required_days > Math.min(days, item.maximum_days)) {
-    return 'No full booking period fits. Needs ' + item.required_days + ' days starting on or after ' + first + ' UTC.';
-  }
   if (item.pricing.minimum_budget > Number(draft.budget_total)) return 'Minimum budget is ' + item.pricing.minimum_budget + ' ' + draft.currency;
   return '';
 }
@@ -170,9 +217,41 @@ export function setupCampaigns(user) {
   let catalog = new Map();
   let busy = false;
 
+  let generation = 0;
+  async function checkPeriods(draft, hints, blocked, version) {
+    try {
+      const { data } = await post('drafts/' + draft.id + '/availability', {
+        platforms: [...hints.keys()], draft_version: draft.draft_version
+      });
+      if (version !== generation) return;
+      for (const option of data) {
+        const hint = hints.get(option.id);
+        const reason = option.currency && option.currency !== draft.currency
+          ? 'Currency changed. Refresh the selection.'
+          : option.budget_status === 'insufficient'
+            ? 'Minimum ' + option.minimum_budget + ' ' + option.currency +
+              ' exceeds the budget left after accepted placements. Remove this platform to continue.' : '';
+        const valid = option.slot && !reason;
+        if (!valid) blocked = true;
+        hint.className = valid ? 'notes' : 'issue';
+        hint.textContent = reason || periodHint(option);
+        if (valid && option.budget_status === 'reserved') {
+          hint.textContent += ' The minimum requires releasing another reserve. Negotiations reserve neither dates nor budget.';
+        }
+      }
+      byId('send').disabled = blocked || data.length !== hints.size;
+    } catch (error) {
+      if (version !== generation) return;
+      for (const hint of hints.values()) hint.textContent = 'Could not check dates. Try again.';
+      fail('send-status', error);
+    }
+  }
+
   const current = () => campaigns.find(item => item.id === Number(picker.value));
 
   function render() {
+    const version = ++generation;
+    const hints = new Map();
     const draft = editor.hidden ? current() : null;
     byId('new-campaign').hidden = !editor.hidden;
     byId('cancel-campaign').hidden = !campaigns.length;
@@ -186,9 +265,11 @@ export function setupCampaigns(user) {
       const summary = [draft.objective.replaceAll('_', ' '), draft.budget_total + ' ' + draft.currency, dates(draft)];
       const brief = byId('campaign-brief');
       brief.replaceChildren(element('strong', summary.join(' · ')));
-      const booked = draft.booked_total ?? '0.00';
+      const accepted = draft.accepted_total ?? '0.00';
+      const reserved = draft.reserved_total ?? '0.00';
       const remaining = draft.budget_remaining ?? draft.budget_total;
-      brief.append(element('p', 'Booked ' + booked + ' ' + draft.currency + ' · Remaining ' + remaining + ' ' + draft.currency, 'budget'));
+      brief.append(element('p', 'Accepted ' + accepted + ' ' + draft.currency +
+        ' · Reserved ' + reserved + ' ' + draft.currency + ' · Remaining ' + remaining + ' ' + draft.currency, 'budget'));
       if (draft.settled_at) brief.append(element('strong', 'Campaign closed'));
       if (draft.placements?.length || draft.can_close) brief.append(campaignOutcomes(draft, load));
       if (draft.results) brief.append(campaignResults(draft.results));
@@ -196,7 +277,7 @@ export function setupCampaigns(user) {
       if (draft.expired) brief.append(element('p', 'Campaign dates have passed. Create a new campaign.'));
     }
     chosen.replaceChildren();
-    let blocked = !!draft?.settled_at || !!draft?.expired || draft?.ad_object?.status !== 'approved';
+    let blocked = !!draft?.settled_at || !!draft?.expired || draft?.ad_object?.status !== 'approved' || !!draft?.ad_object?.page_review;
     if (!ids.size) chosen.append(element('p', 'Choose one or more platforms in the catalog.', 'empty'));
     for (const id of ids) {
       const item = catalog.get(id);
@@ -210,7 +291,8 @@ export function setupCampaigns(user) {
       });
       top.append(element('h4', item?.name || 'Platform #' + id), remove);
       card.append(top);
-      if (item) card.append(element('p', terms(item), 'metrics'), reputationSummary(item.reputation));
+      if (item) card.append(element('p', item.url),
+        element('p', 'Verified access applies to this platform only.', 'notes'), element('p', terms(item), 'metrics'), reputationSummary(item.reputation));
       const reason = problem(item, draft, user);
       if (reason) {
         blocked = true;
@@ -223,12 +305,19 @@ export function setupCampaigns(user) {
         formats.set(id, select.value);
         select.addEventListener('change', () => formats.set(id, select.value));
         label.append(select);
+        if (draft && !draft.settled_at && !draft.expired) {
+          const hint = element('p', 'Checking available dates…', 'notes');
+          hint.setAttribute('role', 'status');
+          hints.set(id, hint);
+          card.append(hint);
+        }
         card.append(label);
       }
       chosen.append(card);
     }
     byId('send-panel').hidden = !draft || !!draft.settled_at || !ids.size;
-    byId('send').disabled = blocked || !draft || !ids.size;
+    byId('send').disabled = true;
+    if (hints.size) checkPeriods(draft, hints, blocked, version);
     byId('send').textContent = ids.size === 1 ? 'Send request' : 'Send ' + ids.size + ' requests';
   }
 
@@ -256,6 +345,14 @@ export function setupCampaigns(user) {
       const result = await action();
       status(statusId, result);
     } catch (error) {
+      if (statusId === 'send-status' && error.status === 409) {
+        const draft = current();
+        try {
+          const fresh = (await auth.fetch(base + 'drafts')).data.find(d => d.id === draft.id);
+          if (fresh && fresh.draft_version === draft.draft_version) Object.assign(draft, fresh);
+        } catch { /* Retain the selection and show the original conflict. */ }
+        render();
+      }
       fail(statusId, error);
     } finally {
       panel.inert = false;
@@ -279,6 +376,10 @@ export function setupCampaigns(user) {
     });
   }
 
+  byId('recheck-dates').addEventListener('click', () => {
+    status('send-status');
+    load();
+  });
   editor.addEventListener('input', () => status('campaign-status'));
   picker.addEventListener('change', () => {
     rememberCampaign(user, picker.value);
@@ -330,7 +431,7 @@ export function setupCampaigns(user) {
     if (byId('send').disabled) return;
     const platforms = [...ids].map(id => {
       const { model, rate, currency, period, metric, metricRate } = catalog.get(id).pricing;
-      return { id, format: formats.get(id), model, rate, currency, period, metric, metricRate };
+      return { id, platform_version: catalog.get(id).platform_version, format: formats.get(id), model, rate, currency, period, metric, metricRate };
     });
     run('send-status', async () => {
       const { data } = await post('requests', {

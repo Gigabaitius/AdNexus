@@ -10,7 +10,7 @@ function selection(userId, { month, day, role, platform_id }) {
   const scope = [visible, `NOT ${failed}`, "b.status NOT IN ('cancelled', 'rejected')"];
   if (role) scope.push(role === 'advertiser' ? 'c.user_id = $1' : 'r.recipient_id = $1');
   const participant = scope.join(' AND ');
-  const source = `${tables}
+  const source = `${tables} JOIN booking_settlement s ON s.booking_id=b.id
       LEFT JOIN booking_changes ch ON ch.booking_id = b.id AND ch.status = 'pending' AND (${canChange})
       WHERE ${participant} AND ($2::int IS NULL OR p.id = $2)
         AND b.start_date <= $4::date AND b.end_date >= $3::date`;

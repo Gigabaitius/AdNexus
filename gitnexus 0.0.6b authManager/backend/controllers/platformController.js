@@ -9,7 +9,7 @@ const platformVerificationService = require('../services/platform/platformVerifi
 const PlatformPerformanceModel = require('../models/platform/platformPerformanceModel');
 const calendar = require('../services/platform/calendarService');
 const platformValidation = require('../validation/platformValidation');
-const { ValidationError, NotFoundError, BusinessError } = require('../utils/errors');
+const { ValidationError, NotFoundError, BusinessError, AuthorizationError } = require('../utils/errors');
 const { HTTP_STATUS, PAGINATION } = require('../constants');
 
 class PlatformController {
@@ -137,7 +137,8 @@ class PlatformController {
         success: true,
         data: result.platforms,
         pagination: result.pagination,
-        stats: result.stats
+        stats: result.stats,
+        capacity: result.capacity
       });
     } catch (error) {
       console.error('Get platforms error:', error);
@@ -239,11 +240,19 @@ class PlatformController {
    * DELETE /api/platforms/:id
    */
   static async deletePlatform(req, res) {
+    return PlatformController.remove(req, res, null);
+  }
+
+  static async discardDraft(req, res) {
+    return PlatformController.remove(req, res, req.body.revision);
+  }
+
+  static async remove(req, res, revision) {
     try {
       const platformId = parseInt(req.params.id);
       const userId = req.user.id;
 
-      await platformService.deletePlatform(platformId, userId);
+      await platformService.deletePlatform(platformId, userId, revision);
 
       res.json({
         success: true,
@@ -750,6 +759,10 @@ class PlatformController {
           success: false,
           message: error.message
         });
+      }
+
+      if (error instanceof AuthorizationError) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({ success: false, message: error.message });
       }
 
       console.error('Moderate platform error:', error);

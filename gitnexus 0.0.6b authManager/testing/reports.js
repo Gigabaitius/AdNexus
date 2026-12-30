@@ -15,4 +15,9 @@ async function confirmedPlacement(database, market, buyer, publisher, options = 
   return { ...item, publicationId: sent.data.id };
 }
 
-module.exports = { confirmedPlacement };
+function priceApproval(amount = 40.25, event_id = null) {
+  return { acceptance: { amount, event_id, reviewed: true },
+    comment: 'Verified the placement and agreed to the price despite the shortfall' };
+}
+
+module.exports = { confirmedPlacement, priceApproval };

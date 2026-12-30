@@ -1,7 +1,9 @@
+const { priceApproval } = require('../testing/reports');
 const { before, after, beforeEach, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
 const { marketplace, day, password } = require('../testing/marketplace');
+const whileBlocked = require('../testing/whileBlocked');
 const { reserve } = require('../testing/reservations');
 const { approvedBooking, setWindow } = require('../testing/publications');
 const { sweep } = require('../backend/services/campaign/execution');
@@ -130,6 +132,20 @@ test('one-day ads need no repeat check and a temporary outage leaves a multi-day
   assert.equal(final.check_due, day(0));
   assert.equal((await api(events + item.id, buyer.token, note(final, 'checked'))).status, 201);
   assert.equal((await state(item)).check_due, null);
+  // Finish the placement after a successful retry. The report and handoffs still count.
+  await setWindow(database,item,-5,-1);
+  const path = base + item.id;
+  const [post] = (await api(path+'/publication',buyer.token)).data;
+  const report = await api(path+'/report',host.token,{publication_id:post.id,previous_id:null,
+    impressions:300,clicks:20,conversions:2,source:'Publisher analytics'});
+  assert.equal(report.status,201);
+  assert.equal((await api(path+'/report/review',buyer.token,{submission_id:report.data.id,decision:'confirmed',...priceApproval()})).status,200);
+  await database.run("UPDATE booking_creatives SET submitted_at=now()-interval '6 days' WHERE booking_id=$1",[item.id]);
+  await database.run(`UPDATE booking_publications SET submitted_at=now()-interval '5 days',
+    reviewed_at=now()-interval '4 days' WHERE booking_id=$1`,[item.id]);
+  const facts = await database.get(`SELECT fulfilled,on_time_material,on_time_proof,decision_count::int
+    FROM placement_facts WHERE booking_id=$1`,[item.id]);
+  assert.deepEqual(facts,{fulfilled:true,on_time_material:true,on_time_proof:true,decision_count:1});
 });
 
 test('early removal preserves evidence, prevents stale responses and reaches an independent reviewer', async () => {
@@ -187,4 +203,26 @@ test('both parties can resolve a reported problem without losing the response or
   const eventsAfter = await state(item);
   assert.deepEqual(eventsAfter.data.map(e => e.kind), ['resolved', 'reply', 'issue']);
   assert.ok(eventsAfter.data.every(e => e.publication_id === eventsAfter.publication_id));
+});
+
+test('a reviewer losing the role while waiting cannot conclude an escalation', async () => {
+  const item = await live(0, 3);
+  const reviewer = await market.member('Reviewer');
+  await database.run('UPDATE users SET is_moderator=1 WHERE id=$1', [reviewer.id]);
+  const token = (await api('users/login', null, { usernameOrEmail:reviewer.username, password })).accessToken;
+  const path = events + item.id;
+  const review = events + 'reviews/' + item.id;
+  for (const kind of ['issue','escalated']) {
+    assert.equal((await api(path, buyer.token, note(await state(item),kind))).status,201);
+  }
+  const input = note(await api(review,token),'assessment');
+  const response = await whileBlocked(database,
+    client => client.query('SELECT id FROM campaign_platforms WHERE id=$1 FOR UPDATE',[item.id]),
+    () => api(review,token,input),
+    client => client.query('UPDATE users SET is_moderator=0 WHERE id=$1',[reviewer.id]));
+  assert.equal(response.status,403);
+  const current = await api(review,moderator);
+  assert.deepEqual(current.data.map(e=>e.kind),['escalated','issue']);
+  assert.equal((await api(review,moderator,input)).status,201);
+  assert.equal((await api(review,moderator,input)).status,404);
 });

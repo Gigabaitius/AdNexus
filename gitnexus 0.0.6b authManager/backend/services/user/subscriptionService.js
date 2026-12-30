@@ -4,9 +4,15 @@
  */
 
 const UserFinanceModel = require('../../models/user/userFinanceModel');
+const capacity = require('../platform/capacity');
+const PlatformModel = require('../../models/platform/platformModel');
 const UserModel = require('../../models/user/userModel');
 
 class SubscriptionService {
+  static async getAvailableFeatures(userId) {
+    return capacity.fromStats(await PlatformModel.countByStatus(userId));
+  }
+
   // Subscription plans configuration
   static PLANS = {
     free: {
@@ -14,7 +20,7 @@ class SubscriptionService {
       price: 0,
       features: {
         campaigns_limit: 3,
-        platforms_limit: 5,
+        platforms_limit: capacity.limit,
         api_calls: 100,
         support: 'community',
         analytics: 'basic',

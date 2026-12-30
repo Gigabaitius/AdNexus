@@ -1,4 +1,5 @@
 const { requireVerified } = require('../user/accountAccess');
+const { lockReviewer } = require('../user/reviewerAccess');
 const { database } = require('../../config/database');
 const PlatformAudienceModel = require('../../models/platform/platformAudienceModel');
 const PlatformPricingModel = require('../../models/platform/platformPricingModel');
@@ -125,6 +126,7 @@ class PlatformModerationService {
         'SELECT user_id, status, name FROM platforms WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [platformId]
       );
       if (!row) throw new NotFoundError('Platform not found');
+      await lockReviewer(moderatorId);
       if (row.user_id === moderatorId) throw new BusinessError('A different moderator must review your platform');
       if (row.status !== 'pending_review') throw new BusinessError('Platform is not pending moderation');
       if (decision === 'approved') await requireVerified(row.user_id);
