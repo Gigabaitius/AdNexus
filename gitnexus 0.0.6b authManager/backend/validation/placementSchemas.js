@@ -30,6 +30,15 @@ exports.draft = Joi.object({
 });
 
 exports.draftId = Joi.object({ draftId: id });
+exports.replacementId = Joi.object({ draftId:id, requestId:id });
+exports.replacementPage = Joi.object({ before:id.optional() }).prefs({stripUnknown:false});
+exports.replacementDecision = Joi.object({
+  action:Joi.string().valid('send','finish').required(),
+  confirmed:Joi.boolean().strict().valid(true).required(),
+  // The full returned preview is compared against a newly derived one.
+  choice:Joi.when('action',{is:'send',then:Joi.object({id:id.strict()}).unknown(true).required(),
+    otherwise:Joi.forbidden()})
+}).prefs({stripUnknown:false});
 exports.availability = Joi.object({
   platforms: Joi.array().items(id).min(1).max(20).unique().required(),
   draft_version: id.optional()

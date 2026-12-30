@@ -265,3 +265,12 @@
 .first-order a:last-child { background: white; color: #5039b7; border: 1px solid #d6cff5; }
 #catalog-campaign { display: block; width: 100%; max-width: 32rem; margin-top: 6px; padding: 10px; border: 1px solid #cdd1e0; border-radius: 8px; }
 #destination-status { margin-top: 8px; font-size: .94rem; }
+
+.replacement-history { margin-top: 20px; overflow-wrap: anywhere; }
+.replacement-entry { border-top: 1px solid #d5dee8; padding-top: 16px; margin-top: 16px; }
+.replacement-entry a { display: block; margin-top: 6px; }
+.replacement-actions .row { justify-content: flex-start; margin-top: 12px; }
+.replacement-option { padding: 14px; margin-top: 14px; background: white; border: 1px solid #d5dee8; border-radius: 10px; }
+.replacement-option h5 { font-size: 1rem; }
+.replacement-confirm { margin-top: 12px; padding: 14px; border-left: 3px solid #5039b7; background: #f5f4fe; }
+.replacement-actions button { max-width: 100%; margin-top: 8px; margin-right: 6px; white-space: normal; }

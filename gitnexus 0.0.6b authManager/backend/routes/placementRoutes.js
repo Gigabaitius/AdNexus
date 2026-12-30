@@ -11,6 +11,7 @@ const management = require('../services/campaign/bookingManagement');
 const history = require('../services/campaign/placementHistory');
 const bookings = require('../services/campaign/bookingService');
 const negotiation = require('../services/campaign/negotiation');
+const replacements = require('../services/campaign/replacements');
 const placements = require('../services/campaign/placementService');
 const results = require('../services/campaign/campaignResults');
 const resultsCsv = require('../services/campaign/resultsCsv');
@@ -72,6 +73,21 @@ router.get('/drafts/:draftId/results.csv', ...resultFilters, async (req, res) =>
   res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
   res.attachment('campaign-' + req.params.draftId + '-results.csv').type('text/csv').send(resultsCsv(data));
 });
+
+const replacementPath = '/drafts/:draftId/replacements/:requestId';
+const replacementId = validate(schema.replacementId, 'params');
+router.get(replacementPath, replacementId, validate(schema.replacementPage,'query'), async (req,res) => {
+  const {draftId,requestId} = req.params;
+  const data = await replacements.preview(req.user.id,draftId,requestId,req.query.before);
+  res.set('Cache-Control','private, no-store').json({success:true,data});
+});
+router.post(replacementPath, replacementId, validate(schema.replacementDecision),
+  (req,res,next) => req.body.action==='send' ? pilot.placement(req,res,next) : next(),
+  async (req,res) => {
+    const {draftId,requestId} = req.params;
+    const data = await replacements.decide(req.user.id,draftId,requestId,req.body);
+    res.set('Cache-Control','private, no-store').status(data.replacement_id ? 201 : 200).json({success:true,data});
+  });
 
 router.get('/drafts', async (req, res) => {
   res.set('Cache-Control', 'private, no-store').json({ success: true, data: await placements.listDrafts(req.user.id) });

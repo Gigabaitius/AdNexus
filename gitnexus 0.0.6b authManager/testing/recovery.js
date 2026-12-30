@@ -10,7 +10,7 @@ const upgrades = [
   '015_email_change.sql', '016_dispute_assignments.sql', '017_platform_access_interruptions.sql',
   '018_placement_verification.sql', '019_ad_object_reviews.sql', '020_publication_timing.sql',
   '021_platform_capacity.sql', '022_delivery_evidence.sql', '023_review_order.sql', '024_budget_acceptance.sql',
-  '025_advertiser_verification.sql', '026_campaign_selections.sql'
+  '025_advertiser_verification.sql', '026_campaign_selections.sql', '027_campaign_replacements.sql'
 ];
 const pathFor = id => 'campaigns/bookings/'+id+'/creative';
 async function attachment(origin,id,token) {
@@ -70,6 +70,7 @@ async function resume({buyer,host,active,late,bytes}) {
     assert.deepEqual(await database.all('SELECT reviewer_id FROM ad_evidence_views'),[]);
     assert.deepEqual(await database.all('SELECT campaign_id FROM ad_domain_proofs'),[]);
     assert.deepEqual(await database.all('SELECT campaign_id FROM campaign_selections'),[]);
+    assert.deepEqual(await database.all('SELECT source_id FROM campaign_replacements'),[]);
     assert.deepEqual(await database.all('SELECT campaign_id FROM campaign_ad_objects WHERE review_checks IS NOT NULL OR evidence_removed_at IS NOT NULL'),[]);
     assert.equal((await database.all('SELECT id FROM dispute_assignments')).length,0);
     assert.deepEqual(await database.all('SELECT on_time_material FROM placement_facts'),[]);
@@ -128,6 +129,8 @@ async function check() {
         DROP CONSTRAINT user_verification_tokens_type_check,
         ADD CONSTRAINT user_verification_tokens_type_check
           CHECK (type IN ('email','phone','password_reset','api_activation'))`);
+      await app.database.run('DROP TABLE campaign_replacements');
+      await app.database.run('DROP INDEX placement_request_campaign_id');
       await app.database.run('ALTER TABLE placement_requests DROP COLUMN platform_version, DROP COLUMN requested_url');
       await app.database.run('ALTER TABLE placement_proposals DROP COLUMN platform_version, DROP COLUMN acceptance_basis, DROP COLUMN measurement_source, DROP COLUMN fixed_total');
       await app.database.run('ALTER TABLE booking_reports DROP COLUMN acceptance_event_id, DROP COLUMN acceptance_checked');

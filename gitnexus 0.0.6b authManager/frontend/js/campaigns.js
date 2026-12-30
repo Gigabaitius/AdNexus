@@ -4,6 +4,7 @@ import { objectSummary, objectEditor } from './adObjects.js';
 import { nextStep, closePanel } from './negotiation.js';
 import auth from './authManager.js';
 import { setupComparison } from './comparison.js';
+import { replacementHistory } from './replacements.js';
 import { campaignOutcomes } from './settlement.js';
 import { campaignResults } from './reports.js';
 import { historyPanel } from './placementHistory.js';
@@ -299,6 +300,7 @@ export function setupCampaigns(user) {
         ' · Reserved ' + reserved + ' ' + draft.currency + ' · Remaining ' + remaining + ' ' + draft.currency, 'budget'));
       if (draft.settled_at) brief.append(element('strong', 'Campaign closed'));
       if (draft.placements?.length || draft.can_close) brief.append(campaignOutcomes(draft, load));
+      if (draft.replacements?.length) brief.append(replacementHistory(draft,load,() => byId('new-campaign').click()));
       if (draft.results) brief.append(campaignResults(draft.results));
       if (draft.description) brief.append(element('p', draft.description));
       if (draft.expired) brief.append(element('p', 'Campaign dates have passed. Create a new campaign.'));
@@ -461,12 +463,13 @@ export function setupCampaigns(user) {
     newDraft(current());
     editor.elements.title.focus();
   });
-  byId('new-campaign').addEventListener('click', () => {
-    run('campaign-status',async () => {
+  byId('new-campaign').addEventListener('click', async () => {
+    await run('campaign-status',async () => {
       await refreshCatalog(null);
       newDraft();
-      editor.elements.title.focus();
     });
+    // The form cannot receive focus while run() keeps the panel inert.
+    if (!editor.hidden) editor.elements.title.focus();
   });
   byId('cancel-campaign').addEventListener('click', () => {
     editor.hidden = true;

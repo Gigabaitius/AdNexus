@@ -1,6 +1,7 @@
 const { database } = require('../../config/database');
 const { NotFoundError } = require('../../utils/errors');
 const { conflict, today } = require('./bookingScope');
+const { alreadyRequested } = require('./replacementScope');
 const offer = require('../../models/platform/publicOffer');
 
 const snapshot = `coalesce((SELECT jsonb_build_object('revision', cs.revision, 'items', cs.items)
@@ -51,7 +52,7 @@ async function change(user, id, { revision, add, remove }) {
         'rate',${offer.rate},'minimum_budget',pp.minimum_budget,'metric',${offer.metric},
         'metricRate',${offer.metricRate},'period',${offer.period}) AS pricing
         ${offer.joins} WHERE ${offer.tradable} AND p.id=ANY($1::int[]) AND p.user_id<>$2
-          AND NOT EXISTS (SELECT FROM placement_requests r WHERE r.campaign_id=$3 AND r.platform_id=p.id)
+          AND NOT ${alreadyRequested('$3')}
         ORDER BY p.id FOR SHARE OF p,pm,pp,af`,[ids,user,id]);
       if (rows.length!==ids.length) throw conflict('Platform unavailable or already requested. Refresh the catalog.');
       await offer.lockEligible(ids);

@@ -1,3 +1,4 @@
+const replacements = require('./replacementScope');
 const selection = require('./campaignSelection');
 const calendar = require('../platform/calendarService');
 const negotiation = require('./negotiation');
@@ -40,7 +41,7 @@ async function insertDraft(userId, draft) {
 
 async function listDrafts(userId) {
   const drafts = await database.all(`SELECT ${draftFields}, ${selection.snapshot} AS selection, ${objects.latest} AS ad_object, booked_total, accepted_total, reserved_total, budget_remaining, settled_at,
-    (settled_at IS NULL AND ${closable}) AS can_close,
+    (settled_at IS NULL AND ${closable}) AS can_close, ${replacements.history} AS replacements,
     coalesce((SELECT json_agg(json_build_object('id',s.booking_id,'name',p.name,'state',s.state,
       'amount',s.accepted_amount,'price',s.agreed_price,'currency',s.currency) ORDER BY s.booking_id)
       FROM booking_settlement s JOIN campaign_platforms b ON b.id=s.booking_id
@@ -118,9 +119,10 @@ async function send(userId, { campaignId, draft_version, selection_revision, obj
     const selected = new Map(platforms.map(item => [item.id, item]));
     const rows = await database.all(`SELECT p.id, p.user_id, p.name, p.url, p.reputation_version, ${offer.formatList} AS formats,
         pp.pricing_model, pp.currency, pp.minimum_budget, ${offer.rate} AS rate,
+        ${replacements.alreadyRequested('$2')} AS requested,
         ${offer.period} AS price_period, ${offer.metric} AS metric, ${offer.metricRate} AS metric_rate
       ${offer.joins} JOIN platform_availability av ON av.platform_id=p.id WHERE ${offer.tradable} AND p.id = ANY($1::int[])
-      ORDER BY p.id FOR SHARE OF p, pm, pp, af, av`, [[...selected.keys()]]);
+      ORDER BY p.id FOR SHARE OF p, pm, pp, af, av`, [[...selected.keys()],campaignId]);
     if (rows.length !== platforms.length) throw conflict('A selected platform is no longer available');
     await offer.lockEligible([...selected.keys()]);
 
@@ -131,6 +133,7 @@ async function send(userId, { campaignId, draft_version, selection_revision, obj
     const requests = [];
     for (const [i, row] of rows.entries()) {
       const expected = selected.get(row.id);
+      if (row.requested) throw conflict('A request already exists for ' + row.name + '. Start a new campaign.');
       if (expected.platform_version !== row.reputation_version) {
         throw conflict('Platform changed. Reload the selection and check the address before sending. No requests sent.');
       }
