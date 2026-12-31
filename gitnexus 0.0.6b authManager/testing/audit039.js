@@ -237,7 +237,7 @@ if (process.argv.includes('--browser')) require('./audit039Browser')(probe);
 async function main(){
   const filter=process.argv.slice(2).filter(arg=>!['--strict','--browser'].includes(arg));
   for (const id of filter) {
-    if (!scenarios.some(s=>s.id===id)) throw new Error('Unknown case '+id+' (A13–A15 require --browser)');
+    if (!scenarios.some(s=>s.id===id)) throw new Error('Unknown case '+id+' (A13–A15 and A17 require --browser)');
   }
   const selected=filter.length ? scenarios.filter(s=>filter.includes(s.id)) : scenarios;
   let errors=0, differences=0;

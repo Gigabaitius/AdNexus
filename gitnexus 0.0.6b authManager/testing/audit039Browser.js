@@ -15,6 +15,10 @@ async function visit(origin,user,run) {
     await page.getByLabel('Username or email').fill(user.username);
     await page.getByLabel('Password').fill(password);
     await page.getByRole('button',{name:'Log in'}).click();
+    if (user.username==='DemoAdmin') {
+      await expect(page.locator('.admin-main')).toBeVisible();
+      await page.goto('/pages/account.html');
+    }
     await expect(page.locator('#username')).toHaveText(user.username);
     await run(page,context);
   } finally { await browser.close(); }
@@ -91,6 +95,44 @@ module.exports=function browserChecks(probe){
       await check(api('platforms/'+first.id,owner.token,undefined,'DELETE'));
       const {capacity}=await api('platforms?page=1',owner.token);
       compare({full:disabled,canRetire:retire>0,after:capacity.platforms_used},{full:true,canRetire:true,after:2});
+    });
+  });
+  probe('A17',async({api,origin,owner,admin},compare)=>{
+    const name=unique('Listing');
+    const site=await check(api('platforms',owner.token,{name,url:'https://example.com/'+name,type:'website',
+      audience_size:500,ad_formats:{supports_native:true},currency:'EUR',pricing_model:'cpm',pricing:{cpm:10}}),201);
+    await check(api('platforms/'+site.id+'/submit-moderation',owner.token,{}));
+    await visit(origin,{username:'DemoAdmin'},async page=>{
+      await section(page,'Review');
+      const card=page.locator('#review-list article').filter({hasText:name});
+      const notes=card.getByLabel('Feedback for the owner');
+      const approve=card.getByRole('button',{name:'Approve',exact:true});
+      const queue=async()=> (await check(api('platforms/moderation/pending?page=1',admin))).data
+        .some(p=>p.platform_id===site.id);
+      await card.getByRole('button',{name:'Request changes'}).click();
+      assert.equal(await notes.evaluate(el=>el.validity.customError),true);
+      assert.equal(await queue(),true);
+      // The next button has different validation rules. Wait for either
+      // native validation or submit before checking the persisted state.
+      await page.evaluate(()=>{
+        for (const type of ['invalid','submit']) {
+          document.addEventListener(type,()=>{ window.auditDecisionEvent=type; },{capture:true,once:true});
+        }
+      });
+      await approve.click();
+      const event=await page.evaluate(()=>window.auditDecisionEvent);
+      assert.ok(['invalid','submit'].includes(event));
+      if (event==='submit') await expect(card).toHaveCount(0);
+      const pending=await queue();
+      if (pending) {
+        // Clearing the text by hand resets the native validation error.
+        await notes.fill('x');
+        await notes.fill('');
+        await approve.click();
+        await expect(card).toHaveCount(0);
+        assert.equal(await queue(),false);
+      }
+      compare({event,pending},{event:'submit',pending:false});
     });
   });
 };
