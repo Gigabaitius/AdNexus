@@ -25,12 +25,12 @@ async function signup() {
   return { ...result, username, email, id: result.user.id };
 }
 
-async function recovery(email) {
-  const prior = mailbox.link(email, 'reset');
+async function recovery(email, recipient = email) {
+  const prior = mailbox.link(recipient, 'reset');
   const result = await post('forgot-password', { email });
   assert.equal(result.status, 202);
   for (let i = 0; i < 100; i++) {
-    const link = mailbox.link(email, 'reset');
+    const link = mailbox.link(recipient, 'reset');
     if (link && link !== prior) return link.split('=')[1];
     await delay(30);
   }
@@ -269,6 +269,58 @@ test('email confirmation rolls back the address and code when session closure fa
   fail.mock.restore();
   assert.equal((await market.api('users/me',user.token)).email, user.username + '@example.com');
   assert.equal((await confirmChange(user,email,code)).status,200);
+});
+
+test('an upgrade reports conflicting account IDs before enforcing the mailbox key', async () => {
+  const sql = await require('node:fs/promises').readFile(
+    require.resolve('../backend/migrations/029_platform_revisions_email.sql'), 'utf8');
+  const db = await database.pool.connect();
+  try {
+    await db.query(`BEGIN;
+      CREATE SCHEMA upgrade_test;
+      SET LOCAL search_path = upgrade_test;
+      CREATE TABLE users (id integer, email text UNIQUE);
+      CREATE TABLE platform_moderation (platform_id integer);
+      CREATE TABLE platform_pricing (platform_id integer);
+      INSERT INTO platform_moderation VALUES (1);
+      INSERT INTO platform_pricing VALUES (1);
+      INSERT INTO users VALUES (1,'Contact@example.com'), (2,'Contact@EXAMPLE.Com');
+      SAVEPOINT before_upgrade`);
+    await assert.rejects(db.query(sql), /user ID groups \{1,2\}/);
+    await db.query('ROLLBACK TO SAVEPOINT before_upgrade');
+    assert.equal((await db.query('SELECT id FROM users')).rowCount,2);
+    await db.query("UPDATE users SET email='contact@example.com' WHERE id=2");
+    await db.query(sql);
+    const migrated = await db.query('SELECT review_round, pricing_revision FROM platform_moderation JOIN platform_pricing USING (platform_id)');
+    assert.deepEqual(migrated.rows,[{review_round:2,pricing_revision:2}]);
+  } finally {
+    await db.query('ROLLBACK');
+    db.release();
+  }
+});
+
+test('one mailbox key across concurrent registration, sign-in, email change and recovery', async () => {
+  const local = unique('Mailbox');
+  const email = local + '@example.com';
+  const variant = local + '@EXAMPLE.Com';
+  const attempts = await Promise.all([email,variant].map(address =>
+    post('register', {username:unique('User'),email:address,password})));
+  assert.deepEqual(attempts.map(r => r.status).sort(), [201,409]);
+  const id = attempts.find(r => r.status === 201).user.id;
+  assert.equal((await login(email)).user.id,id);
+  assert.equal((await login(variant)).user.id,id);
+  assert.equal((await login(email.toLowerCase())).status,401);
+  const member = await market.member('Move');
+  assert.equal((await changeEmail(member,variant)).status,409);
+  assert.equal((await changeEmail(member,member.username+'@EXAMPLE.COM')).status,400);
+  const replacing = unique('New') + '@example.com';
+  const upperDomain = replacing.replace('@example.com','@EXAMPLE.COM');
+  assert.equal((await changeEmail(member,replacing)).status,202);
+  assert.equal((await confirmChange(member,upperDomain,codeFor(replacing))).status,200);
+  assert.equal((await login(replacing)).user.id,member.id);
+  const token = await recovery(upperDomain,replacing);
+  assert.equal((await reset(token)).status,200);
+  assert.equal((await login(upperDomain,changed)).user.id,member.id);
 });
 
 // Run last because this deliberately exhausts the shared verification limit.

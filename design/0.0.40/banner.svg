@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 250" fill="none">
+<defs>
+ <radialGradient id="space"><stop stop-color="#6350de"/><stop offset="1" stop-color="#26205c"/></radialGradient>
+ <linearGradient id="purple" x1="0" x2=".95" y1=".1" y2=".6"><stop stop-color="#afa6ff"/><stop offset=".37" stop-color="#806cf8"/><stop offset=".75" stop-color="#4931c7"/><stop offset="1" stop-color="#2a2068"/></linearGradient>
+ <linearGradient id="pearl" x1=".2" x2=".3" y1="0" y2="1"><stop stop-color="white"/><stop offset=".43" stop-color="#edebff"/><stop offset=".75" stop-color="#b2aeff"/><stop offset="1" stop-color="#685cd6"/></linearGradient>
+ <linearGradient id="inside" x1=".1" x2=".7" y1=".2" y2=".9"><stop stop-color="#2a1b77"/><stop offset=".45" stop-color="#5540dd"/><stop offset="1" stop-color="#af9aff"/></linearGradient>
+ <linearGradient id="orange" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#fff5a8"/><stop offset="1" stop-color="#ff9355"/></linearGradient>
+ <path id="spark" d="M0 -15 Q2 -2 14 0 Q2 2 0 15 Q-2 2 -14 0 Q-2 -2 0 -15" fill="#efe9ff"/>
+</defs>
+<ellipse cx="371" cy="135" rx="340" ry="260" fill="url(#space)"/>
+<g transform="rotate(-17 380 121)" stroke="#cec6ff" stroke-width=".8" opacity=".32">
+ <ellipse cx="380" cy="121" rx="298" ry="97"/><ellipse cx="380" cy="121" rx="246" ry="155"/><ellipse cx="380" cy="121" rx="190" ry="183"/>
+</g>
+<g transform="translate(346 136) rotate(-23)">
+ <path d="M-65 17 L-26 17 L-32 84 Q-34 96 -45 94 L-58 91 Q-68 89 -66 78 Z" fill="url(#purple)" stroke="#a29afa" stroke-width="1"/>
+ <rect x="-68" y="46" width="13" height="27" rx="5" fill="#8275e8"/>
+ <rect x="-120" y="-25" width="60" height="50" rx="24" fill="url(#pearl)"/>
+ <rect x="-101" y="-38" width="90" height="76" rx="22" fill="url(#purple)"/>
+ <path d="M-37 -38 Q29 -40 94 -82 L94 82 Q27 40 -37 38 Z" fill="url(#pearl)"/>
+ <ellipse cx="94" rx="48" ry="85" fill="url(#pearl)" stroke="#ebeaff" stroke-width="2"/>
+ <ellipse cx="95" rx="39" ry="75" fill="url(#inside)"/>
+ <path d="M56 -25 Q119 -35 120 0 Q119 35 56 25 Q51 0 56 -25" fill="url(#purple)"/>
+ <ellipse cx="101" rx="17" ry="26" fill="url(#orange)"/>
+ <g stroke="url(#orange)" stroke-width="9" stroke-linecap="round"><path d="M164 -31l29 -13M169 1l41 0M164 31l29 13"/></g>
+</g>
+<use href="#spark" x="202" y="61"/><use href="#spark" transform="translate(498 174) scale(.8)"/><use href="#spark" transform="translate(121 125) scale(.45)"/>
+<circle cx="567" cy="121" r="8" fill="url(#orange)"/><circle cx="145" cy="203" r="12" fill="url(#purple)"/><circle cx="312" cy="38" r="5" fill="#8df3d3"/>
+</svg>

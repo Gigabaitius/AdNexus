@@ -19,7 +19,7 @@ const PlatformAdFormatsModel = require('../../models/platform/platformAdFormatsM
 const PlatformAvailabilityModel = require('../../models/platform/platformAvailabilityModel');
 
 const platformValidationService = require('./platformValidationService');
-const { ValidationError, NotFoundError, BusinessError } = require('../../utils/errors');
+const { AppError, ValidationError, NotFoundError, BusinessError } = require('../../utils/errors');
 const logger = require('../../utils/logger');
 
 class PlatformService {
@@ -286,10 +286,13 @@ class PlatformService {
   static async updatePricing(platformId, userId, data) {
     return database.withTransaction(async () => {
       const row = await database.get(
-        'SELECT user_id FROM platforms WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [platformId]);
+        'SELECT user_id, status FROM platforms WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [platformId]);
       if (!row) throw new NotFoundError('Platform not found');
       if (row.user_id !== userId) throw new BusinessError('Access denied');
+      if (row.status === 'pending_review') throw new AppError('Wait for review before changing the rates.', 409);
       await PlatformPricingModel.update(platformId, data);
+      // A price-only change also invalidates an open listing removal confirmation.
+      await database.run('UPDATE platforms SET updated_at=clock_timestamp() WHERE id=$1', [platformId]);
       await this.checkBookingWindow(platformId);
       return PlatformPricingModel.findByPlatformId(platformId);
     });
@@ -352,7 +355,7 @@ class PlatformService {
 
     // Обновление ценообразования
     if (updates.pricing_model || updates.currency || updates.pricing) {
-      const pricingUpdates = {};
+      const pricingUpdates = { pricing_revision: updates.pricing_revision };
 
       if (updates.pricing_model) {
         pricingUpdates.pricing_model = updates.pricing_model;
@@ -457,17 +460,20 @@ class PlatformService {
     });
   }
 
-  static async deletePlatform(platformId, userId, draftRevision = null) {
+  static async deletePlatform(platformId, userId, revision = null, status = 'draft') {
     return database.withTransaction(async () => {
       const row = await database.get(`SELECT id, status, updated_at::text AS revision FROM platforms
         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE`, [platformId, userId]);
       if (!row) throw new NotFoundError('Platform not found');
-      if (draftRevision !== null && (row.status !== 'draft' || draftRevision !== row.revision)) {
+      if (revision !== null && (row.status !== status || revision !== row.revision)) {
+        if (status === 'active') throw new AppError('Listing changed. Refresh your platforms before retiring it.', 409);
         throw new BusinessError('Draft changed. Refresh your platforms before removing it.');
       }
-      if (await database.get(`SELECT 1 FROM campaign_platforms b WHERE b.platform_id = $1
-        AND ${resource.openBooking} LIMIT 1`, [platformId])) {
-        throw new BusinessError('Complete or cancel outstanding bookings before deleting this platform');
+      const open = await database.all(`SELECT b.id FROM campaign_platforms b WHERE b.platform_id = $1
+        AND ${resource.openBooking} ORDER BY b.id`, [platformId]);
+      if (open.length) {
+        const ids = open.map(b => '#' + b.id).join(', ');
+        throw new BusinessError('Resolve outstanding bookings ' + ids + ' before removing this platform.');
       }
       await PlatformModel.softDelete(platformId);
       return true;

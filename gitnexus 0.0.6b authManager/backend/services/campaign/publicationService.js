@@ -5,6 +5,7 @@ const { tables, visible, conflict, lockParticipant, settlementTiming } = require
 const { joins, state } = require('./publicationScope');
 
 const approvedVersion = "CASE WHEN ad.status = 'approved' THEN ad.version END";
+const bookedUrl = 'coalesce((SELECT platform_url FROM placement_proposals WHERE id=b.proposal_id), p.url)';
 const scope = `${tables} ${joins} JOIN booking_settlement s ON s.booking_id=b.id WHERE ${visible} AND b.id = $2`;
 
 async function list(userId, bookingId, page) {
@@ -12,7 +13,8 @@ async function list(userId, bookingId, page) {
   // Read eligibility and the journal in one snapshot, including on an empty page.
   const row = await database.get(`SELECT ${state} AS publication_status, ${settlementTiming}, ${approvedVersion} AS creative_version,
       CASE WHEN c.user_id = $1 THEN 'advertiser' ELSE 'publisher' END AS role,
-      coalesce((SELECT platform_url FROM placement_proposals WHERE id=b.proposal_id), p.url) AS platform_url, (SELECT allow_reference FROM placement_proposals WHERE id=b.proposal_id) AS allow_reference, to_char(b.start_date, 'YYYY-MM-DD') AS start_date,
+      ${bookedUrl} AS platform_url, platform_resource(${bookedUrl}) AS resource,
+      (SELECT allow_reference FROM placement_proposals WHERE id=b.proposal_id) AS allow_reference, to_char(b.start_date, 'YYYY-MM-DD') AS start_date,
       to_char(b.end_date, 'YYYY-MM-DD') AS end_date,
       (SELECT count(*)::int FROM booking_publications WHERE booking_id = b.id) AS total,
       COALESCE((SELECT json_agg(entry ORDER BY id DESC) FROM (
@@ -25,8 +27,9 @@ async function list(userId, bookingId, page) {
       ) entry), '[]') AS data
     ${scope}`, [userId, bookingId, limit, (page - 1) * limit]);
   if (!row) throw new NotFoundError('Booking not found');
-  const { total, ...result } = row;
-  return { ...result, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  const { total, resource, ...result } = row;
+  return { ...result, public_channel: publicChannel(resource),
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 }
 
 async function lock(userId, bookingId, role) {
@@ -35,7 +38,7 @@ async function lock(userId, bookingId, role) {
   // A concurrent submission or review may have committed while we waited.
   const latest = await database.get(`SELECT ${state} AS status, ${approvedVersion} AS creative_version,
       proof.id AS latest_id, s.due_on < s.today AS overdue,
-      coalesce((SELECT platform_url FROM placement_proposals WHERE id=b.proposal_id), p.url) AS platform_url,
+      ${bookedUrl} AS platform_url,
       (SELECT allow_reference FROM placement_proposals WHERE id=b.proposal_id) AS allow_reference ${scope}`, values);
   if (!latest) throw new NotFoundError('Booking not found');
   if (latest.overdue) throw conflict('Deadline passed. Independent review is required.');
@@ -48,17 +51,19 @@ async function notify(row, recipient, status, title) {
     'bookings/' + row.id);
 }
 
-// Compare channel identifiers only on platforms where the URL identifies the
-// channel unambiguously. Never fetch a user-supplied link from the server.
-function checkChannel(platform, link) {
-  let site;
-  try { site = new URL(platform); } catch { return; }
-  const telegram = url => ['t.me','telegram.me'].includes(url.hostname.toLowerCase());
-  const channel = url => url.pathname.replace(/^\/(s\/)?/, '').split('/')[0].toLowerCase();
-  const expected = channel(site);
-  if (!telegram(site) || !/^[a-z][a-z0-9_]{3,}$/.test(expected) || ['joinchat','share','proxy'].includes(expected)) return;
+// platform_resource is also the ownership key. Private invites and service
+// links do not identify a public channel, so they still need manual review.
+function publicChannel(resource) {
+  const name = /^t\.me\/([a-z][a-z0-9_]{3,})$/.exec(resource)?.[1];
+  return name && !['joinchat','share','proxy','socks','addstickers','login'].includes(name) ? name : null;
+}
+
+async function checkChannel(platform, link) {
+  const { booked, submitted } = await database.get(
+    'SELECT platform_resource($1) AS booked, platform_resource($2) AS submitted', [platform, link]);
+  if (!publicChannel(booked)) return;
   const post = new URL(link);
-  if (!telegram(post) || post.port || channel(post) !== expected ||
+  if (submitted !== booked || post.port ||
       !/^\/(?:s\/)?[a-z0-9_]+\/[1-9]\d*\/?$/i.test(post.pathname)) {
     throw new ValidationError('Use a post from the booked Telegram channel');
   }
@@ -74,7 +79,7 @@ async function submit(userId, bookingId, { previous_id, creative_version, public
       throw conflict('The submission or ad changed. Refresh bookings before sending.');
     }
     if (evidence_reference && !row.allow_reference) throw conflict('A public link was agreed for this booking');
-    if (publication_url) checkChannel(row.platform_url, publication_url);
+    if (publication_url) await checkChannel(row.platform_url, publication_url);
     const result = await database.get(`INSERT INTO booking_publications
         (booking_id, creative_version, submitted_by, publication_url, note, evidence_reference, platform_url, submitted_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp()) RETURNING id, status`,

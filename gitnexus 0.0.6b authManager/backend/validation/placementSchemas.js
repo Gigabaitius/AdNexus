@@ -64,6 +64,7 @@ exports.send = Joi.object({
     format: Joi.string().valid(...formats).required(),
     model: Joi.string().valid('cpm', 'cpc', 'cpa', 'flat_rate', 'hybrid').required(),
     rate: money.required(),
+    minimum_budget: money.allow(0, null),
     period: Joi.string().valid('daily', 'weekly', 'monthly').allow(null),
     metric: Joi.string().valid('cpm', 'cpc', 'cpa').allow(null),
     metricRate: money.allow(null),

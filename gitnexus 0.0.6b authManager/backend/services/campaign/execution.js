@@ -11,7 +11,7 @@ const { tables, visible, conflict, reviewPending } = require('./bookingScope');
 
 const labels = {
   material_late: 'Advertiser material missing at deadline',
-  review_late: 'Publisher review pending at placement start',
+  review_late: 'Creative approval pending at placement start',
   change_pending: 'Change unresolved at placement start',
   proof_late: 'Publisher proof missing at placement end',
   issue: 'Placement problem reported', reply: 'Response to placement problem',
@@ -122,7 +122,7 @@ async function post(user, id, input, reviewer = false) {
       if (!!state.publication_url !== !!input.replacement_url) {
         throw conflict('Use the original evidence type. Provide the public link or describe the private evidence.');
       }
-      if (input.replacement_url) checkChannel(state.platform_url,input.replacement_url);
+      if (input.replacement_url) await checkChannel(state.platform_url,input.replacement_url);
     }
     await record(id);
     const event = await database.get(`INSERT INTO booking_execution_events

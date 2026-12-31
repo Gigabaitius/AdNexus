@@ -1980,6 +1980,8 @@ const platformManager = {
   currentPage: 1,
   itemsPerPage: 20,
   currentPlatformId: null,
+  pricingRevision: null,
+  pendingReview: null,
   isEditMode: false,
 
 
@@ -2205,7 +2207,7 @@ const platformManager = {
 
     // Moderation (для модераторов/админов)
     if (platform.status === 'pending_review' && platform.moderation_status === 'pending' && (userData.is_admin || userData.is_moderator)) {
-      buttons.push(`<button onclick="platformManager.showModerationModal(${platform.id})" class="btn btn-sm btn-purple" title="Moderate">
+      buttons.push(`<button onclick="platformManager.showModerationModal(${platform.id}, ${platform.review_round})" class="btn btn-sm btn-purple" title="Moderate">
         <i class="fas fa-gavel"></i>
       </button>`);
     }
@@ -2230,6 +2232,7 @@ const platformManager = {
   showCreateForm() {
     this.isEditMode = false;
     this.currentPlatformId = null;
+    this.pricingRevision = null;
     document.getElementById('platformModalTitle').textContent = 'Add Platform';
     document.getElementById('platformForm').reset();
     document.getElementById('platformCurrency').value = 'USD';
@@ -2245,17 +2248,23 @@ const platformManager = {
         const platform = response.data;
         this.isEditMode = true;
         this.currentPlatformId = id;
+        this.pricingRevision = platform.pricing.pricing_revision;
 
         document.getElementById('platformModalTitle').textContent = 'Edit Platform';
         document.getElementById('platformName').value = platform.name;
         document.getElementById('platformType').value = platform.type;
         document.getElementById('platformUrl').value = platform.url;
         document.getElementById('platformDescription').value = platform.description || '';
-        document.getElementById('platformAudience').value = platform.audience_size || 0;
-        document.getElementById('platformPricingModel').value = platform.pricing_model;
-        document.getElementById('platformCurrency').value = platform.currency || 'USD';
-
-        this.updatePricingFields(platform.pricing_model, platform.pricing);
+        document.getElementById('platformAudience').value = platform.audience?.audience_size || 0;
+        document.getElementById('platformCategory').value = platform.primary_category || '';
+        document.getElementById('platformLanguage').value = platform.language || 'en';
+        for (const input of document.querySelectorAll('#platformForm input[name="format"]')) {
+          input.checked = Boolean(platform.ad_formats?.[input.id]);
+        }
+        const { pricing } = platform;
+        document.getElementById('platformPricingModel').value = pricing.pricing_model;
+        document.getElementById('platformCurrency').value = pricing.currency;
+        this.updatePricingFields(pricing.pricing_model, pricing);
         document.getElementById('platformModal').style.display = 'block';
       }
     } catch (error) {
@@ -2295,6 +2304,7 @@ const platformManager = {
         currency: document.getElementById('platformCurrency').value || 'USD',
 
         // Собираем данные о ценах в зависимости от модели
+        pricing_revision: this.isEditMode ? this.pricingRevision : undefined,
         pricing: this.collectPricingData()
       };
 
@@ -2341,100 +2351,32 @@ const platformManager = {
   },
 
   updatePricingFields(model, pricing = {}) {
-    const container = document.querySelector('.pricing-inputs');
-    let html = '';
-
-    switch (model) {
-      case 'cpm':
-        html = `<input type="number" id="priceCPM" placeholder="Price per 1000 impressions" 
-                       step="0.01" min="0" value="${pricing.cpm || ''}">`;
-        break;
-      case 'cpc':
-        html = `<input type="number" id="priceCPC" placeholder="Price per click" 
-                       step="0.01" min="0" value="${pricing.cpc || ''}">`;
-        break;
-      case 'cpa':
-        html = `<input type="number" id="priceCPA" placeholder="Price per action" 
-                       step="0.01" min="0" value="${pricing.cpa || ''}">`;
-        break;
-      case 'flat_rate':
-        html = `
-          <input type="number" id="priceFlatDaily" placeholder="Daily rate" 
-                 step="0.01" min="0" value="${pricing.flat_daily || ''}">
-          <input type="number" id="priceFlatWeekly" placeholder="Weekly rate" 
-                 step="0.01" min="0" value="${pricing.flat_weekly || ''}">
-          <input type="number" id="priceFlatMonthly" placeholder="Monthly rate" 
-                 step="0.01" min="0" value="${pricing.flat_monthly || ''}">
-        `;
-        break;
-      case 'hybrid':
-        html = `
-          <input type="number" id="priceCPM" placeholder="CPM rate" 
-                 step="0.01" min="0" value="${pricing.cpm || ''}">
-          <input type="number" id="priceCPC" placeholder="CPC rate" 
-                 step="0.01" min="0" value="${pricing.cpc || ''}">
-        `;
-        break;
+    const container = document.querySelector('#platformForm .pricing-inputs');
+    container.replaceChildren();
+    const fields = {
+      flat_daily: ['priceFlatDaily', 'Daily rate'],
+      flat_weekly: ['priceFlatWeekly', 'Weekly rate'],
+      flat_monthly: ['priceFlatMonthly', 'Monthly rate'],
+      cpm: ['priceCPM', 'Price per 1000 impressions'],
+      cpc: ['priceCPC', 'Price per click'],
+      cpa: ['priceCPA', 'Price per action']
+    };
+    for (const [field, [id, label]] of Object.entries(fields)) {
+      if (model !== 'hybrid' && !(model === 'flat_rate' && field.startsWith('flat_')) && field !== model) continue;
+      const input = document.createElement('input');
+      input.dataset.rate = field;
+      input.setAttribute('aria-label', label);
+      Object.assign(input, { id, type: 'number', step: '0.01', min: '0.01', placeholder: label,
+        value: pricing['price_' + field] ?? '' });
+      container.append(input);
     }
-
-    container.innerHTML = html;
   },
 
   collectPricingData() {
-    const model = document.getElementById('platformPricingModel').value;
     const pricing = {};
-
-    switch (model) {
-      case 'cpm':
-        const cpmValue = parseFloat(document.getElementById('priceCPM')?.value);
-        if (!isNaN(cpmValue) && cpmValue > 0) {
-          pricing.cpm = cpmValue;
-        }
-        break;
-
-      case 'cpc':
-        const cpcValue = parseFloat(document.getElementById('priceCPC')?.value);
-        if (!isNaN(cpcValue) && cpcValue > 0) {
-          pricing.cpc = cpcValue;
-        }
-        break;
-
-      case 'cpa':
-        const cpaValue = parseFloat(document.getElementById('priceCPA')?.value);
-        if (!isNaN(cpaValue) && cpaValue > 0) {
-          pricing.cpa = cpaValue;
-        }
-        break;
-
-      case 'flat_rate':
-        const dailyValue = parseFloat(document.getElementById('priceFlatDaily')?.value);
-        const weeklyValue = parseFloat(document.getElementById('priceFlatWeekly')?.value);
-        const monthlyValue = parseFloat(document.getElementById('priceFlatMonthly')?.value);
-
-        if (!isNaN(dailyValue) && dailyValue > 0) {
-          pricing.flat_daily = dailyValue;
-        }
-        if (!isNaN(weeklyValue) && weeklyValue > 0) {
-          pricing.flat_weekly = weeklyValue;
-        }
-        if (!isNaN(monthlyValue) && monthlyValue > 0) {
-          pricing.flat_monthly = monthlyValue;
-        }
-        break;
-
-      case 'hybrid':
-        const hybridCpmValue = parseFloat(document.getElementById('priceCPM')?.value);
-        const hybridCpcValue = parseFloat(document.getElementById('priceCPC')?.value);
-
-        if (!isNaN(hybridCpmValue) && hybridCpmValue > 0) {
-          pricing.cpm = hybridCpmValue;
-        }
-        if (!isNaN(hybridCpcValue) && hybridCpcValue > 0) {
-          pricing.cpc = hybridCpcValue;
-        }
-        break;
+    for (const input of document.querySelectorAll('#platformForm [data-rate]')) {
+      if (input.value !== '') pricing[input.dataset.rate] = input.valueAsNumber;
     }
-
     return pricing;
   },
 
@@ -2600,8 +2542,13 @@ const platformManager = {
     }
   },
 
-  showModerationModal(id) {
-    this.currentPlatformId = id;
+  showModerationModal(id, reviewRound) {
+    // Bind decisions to the row seen by the reviewer, never a later list refresh.
+    if (!Number.isInteger(reviewRound) || reviewRound < 1) {
+      showNotification('Reload the list and review the current submission.', 'error');
+      return;
+    }
+    this.pendingReview = { id, reviewRound };
     document.getElementById('platformModerationForm').reset();
     document.getElementById('platformModerationModal').style.display = 'block';
   },
@@ -2616,9 +2563,10 @@ const platformManager = {
         return;
       }
 
-      const response = await apiFetch(`/api/platforms/moderation/${this.currentPlatformId}`, {
+      const { id, reviewRound } = this.pendingReview;
+      const response = await apiFetch(`/api/platforms/moderation/${id}`, {
         method: 'POST',
-        body: JSON.stringify({ decision, notes: notes || undefined })
+        body: JSON.stringify({ decision, review_round: reviewRound, notes: notes || undefined })
       });
 
       if (response.success) {
@@ -2628,7 +2576,7 @@ const platformManager = {
       }
     } catch (error) {
       console.error('Error moderating platform:', error);
-      showNotification('Error moderating platform', 'error');
+      showNotification(error.message || 'Error moderating platform', 'error');
     }
   },
 
@@ -2672,18 +2620,9 @@ const platformManager = {
     }
   },
 
-  async loadPendingModeration() {
-    try {
-      const response = await apiFetch('/api/admin/platforms/pending');
-
-      if (response.success) {
-        this.displayPlatforms(response.data);
-        this.displayPagination(response.pagination);
-      }
-    } catch (error) {
-      console.error('Error loading pending platforms:', error);
-      showNotification('Error loading pending platforms', 'error');
-    }
+  loadPendingModeration() {
+    document.getElementById('platformStatusFilter').value = 'pending_review';
+    return this.loadPlatforms();
   },
 
   displayPagination(pagination) {
@@ -2725,6 +2664,7 @@ const platformManager = {
   },
 
   closeModerationModal() {
+    this.pendingReview = null;
     document.getElementById('platformModerationModal').style.display = 'none';
     document.getElementById('platformModerationForm').reset();
   },

@@ -11,7 +11,8 @@ const upgrades = [
   '018_placement_verification.sql', '019_ad_object_reviews.sql', '020_publication_timing.sql',
   '021_platform_capacity.sql', '022_delivery_evidence.sql', '023_review_order.sql', '024_budget_acceptance.sql',
   '025_advertiser_verification.sql', '026_campaign_selections.sql', '027_campaign_replacements.sql',
-  '028_reliability_history.sql'
+  '028_reliability_history.sql', '029_platform_revisions_email.sql', '030_dispute_media.sql',
+  '031_handoff_reliability.sql'
 ];
 const pathFor = id => 'campaigns/bookings/'+id+'/creative';
 async function attachment(origin,id,token) {
@@ -130,6 +131,11 @@ async function check() {
         DROP CONSTRAINT user_verification_tokens_type_check,
         ADD CONSTRAINT user_verification_tokens_type_check
           CHECK (type IN ('email','phone','password_reset','api_activation'))`);
+      await app.database.run('DROP FUNCTION approved_ad_files(integer,integer)');
+      await app.database.run('DROP INDEX users_email_key_unique');
+      await app.database.run('DROP FUNCTION account_email_key(text)');
+      await app.database.run('ALTER TABLE platform_moderation DROP COLUMN review_round');
+      await app.database.run('ALTER TABLE platform_pricing DROP COLUMN pricing_revision');
       await app.database.run('DROP TABLE campaign_replacements');
       await app.database.run('DROP INDEX placement_request_campaign_id');
       await app.database.run('ALTER TABLE placement_requests DROP COLUMN platform_version, DROP COLUMN requested_url');

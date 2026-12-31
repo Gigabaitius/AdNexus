@@ -19,8 +19,8 @@ async function issue(id, type, expectedEmail, change) {
     if (type === 'email' && user.email_verified) return { status: 'verified' };
     if (change) {
       if (!await User.verifyPassword(user, change.currentPassword)) return { status: 'incorrect' };
-      if (change.email === user.email) return { status: 'unchanged' };
-      if (await database.get('SELECT id FROM users WHERE email=$1', [change.email])) return { status: 'taken' };
+      const existing = await database.get('SELECT id FROM users WHERE account_email_key(email)=account_email_key($1)', [change.email]);
+      if (existing) return { status: existing.id === id ? 'unchanged' : 'taken' };
     }
     const recent = await database.get(`SELECT count(*)::int AS n FROM user_verification_tokens
       WHERE user_id=$1 AND type=$2 AND created_at > ${now} - interval '1 hour'`, [id, type]);
@@ -49,7 +49,8 @@ async function deliver(id, type, expectedEmail) {
 }
 
 async function requestEmailChange(id, change) {
-  const issued = await issue(id, 'email_change', null, change);
+  const { email } = await database.get('SELECT account_email_key($1) AS email', [change.email]);
+  const issued = await issue(id, 'email_change', null, { ...change, email });
   if (issued.status) return issued.status;
   try {
     await mail.changeCode(change.email, issued.token);
@@ -65,9 +66,12 @@ async function confirmEmailChange(id, { email, code }) {
   return database.withTransaction(async () => {
     const user = await lock(id);
     if (!user) return false;
+    const { key } = await database.get('SELECT account_email_key($1) AS key', [email]);
+    // Older pending codes were bound to the exact spelling of the new address.
     const valid = await database.get(`UPDATE user_verification_tokens SET used_at=${now}
-      WHERE user_id=$1 AND type='email_change' AND token=$2 AND used_at IS NULL
-        AND expires_at > ${now} RETURNING id`, [id, digest(code, user, ['email_change', email])]);
+      WHERE user_id=$1 AND type='email_change' AND token IN ($2,$3) AND used_at IS NULL
+        AND expires_at > ${now} RETURNING id`,
+    [id, digest(code, user, ['email_change', key]), digest(code, user, ['email_change', email])]);
     if (!valid) return false;
     await database.run('UPDATE users SET email=$2, email_verified=true WHERE id=$1', [id, email]);
     await database.run(`UPDATE user_verification_tokens SET used_at=${now}
@@ -78,8 +82,8 @@ async function confirmEmailChange(id, { email, code }) {
 }
 
 async function forgot(email) {
-  const user = await database.get("SELECT id FROM users WHERE email=$1 AND status='active'", [email]);
-  if (user) await deliver(user.id, 'password_reset', email);
+  const user = await database.get("SELECT id, email FROM users WHERE account_email_key(email)=account_email_key($1) AND status='active'", [email]);
+  if (user) await deliver(user.id, 'password_reset', user.email);
 }
 
 async function replacePassword(id, password) {

@@ -7,7 +7,7 @@
 const { priceFields, fixedFields, metrics } = require('./publicOffer');
 const { database } = require('../../config/database');
 const BaseModel = require('../baseModel');
-const { ValidationError, NotFoundError } = require('../../utils/errors');
+const { AppError, ValidationError, NotFoundError } = require('../../utils/errors');
 const { MODEL_LIMITS, STATUS, RANGES, PAGINATION } = require('../../constants');
 
 class PlatformPricingModel extends BaseModel {
@@ -95,8 +95,12 @@ price_cpm, price_cpc, price_cpa,
    */
   static async update(platformId, updates) {
     // A complete tariff replaces stale rates. A partial edit keeps the other component.
-    const current = await database.get('SELECT pricing_model FROM platform_pricing WHERE platform_id = $1 FOR UPDATE', [platformId]);
+    const current = await database.get('SELECT pricing_model, pricing_revision FROM platform_pricing WHERE platform_id = $1 FOR UPDATE', [platformId]);
     if (!current) throw new NotFoundError('Platform pricing not found');
+    // Legacy edits may change the original tariff only, including via the draft form.
+    if (current.pricing_revision !== (updates.pricing_revision ?? 1)) {
+      throw new AppError('Pricing changed. Reopen the listing and compare the current rates before saving.', 409);
+    }
     const model = updates.pricing_model || current.pricing_model;
     for (const group of [fixedFields, metrics]) {
       const provided = group.filter(name => updates['price_' + name] != null);
@@ -141,7 +145,7 @@ price_cpm, price_cpc, price_cpa,
 
     const query = `
       UPDATE ${this.tableName}
-      SET ${setClause}, updated_at = CURRENT_TIMESTAMP
+      SET ${setClause}, pricing_revision = pricing_revision + 1, updated_at = CURRENT_TIMESTAMP
       WHERE platform_id = $${values.length}
       RETURNING *
     `;

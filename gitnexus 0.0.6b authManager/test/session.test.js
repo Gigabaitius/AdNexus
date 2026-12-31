@@ -203,24 +203,39 @@ test('draft, correction, moderation and publication preserve submitted details a
   assert.equal((await request('', owner, draft)).status, 400);
   const queue = () => request('/moderation/pending', admin);
   const submit = token => request('/' + id + '/submit-moderation', token, {});
-  const decide = (token, decision, notes) => request('/moderation/' + id, token, { decision, notes });
+  const decide = (token, decision, notes, review_round) =>
+    request('/moderation/' + id, token, { decision, notes, review_round });
   assert.equal((await queue()).data.pagination.total, 0);
   assert.equal((await request('/search?status=draft')).data.length, 0);
   assert.equal((await submit(other)).status, 404);
   assert.equal((await submit(owner)).status, 200);
   assert.equal((await submit(owner)).status, 400);
-  assert.equal((await queue()).data.data[0].platform_id, id);
+  const first = (await queue()).data.data[0];
+  assert.equal(first.platform_id, id);
+  assert.equal(first.review_round, 1);
   assert.equal((await decide(owner, 'approved')).status, 403);
   assert.equal((await decide(admin, 'requires_changes', 'Please add details')).status, 200);
   const returned = (await request('', owner)).data[0];
   assert.equal(returned.status, 'draft');
   assert.equal(returned.moderation_notes, 'Please add details');
   const update = await request('/' + id, owner, {
-    ...draft, description: 'Design stories', audience_size: 3000, pricing: { cpm: 15 }
+    ...draft, description: 'Design stories', audience_size: 3000,
+    pricing: { cpm: 15 }, pricing_revision: result.data.pricing.pricing_revision
   }, 'PUT');
   assert.equal(update.status, 200);
   assert.equal((await submit(owner)).status, 200);
-  assert.equal((await decide(admin, 'approved')).status, 200);
+  const second = (await queue()).data.data[0];
+  assert.equal(second.review_round, 2);
+  assert.equal((await decide(admin, 'approved')).status, 409);
+  assert.equal((await decide(admin, 'approved', undefined, first.review_round)).status, 409);
+  assert.equal((await decide(admin, 'requires_changes', 'Please double-check', second.review_round)).status, 200);
+  // A resubmission without edits must invalidate the previous approval too.
+  assert.equal((await submit(owner)).status, 200);
+  assert.equal((await decide(admin, 'approved', undefined, second.review_round)).status, 409);
+  assert.deepEqual(await database.all("SELECT id FROM notifications WHERE title='Platform approved'"), []);
+  const current = (await queue()).data.data[0];
+  assert.equal(current.review_round, 3);
+  assert.equal((await decide(admin, 'approved', undefined, current.review_round)).status, 200);
   assert.equal((await decide(admin, 'rejected', 'Late decision')).status, 400);
   assert.equal((await queue()).data.pagination.total, 0);
   assert.equal((await request('/search?q=journal&type=website')).data.length, 0);

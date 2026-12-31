@@ -66,7 +66,9 @@ export function feedbackPanel(id) {
     content.replaceChildren(element('p','Loading reviews…'));
     try {
       const {data} = await auth.fetch(base + id);
-      content.replaceChildren(element('p','Review through ' + data.deadline +
+      content.replaceChildren(element('p',data.archived
+        ? 'Archived placement. You can still report a review or appeal its removal. New reviews are closed.'
+        : 'Review through ' + data.deadline +
         ' UTC. Reviews are released after both sides submit or the deadline passes.'));
       if (data.can_submit) content.append(reviewForm(id,data.buyer,load));
       if (data.own) {

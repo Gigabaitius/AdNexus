@@ -36,14 +36,14 @@ async function list(userId, { page, id, role, status, creative, publication: pub
       coalesce(ad.status, 'empty') AS creative_status, ${publication.state} AS publication_status,
       ${reports.state} AS report_status,
       b.ad_format, b.agreed_price, b.currency, r.pricing_model, r.metric,
-      EXISTS (SELECT FROM reputation_outcomes ro WHERE ro.booking_id=b.id AND ro.reviewable
-        AND ro.same_listing) AS feedback_enabled,
+      EXISTS (SELECT FROM reputation_outcomes ro WHERE ro.booking_id=b.id AND ro.reviewable) AS feedback_enabled,
       ${settlementTiming}, s.accepted_amount,
       t.acceptance_basis, t.measurement_source, t.fixed_total, t.calculated_total,
       t.response_days, t.correction_days, t.dispute_days, t.volume, t.platform_url, t.allow_reference, t.position_name,
       x.delay, x.kind AS execution_status, to_char(x.check_due, 'YYYY-MM-DD') AS check_due, t.proof_method, t.acceptance, t.material_days,
       to_char(b.start_date - coalesce(t.material_days, 1), 'YYYY-MM-DD') AS material_due, ${effectiveState} AS status, (${canChange}) AS editable,
       window_rules.published, p.access_lost,
+      window_rules.minimum_days AS move_min_days, window_rules.maximum_days AS move_max_days,
       (SELECT json_build_object(
         'status', CASE WHEN p.access_lost THEN 'lost'
                        WHEN t.platform_version IS DISTINCT FROM p.reputation_version

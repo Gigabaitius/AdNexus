@@ -191,9 +191,13 @@ test('closing a campaign and sending another request from a stale screen cannot 
 
 test('partial tariff edits cannot leave a listing with no bookable duration',async () => {
   const site = await market.publish(owner,{...weekly,availability:{max_booking_duration_days:13}});
-  const pricing = data => api('platforms/'+site.id+'/pricing',owner.token,data,'PUT');
+  let revision = site.pricing.pricing_revision;
+  const pricing = data => api('platforms/'+site.id+'/pricing',owner.token,{pricing_revision:revision,...data},'PUT');
   // One weekly period fits. A minimum of 8 would require two full weeks.
-  assert.equal((await pricing({minimum_duration_days:7})).status,200);
+  const updated = await pricing({minimum_duration_days:7});
+  assert.equal(updated.status,200);
+  revision = updated.data.pricing_revision;
+  assert.equal(revision,2);
   assert.equal((await pricing({minimum_duration_days:8})).status,400);
   assert.equal((await pricing({price_flat_monthly:100})).status,400);
   assert.equal((await pricing({minimum_budget:1000000.01})).status,400);
@@ -216,4 +220,32 @@ test('draft edit checks both final values and rolls back an impossible calendar 
   assert.equal(change.status,200,change.message);
   assert.equal(change.data.name,name);
   assert.equal(change.data.availability.max_booking_duration_days,30);
+  const stale = await api(path,owner.token,{name:'Old tab',pricing_model:'flat_rate',pricing:{flat_weekly:50},
+    pricing_revision:draft.data.pricing.pricing_revision},'PUT');
+  assert.equal(stale.status,409);
+  const listing = (await api(path,owner.token)).data;
+  assert.equal(listing.name,name);
+  assert.equal(Number(listing.pricing.price_flat_monthly),100);
+});
+
+test('one writer wins a tariff race and legacy edits cannot restore the old rate',async () => {
+  const site = await market.publish(owner,{pricing_model:'hybrid',pricing:{flat_daily:100,cpm:2}});
+  const path = 'platforms/'+site.id+'/pricing';
+  const save = data => api(path,owner.token,data,'PUT');
+  const first = site.pricing.pricing_revision;
+  assert.equal(first,1);
+  const writes = await Promise.all([120,130].map(price_flat_daily =>
+    save({pricing_revision:first,price_flat_daily,price_cpm:2})));
+  assert.deepEqual(writes.map(r=>r.status).sort(),[200,409]);
+  const winner = writes.find(r=>r.status===200).data;
+  assert.equal(winner.pricing_revision,2);
+  assert.equal((await save({price_flat_daily:100,price_cpm:3})).status,409);
+  assert.equal((await save({pricing_revision:first,price_flat_daily:100,price_cpm:3})).status,409);
+  const saved = await listing(site);
+  assert.equal(saved.rate,Number(winner.price_flat_daily));
+  assert.equal(saved.metricRate,2);
+  const retry = await save({pricing_revision:winner.pricing_revision,price_cpm:3});
+  assert.equal(retry.status,200);
+  assert.equal(retry.data.price_flat_daily,winner.price_flat_daily);
+  assert.equal(Number(retry.data.price_cpm),3);
 });

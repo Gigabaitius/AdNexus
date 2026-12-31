@@ -269,6 +269,7 @@ class PlatformModerationModel extends BaseModel {
         p.type,
         p.url, p.description, p.user_id, a.audience_size,
         pr.pricing_model, pr.price_cpm, pr.price_cpc, pr.price_cpa, pr.currency,
+        pr.price_flat_daily, pr.price_flat_weekly, pr.price_flat_monthly,
         p.created_at as platform_created_at,
         u.username as owner_username,
         u.email as owner_email

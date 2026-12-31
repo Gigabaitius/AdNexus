@@ -6,6 +6,8 @@ const { plain } = require('../validation/contentFields');
 const { id } = require('../validation/bookingReviewSchemas');
 const { history, bookingId, draftId } = require('../validation/placementSchemas');
 const settlement = require('../services/campaign/settlement');
+const media = require('../services/campaign/creativeMedia');
+const reviewFile = require('../validation/creativeSchemas').file.keys({ caseId: id });
 
 const reviewer = requireRole(['admin','moderator']);
 const params = validate(bookingId, 'params');
@@ -42,7 +44,7 @@ const deliveryBasis = Joi.object({
 }).prefs({stripUnknown:false});
 const decision = Joi.object({
   delivery_basis: deliveryBasis, publication_time: publicationTime, published_at: Joi.forbidden(),
-  case_id: id, revision, note, outcome: Joi.string().valid('fulfilled','partial','failed').required(),
+  case_id: id, revision: revision.max(2147483647 + 2), note, outcome: Joi.string().valid('fulfilled','partial','failed').required(),
   amount: Joi.number().strict().precision(2).min(0).max(99999999.99).required(),
   fault: Joi.string().valid('none','unknown','publisher','advertiser','both').required()
 });
@@ -65,6 +67,12 @@ router.get('/reviews', reviewer, validate(history,'query'), async (req,res) => {
 });
 router.get('/reviews/:bookingId', reviewer, params, async (req,res) => {
   res.json({ success: true, data: await settlement.read(req.user.id,req.params.bookingId,true) });
+});
+router.get('/reviews/:bookingId/:caseId/files/:fileId', reviewer, validate(reviewFile,'params'), async (req,res) => {
+  const { bytes, mime } = await media.reviewFile(req.user.id, req.params);
+  res.set({ 'Content-Type': mime, 'X-Content-Type-Options': 'nosniff',
+    'Content-Disposition': 'attachment', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+  res.send(bytes);
 });
 router.post('/reviews/:bookingId', reviewer, params, validate(decision), async (req,res) => {
   res.json({ success: true, data: await settlement.rule(req.user.id,req.params.bookingId,req.body) });

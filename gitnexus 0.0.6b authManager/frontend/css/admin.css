@@ -1,6 +1,7 @@
 /* admin.css */
 
 .admin-main {
+  width: 100%;
   background-color: var(--main-bg-color);
   padding: 2rem;
   min-height: 80vh;
@@ -2083,4 +2084,12 @@ tr:hover .campaign-title::before {
 .text-muted {
   color: #6c757d;
   font-style: italic;
+}
+
+/* Keep wide data grids inside their sections. A wider layout viewport on
+   mobile displaces the fixed review dialog and its tap targets. */
+.admin-main > .content-section,
+.admin-main .table-container {
+  min-width: 0;
+  overflow-x: auto;
 }

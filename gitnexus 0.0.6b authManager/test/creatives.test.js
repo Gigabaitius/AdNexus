@@ -232,3 +232,71 @@ test('WAV file at the audio size limit is served unchanged using the detected fo
   assert.equal(response.headers.get('content-type'), 'audio/wav');
   assert.ok(wav.equals(Buffer.from(await response.arrayBuffer())));
 });
+
+test('only the assigned reviewer sees approved carousel files during the active round', async t => {
+  const { login, check } = require('../testing/pilotChecks');
+  const admin = await login(api,'DemoAdmin');
+  const root = 'campaigns/settlement/';
+  const item = await create(26,'carousel');
+  const reviewPath = root+'reviews/'+item.id;
+  const open = (action='open',case_id=null) => check(api(root+item.id,buyer.token,
+    { action,case_id,note:'Check the approved carousel order' }),201);
+  const decide = (case_id,token,revision) => check(api(reviewPath,token,
+    {case_id,revision,outcome:'failed',amount:0,fault:'publisher',note:'Different creative'}));
+  const preview = (token,round,file) => fetch(origin+'/api/'+reviewPath+'/'+round+'/files/'+file,
+    {headers:{ Authorization:'Bearer '+token }});
+  await check(upload(item,[png,png]));
+  const old = (await read(item)).data[0].files[0].id;
+  await check(review(item,1,{ decision:'changes_requested',comment:'Adjust order' }));
+  await check(upload(item,[png,png],{revision:2}));
+  await check(review(item,3));
+  const approved = (await read(item,owner)).data[0];
+  const manifest = approved.files.map((file,i)=>({...file,position:i+1}));
+  const {id} = await open();
+  const initial = await check(api(reviewPath,admin));
+  assert.equal(initial.evidence.ads[0].files,undefined);
+  assert.equal(initial.evidence.ads[1].version,2);
+  assert.deepEqual(initial.evidence.ads[1].files,manifest);
+  assert.equal((await preview(admin,id,old)).status,404);
+  const file = manifest[0].id;
+  const bytes = await preview(admin,id,file);
+  assert.equal(bytes.status,200);
+  assert.match(bytes.headers.get('cache-control'),/no-store/);
+  assert.deepEqual(await bytes.arrayBuffer(),await (await download(item,file)).arrayBuffer());
+  assert.equal((await preview(owner.token,id,file)).status,403);
+  await database.run('UPDATE users SET is_moderator=1 WHERE id=$1',[other.id]);
+  t.after(()=>database.run('UPDATE users SET is_moderator=0 WHERE id=$1',[other.id]));
+  assert.equal((await preview(other.token,id,file)).status,404);
+  await database.run('UPDATE booking_disputes SET due_on=$2 WHERE id=$1',[id,day(-1)]);
+  await check(api(root+'attention/'+item.id,admin,{case_id:id,revision:0}));
+  assert.equal((await preview(admin,id,file)).status,404);
+  assert.equal((await preview(other.token,id,file)).status,200);
+  const moved = await check(api(reviewPath,other.token));
+  await decide(id,other.token,moved.revision);
+  assert.equal((await preview(other.token,id,file)).status,404);
+  // Storage expiry between rounds must not erase the first slide from the appeal.
+  await database.run('DELETE FROM booking_creative_files WHERE booking_id=$1 AND id=$2',[item.id,file]);
+  const appeal = await open('appeal',id);
+  assert.equal((await preview(admin,id,manifest[1].id)).status,404);
+  assert.equal((await preview(other.token,appeal.id,manifest[1].id)).status,404);
+  const latest = await check(api(reviewPath,admin));
+  assert.deepEqual(latest.evidence.ads[1].files,manifest);
+  assert.equal((await preview(admin,appeal.id,file)).status,404);
+  assert.equal((await preview(admin,appeal.id,manifest[1].id)).status,200);
+  await decide(appeal.id,admin,latest.revision);
+  assert.equal((await preview(admin,appeal.id,manifest[1].id)).status,404);
+});
+
+test('a dispute never snapshots or grants access to a private draft', async () => {
+  const { login, check } = require('../testing/pilotChecks');
+  const item = await create(27,'banner');
+  await check(upload(item,[png],{action:'draft'}));
+  const file = (await read(item)).data[0].files[0].id;
+  const admin = await login(api,'DemoAdmin');
+  const root = 'campaigns/settlement/';
+  const path = root+'reviews/'+item.id;
+  const { id } = await check(api(root+item.id,owner.token,{action:'open',case_id:null,note:'No delivered ad'}),201);
+  const data = await check(api(path,admin));
+  assert.equal(data.evidence.ads,null);
+  assert.equal((await api(path+'/'+id+'/files/'+file,admin)).status,404);
+});

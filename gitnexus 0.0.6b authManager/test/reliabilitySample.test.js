@@ -106,7 +106,7 @@ test('5 first placements and 10 repeat orders reconcile across history pages, pu
     const {reputation}=listed;
     assert.equal(reputation.rating,index===4?4:4.5);
     assert.equal(reputation.owner_rating,index===4?5:4);
-    assert.deepEqual(reputation.facts,{proof:index===4?2:1,proof_total:index<2?1:2,
+    assert.deepEqual(reputation.facts,{proof:[2,3].includes(index)?1:2,proof_total:2,
       completed:2,completed_total:2,failures:0});
     reconcile(rows,reputation,['proof','completed']);
     assert.doesNotMatch(JSON.stringify(reputation),/booking_id|material_sent|response_events|accepted_amount|Private/);

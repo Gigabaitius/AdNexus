@@ -99,6 +99,43 @@ test('an earlier move is valid through its material cutoff and both parties can 
   assert.equal((await row(buyer)).id,item.id);
 });
 
+test('a pending move follows current duration limits for both parties without releasing the original dates', async () => {
+  const {owner,buyer,item,row,change,answer,tasks} = await fixture();
+  const id = (await change(day(12))).data.id;
+  const minimum = (minimum_duration_days,pricing_revision) => api('platforms/'+item.siteId+'/pricing',
+    owner.token,{minimum_duration_days,pricing_revision},'PUT');
+  const raised = await minimum(4,1);
+  assert.equal(raised.status,200);
+  for (const actor of [owner,buyer]) {
+    const state = await row(actor);
+    assert.equal(state.can_reschedule,false);
+    assert.equal(state.move_min_days,4);
+    assert.equal(state.pending.blocked_reason,'duration');
+    assert.equal(state.pending.due_on,null);
+  }
+  assert.deepEqual(await tasks(owner),[['change_decline',day(8)]]);
+  assert.deepEqual(await tasks(buyer),[['change_withdraw',day(8)]]);
+  assert.equal((await answer(id)).status,409);
+  assert.equal((await row(buyer)).start_date,day(9));
+  assert.equal((await minimum(3,raised.data.pricing_revision)).status,200);
+  assert.deepEqual(await tasks(owner),[['change_reschedule',day(8)]]);
+  assert.deepEqual(await tasks(buyer),[]);
+  assert.equal((await row(buyer)).pending.blocked_reason,null);
+  assert.equal((await answer(id)).status,200);
+  assert.equal((await row(buyer)).start_date,day(12));
+  const next = (await change(day(18),id)).data.id;
+  await database.run('UPDATE platform_availability SET max_booking_duration_days=2 WHERE platform_id=$1',[item.siteId]);
+  assert.equal((await row(owner)).move_max_days,2);
+  assert.equal((await row(owner)).pending.blocked_reason,'duration');
+  assert.equal((await answer(next,'withdrawn')).status,200);
+  assert.equal((await row(buyer)).can_reschedule,false);
+  const cancellation = await change(undefined,next);
+  assert.equal(cancellation.status,201,cancellation.message);
+  const cancel = cancellation.data.id;
+  assert.equal((await row(owner)).pending.blocked_reason,null);
+  assert.equal((await answer(cancel)).status,200);
+});
+
 test('a pending move cannot override lost access or a newly blocked day and can be declined', async () => {
   const {owner,buyer,item,row,change,answer,access,tasks} = await fixture();
   const id = (await change(day(12))).data.id;

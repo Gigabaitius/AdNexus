@@ -227,6 +227,7 @@ class PlatformController {
         });
       }
 
+      if (error.statusCode === 409) return res.status(409).json({ success: false, message: error.message });
       console.error('Update platform error:', error);
       res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
         success: false,
@@ -247,12 +248,16 @@ class PlatformController {
     return PlatformController.remove(req, res, req.body.revision);
   }
 
-  static async remove(req, res, revision) {
+  static async retirePlatform(req, res) {
+    return PlatformController.remove(req, res, req.body.revision, 'active');
+  }
+
+  static async remove(req, res, revision, status) {
     try {
       const platformId = parseInt(req.params.id);
       const userId = req.user.id;
 
-      await platformService.deletePlatform(platformId, userId, revision);
+      await platformService.deletePlatform(platformId, userId, revision, status);
 
       res.json({
         success: true,
@@ -273,6 +278,7 @@ class PlatformController {
         });
       }
 
+      if (error.statusCode === 409) return res.status(409).json({ success: false, message: error.message });
       console.error('Delete platform error:', error);
       res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
         success: false,
@@ -725,7 +731,7 @@ class PlatformController {
 
       const platformId = parseInt(req.params.id);
       const moderatorId = req.user.id;
-      const { decision, notes } = req.body;
+      const { decision, notes, review_round } = req.body;
 
       if (!['approved', 'rejected', 'requires_changes'].includes(decision)) {
         return res.status(HTTP_STATUS.BAD_REQUEST).json({
@@ -738,7 +744,8 @@ class PlatformController {
         platformId,
         moderatorId,
         decision,
-        notes
+        notes,
+        review_round
       );
 
       res.json({
@@ -765,6 +772,7 @@ class PlatformController {
         return res.status(HTTP_STATUS.FORBIDDEN).json({ success: false, message: error.message });
       }
 
+      if (error.statusCode === 409) return res.status(409).json({ success: false, message: error.message });
       console.error('Moderate platform error:', error);
       res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
         success: false,

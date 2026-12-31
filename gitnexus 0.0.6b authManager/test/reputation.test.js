@@ -144,7 +144,9 @@ test('UTC deadlines, denominator, delayed materials, interruption and 365-day cu
   assert.deepEqual((await platform(item)).facts,{completed:1,completed_total:1,proof:1,proof_total:1,failures:0});
   assert.deepEqual((await advertiser(item)).facts,{material:1,material_total:1,decision:1,decision_total:2,failures:0});
   await edit('booking_creatives',"submitted_at=now()-interval '9 days'");
-  assert.equal((await platform(item)).facts.proof_total,0);
+  // A late first delivery must not remove a timely, confirmed publication.
+  assert.equal((await platform(item)).facts.proof_total,1);
+  assert.equal((await platform(item)).facts.proof,1);
   assert.equal((await advertiser(item)).facts.material,0);
   await edit('booking_reports',"reviewed_at=now()-interval '365 days'");
   assert.deepEqual((await advertiser(item)).facts,{});
@@ -152,7 +154,7 @@ test('UTC deadlines, denominator, delayed materials, interruption and 365-day cu
   await database.run(`INSERT INTO booking_execution_events(booking_id,original_start,original_end,actor_id,kind,note)
     SELECT id,start_date,end_date,$2,'unreachable','Temporary interruption' FROM campaign_platforms WHERE id=$1`,
   [item.id,buyer.id]);
-  assert.deepEqual((await platform(item)).facts,{completed:1,completed_total:1,proof:0,proof_total:0,failures:0});
+  assert.deepEqual((await platform(item)).facts,{completed:1,completed_total:1,proof:1,proof_total:1,failures:0});
   assert.deepEqual((await advertiser(item)).facts,{material:0,material_total:1,decision:1,decision_total:2,failures:0});
 });
 
@@ -382,4 +384,39 @@ test('acceptance waits for a concurrent decision on another campaign with the sa
   assert.equal(confirmed.status,200);
   assert.equal((await rate(last,host,left)).data.own.moderation,'held');
   assert.equal((await rate(prior)).data.own.moderation,'normal');
+});
+
+test('archived reviews remain contestable only by the original parties, without reopening submission',async () => {
+  const item=await finish();
+  assert.equal((await rate(item)).status,201);
+  assert.equal((await rate(item,host,right)).status,201);
+  assert.equal((await api('platforms/'+item.siteId,host.token,undefined,'DELETE')).status,200);
+  const review=await read(item,buyer);
+  assert.equal(review.archived,true);
+  assert.equal(review.can_submit,false);
+  assert.equal(review.received.can_report,true);
+  assert.equal((await rate(item)).status,404);
+  const history=await api(root+'history?id='+item.id,buyer.token);
+  assert.equal(history.data[0].archived_feedback,true);
+  assert.equal(history.data[0].rating.included,true);
+  assert.equal((await act(review.received,buyer.token,'reported')).status,200);
+  const reported=await read(item,buyer);
+  assert.equal(reported.received.can_report,false);
+  assert.equal((await act(reported.received,admin,'hidden')).status,200);
+  const old=await read(item,host);
+  assert.equal(old.own.can_appeal,true);
+  assert.equal((await act(old.own,host.token,'appeal')).status,200);
+  await database.run('UPDATE platforms SET user_id=$2 WHERE id=$1',[item.siteId,other.id]);
+  assert.equal((await api(root+item.id,await login(api,other.username))).status,404);
+  assert.equal((await read(item,host)).own.moderation,'appeal');
+});
+
+test('archive does not reveal a single private review to its recipient before release',async () => {
+  const item=await finish();
+  assert.equal((await rate(item)).status,201);
+  assert.equal((await api('platforms/'+item.siteId,host.token,undefined,'DELETE')).status,200);
+  const archive=await read(item,host);
+  assert.equal(archive.can_submit,false);
+  assert.equal(archive.received,undefined);
+  assert.equal((await rate(item,host,right)).status,404);
 });

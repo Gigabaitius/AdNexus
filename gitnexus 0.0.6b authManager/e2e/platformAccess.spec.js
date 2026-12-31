@@ -1,4 +1,4 @@
-const { test, expect, login, fits } = require('./fixtures');
+const { test, expect, login, fits, password } = require('./fixtures');
 const { marketplace, unique } = require('../testing/marketplace');
 const { database } = require('../testing/app');
 
@@ -87,4 +87,86 @@ test('the owner can cancel draft removal or release one place and create a repla
   await expect(page.locator('#owner-list')).toContainText(name);
   await expect(count).toContainText('3 of 3 platforms');
   await expect(add).toBeDisabled();
+});
+
+test('two pricing tabs preserve the accepted rate and a retired listing releases its slot', async ({page,context,baseURL}) => {
+  test.setTimeout(60000);
+  const {member,publish,api} = marketplace(baseURL);
+  const publisher = await member('Local');
+  const site = await publish(publisher,{pricing_model:'hybrid',pricing:{flat_daily:100,cpm:2}});
+  await publish(publisher);
+  await publish(publisher);
+  await login(page,publisher.username);
+  await page.getByRole('link',{name:'Platforms',exact:true}).click();
+  const second = await context.newPage();
+  await second.goto('/pages/account.html#platforms');
+  const cards = [page,second].map(tab => tab.locator('#owner-list article').filter({hasText:site.name}));
+  for (const card of cards) {
+    await card.getByText('Edit rates').click();
+    await expect(card.getByLabel('FLAT DAILY · EUR')).toHaveValue(/^100(\.00)?$/);
+  }
+  await cards[0].getByLabel('FLAT DAILY · EUR').fill('120');
+  await cards[0].getByText('Save rates').click();
+  await expect(page.locator('#platform-status')).toContainText('Rates updated');
+  await cards[1].getByLabel('CPM · EUR').fill('3');
+  await cards[1].getByText('Save rates').click();
+  const conflict = cards[1].getByRole('alert');
+  await expect(conflict).toContainText('Your edit · 100 EUR / day + 3 EUR CPM');
+  await expect(conflict).toContainText(/Current · 120(\.00)? EUR \/ day \+ 2(\.00)? EUR CPM/);
+  const [offer] = (await api('platforms/search?ids='+site.id)).data;
+  expect([offer.pricing.rate,offer.pricing.metricRate]).toEqual([120,2]);
+  await conflict.getByText('Reload current rates').click();
+  await expect(cards[1]).toContainText('120 EUR / day + 2 EUR CPM');
+  await second.close();
+
+  const add = page.locator('#add-platform');
+  await cards[0].getByText('Pause orders').click();
+  await expect(cards[0]).toContainText('New orders paused');
+  await expect(add).toBeDisabled();
+  const retire = cards[0].getByRole('button',{name:'Retire platform'});
+  page.once('dialog',dialog=>dialog.dismiss());
+  await retire.click();
+  await expect(page.locator('#platform-capacity')).toContainText('3 of 3 platforms');
+  page.once('dialog',dialog=>dialog.accept());
+  await retire.click();
+  await expect(page.locator('#platform-capacity')).toContainText('2 of 3 platforms');
+  await expect(cards[0]).toHaveCount(0);
+  await expect(add).toBeEnabled();
+  expect((await api('platforms/'+site.id,publisher.token)).status).toBe(404);
+  await fits(page);
+});
+
+test('returning a listing invalidates an old approval and validation follows the selected decision', async ({page,baseURL}) => {
+  const {member,api} = marketplace(baseURL);
+  const owner = await member('Local');
+  const name = unique('News');
+  const result = await api('platforms',owner.token,{name,type:'website',url:'https://example.com/'+name,
+    pricing_model:'cpm',pricing:{cpm:10},currency:'EUR',audience_size:2000,ad_formats:{supports_native:true}});
+  const path = 'platforms/'+result.data.id;
+  const submit = () => api(path+'/submit-moderation',owner.token,{});
+  expect((await submit()).data.review_round).toBe(1);
+  await login(page,'DemoAdmin');
+  await expect(page.locator('.admin-main')).toBeVisible();
+  await page.goto('/pages/account.html#review');
+  const card = page.locator('#review-list article').filter({hasText:name});
+  await expect(card).toContainText('Submission 1');
+  const admin = await api('users/login',null,{usernameOrEmail:'DemoAdmin',password});
+  const changes = await api('platforms/moderation/'+result.data.id,admin.accessToken,
+    {decision:'requires_changes',notes:'Clarify the name',review_round:1});
+  expect(changes.status).toBe(200);
+  expect((await api(path,owner.token,{name:name+' revised'},'PUT')).status).toBe(200);
+  expect((await submit()).data.review_round).toBe(2);
+
+  const notes = card.getByLabel('Feedback for the owner');
+  const approve = card.getByRole('button',{name:'Approve',exact:true});
+  await card.getByText('Request changes').click();
+  expect(await notes.evaluate(el=>el.validity.customError)).toBe(true);
+  await approve.click();
+  await expect(card).toContainText(name+' → '+name+' revised');
+  await expect(page.locator('#review-status')).toContainText('Submission changed');
+  await card.getByRole('button',{name:'Reject',exact:true}).press('Enter');
+  expect(await notes.evaluate(el=>el.validity.customError)).toBe(true);
+  await approve.press('Enter');
+  await expect(card).toHaveCount(0);
+  expect((await api(path,owner.token)).data.status).toBe('active');
 });

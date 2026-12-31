@@ -65,6 +65,34 @@ test('campaign shortlist survives a new session, stays private and clears only o
   await check(update(2,{add:[option]}),409);
 });
 
+test('a changed minimum invalidates old single and batch requests until the new selection is confirmed',async () => {
+  const {buyer,owner,option,id,update,read} = await fixture();
+  const second = {...option,id:(await market.publish(owner)).id};
+  await approveObject(api,buyer.token,id);
+  const initial = await check(update(0,{add:[option,second]}));
+  const message = 'Both listings are in this proposal';
+  const send = (platforms,revision=1) => api('campaigns/requests',buyer.token,
+    {campaignId:id,selection_revision:revision,object_version:1,message,platforms});
+  const offer = site => ({...site,model:'cpm',currency:'EUR',rate:10});
+  const first = offer(option), old = offer(second);
+  const current = {...old,minimum_budget:90};
+  await check(api('platforms/'+second.id+'/pricing',owner.token,{minimum_budget:90,currency:'EUR'},'PUT'));
+  for (const platforms of [[old],[first,old],[first,{...old,minimum_budget:0}],[first,current]]) {
+    await check(send(platforms),409);
+  }
+  const unchanged = await read();
+  assert.deepEqual(unchanged.requested,[]);
+  assert.deepEqual(unchanged.selection,initial);
+  assert.deepEqual(await database.all("SELECT id FROM notifications WHERE type='placement_requested' AND user_id=$1",[owner.id]),[]);
+  const accepted = await check(update(1,{add:[second]}));
+  assert.equal(accepted.items[1].pricing.minimum_budget,90);
+  await check(send([{...current,minimum_budget:89.99}],accepted.revision),409);
+  await check(send([first,current],accepted.revision),201);
+  const incoming = await check(api('campaigns/requests?box=incoming',owner.token));
+  assert.deepEqual(incoming.map(r=>r.message),[message,message]);
+  assert.deepEqual((await read()).selection.items,[]);
+});
+
 test('one writer wins, a stale device cannot undo removal or send, unavailable sites can be removed',async () => {
   const {buyer,owner,site,id,option,update,read,send} = await fixture();
   const next = await login(api,buyer.username);

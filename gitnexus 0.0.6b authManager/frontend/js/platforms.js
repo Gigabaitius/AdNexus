@@ -7,7 +7,7 @@ import { loadPageReports } from './adPageReviews.js';
 import { loadObjects } from './adObjects.js';
 import auth from './authManager.js';
 import { ownershipPanel, loadProofQueue } from './ownership.js';
-import { listing, periodDays, element, button, paginate } from './listing.js';
+import { listing, rate, periodDays, element, button, paginate } from './listing.js';
 
 const byId = id => document.getElementById(id);
 const base = '/api/platforms';
@@ -17,7 +17,7 @@ const review = byId('review-list');
 const add = byId('add-platform');
 const formats = [...form.querySelectorAll('input[type=checkbox][name^="supports_"]')];
 const fields = ['name', 'url', 'type', 'description', 'primary_category', 'currency', 'pricing_model'];
-let draftId;
+let draftId, draftPricingRevision;
 
 async function run(statusId, action, trigger) {
   const status = byId(statusId);
@@ -49,6 +49,7 @@ form.elements.pricing_model.addEventListener('change', tariffFields);
 function edit(item) {
   form.reset();
   draftId = item?.id;
+  draftPricingRevision = item?.pricing?.pricing_revision;
   form.elements.claim.parentElement.hidden = !!draftId;
   if (item) {
     const price = item.pricing;
@@ -84,6 +85,7 @@ function closeEditor() {
 async function save() {
   if (!formats.some(box => box.checked)) throw new Error('Choose at least one ad format.');
   const data = Object.fromEntries(fields.map(key => [key, form.elements[key].value.trim()]));
+  if (draftId) data.pricing_revision = draftPricingRevision;
   if (!draftId && form.elements.claim.checked) data.claim = true;
   data.audience_size = Number(form.elements.audience_size.value);
   const input = form.elements;
@@ -151,6 +153,16 @@ function intakeControls(item, page) {
   else panel.append(element('p', 'Accepting orders'));
   if (item.is_verified) row.append(item.orders_paused ? action('Resume orders', 'resume') : action('Pause orders', 'pause'));
   if (!item.access_lost) row.append(action('Report lost access', 'report_loss'));
+  if (item.retire_revision) row.append(button('Retire platform', event => {
+    if (!confirm('Retire “' + item.name + '” and free one slot? This permanently removes the listing from your account and the catalog. Booking history stays available.')) return;
+    run('platform-status', async () => {
+      await auth.fetch(base + '/' + item.id + '/retire', {
+        method: 'DELETE', body: JSON.stringify({ revision: item.retire_revision })
+      });
+      await loadMine(1);
+      return 'Platform retired';
+    }, event.currentTarget);
+  }));
   panel.append(row);
   return panel;
 }
@@ -180,7 +192,23 @@ function editRates(item, page) {
     event.preventDefault();
     run('platform-status', async () => {
       const rates = Object.fromEntries([...new FormData(editor)].map(([key, value]) => [key, Number(value)]));
-      await auth.fetch(base + '/' + item.id + '/pricing', { method: 'PUT', body: JSON.stringify(rates) });
+      try {
+        await auth.fetch(base + '/' + item.id + '/pricing', {
+          method: 'PUT', body: JSON.stringify({ ...rates, pricing_revision: price.pricing_revision })
+        });
+      } catch (error) {
+        if (error.status !== 409) throw error;
+        const { data } = await auth.fetch(base + '/' + item.id);
+        editor.inert = true;
+        const conflict = element('div', null, 'issue');
+        conflict.setAttribute('role', 'alert');
+        conflict.append(element('p', 'Rates changed in another session. Your edits were not saved.'),
+          element('p', 'Originally · ' + rate(price)), element('p', 'Your edit · ' + rate({ ...price, ...rates })),
+          element('p', 'Current · ' + rate(data.pricing)),
+          button('Reload current rates', () => loadMine(page)));
+        panel.append(conflict);
+        return;
+      }
       await loadMine(page);
       return 'Rates updated for new requests';
     }, save);
@@ -229,7 +257,7 @@ function loadMine(page = 1, message = '') {
   });
 }
 
-function decisionForm(item) {
+function decisionForm(item, page) {
   const decision = element('form', null, 'decision');
   decision.method = 'post';
   const notes = element('textarea');
@@ -241,6 +269,7 @@ function decisionForm(item) {
   for (const [label, value] of [['Request changes', 'requires_changes'], ['Reject', 'rejected'], ['Approve', 'approved']]) {
     const action = element('button', label, value === 'approved' ? 'primary' : 'secondary');
     action.value = value;
+    if (value === 'approved') action.addEventListener('click', () => notes.setCustomValidity(''));
     decision.append(action);
   }
   decision.addEventListener('submit', event => {
@@ -255,8 +284,13 @@ function decisionForm(item) {
       for (const control of decision.elements) control.disabled = true;
       try {
         await auth.fetch(base + '/moderation/' + item.platform_id, {
-          method: 'POST', body: JSON.stringify({ decision: value, notes: notes.value.trim() || undefined })
+          method: 'POST', body: JSON.stringify({
+            decision: value, review_round: item.review_round, notes: notes.value.trim() || undefined
+          })
         });
+      } catch (error) {
+        if (error.status === 409) await loadReview(page, item);
+        throw error;
       } finally {
         for (const control of decision.elements) control.disabled = false;
       }
@@ -268,15 +302,28 @@ function decisionForm(item) {
   return decision;
 }
 
-function loadReview(page = 1) {
+function reviewChanges(previous, item) {
+  const panel = element('div', null, 'issue');
+  panel.append(element('p', 'Submission ' + previous.review_round + ' was replaced by submission ' + item.review_round + '.'));
+  for (const key of ['name', 'url', 'type', 'description', 'audience_size']) {
+    if (previous[key] !== item[key]) {
+      panel.append(element('p', key.replaceAll('_', ' ') + ' · ' + (previous[key] ?? '—') + ' → ' + (item[key] ?? '—')));
+    }
+  }
+  if (rate(previous) !== rate(item)) panel.append(element('p', 'Rates · ' + rate(previous) + ' → ' + rate(item)));
+  return panel;
+}
+
+function loadReview(page = 1, previous = null) {
   return run('review-status', async () => {
     const result = await auth.fetch(base + '/moderation/pending?page=' + page);
     review.replaceChildren();
     for (const item of result.data.data) {
       const card = listing(item);
-      card.append(element('p', 'Owner · ' + item.owner_username));
+      card.append(element('p', 'Owner · ' + item.owner_username + ' · Submission ' + item.review_round));
+      if (previous?.platform_id === item.platform_id) card.append(reviewChanges(previous, item));
       if (item.user_id === auth.user.id) card.append(element('p', 'Another moderator must review your listing.'));
-      else card.append(decisionForm(item));
+      else card.append(decisionForm(item, page));
       review.append(card);
     }
     if (!review.childElementCount) review.append(element('p', 'No platforms awaiting review.', 'empty'));

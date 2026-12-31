@@ -3,6 +3,7 @@ import { observationLabel, deliveryFields, deliveryRecord, utcValue } from './de
 import auth from './authManager.js';
 import { element, button, paginate } from './listing.js';
 import { field, timestamp } from './bookingReview.js';
+import { adPreview } from './adPreview.js';
 
 const base = '/api/campaigns/settlement/';
 const labels = {
@@ -37,7 +38,8 @@ export function deadlineNotice(item) {
 
 const money = (amount, currency) => Number(amount).toFixed(2) + ' ' + currency;
 
-function facts(record) {
+function facts(data, reviewer) {
+  const record = data.evidence;
   const box = element('details', null, 'settlement-evidence');
   const t = record.terms;
   box.append(element('summary', 'Evidence at opening'),
@@ -52,8 +54,26 @@ function facts(record) {
     for (const text of values) if (text) row.append(element('p',text,'notes'));
     box.append(row);
   }
-  for (const ad of record.ads || []) line('Ad ' + ad.version + ' · ' + ad.status, ad.submitted_at,
-    [ad.headline, ad.body, ad.cta, ad.landing_url, ad.review_comment]);
+  for (const ad of record.ads || []) {
+    line('Ad ' + ad.version + ' · ' + ad.status, ad.submitted_at,
+      [ad.headline, ad.body, ad.cta, ad.landing_url, ad.review_comment]);
+    if (ad.status !== 'approved') continue;
+    const unavailable = 'Approved file unavailable. The image or recording cannot be verified here. ' +
+      'Before a decision, each party can cite other evidence once in Bookings → Settlement and disputes → Add statement.';
+    if (!ad.files?.length) {
+      if (record.format !== 'native') box.append(element('p',unavailable,'notes'));
+      continue;
+    }
+    const url = reviewer ? base + 'reviews/' + data.booking_id + '/' + data.case_id
+      : '/api/campaigns/bookings/' + data.booking_id + '/creative';
+    const preview = element('div');
+    box.append(preview);
+    // Load only on demand. Closing the evidence releases the blob URL.
+    box.addEventListener('toggle', () => {
+      preview.replaceChildren();
+      if (box.open) preview.append(adPreview(record.format,url,ad,unavailable).panel);
+    });
+  }
   for (const p of record.publications || []) {
     line('Publication #' + p.id + ' · Ad ' + p.creative_version + ' · Evidence submitted',
       p.submitted_at, [p.publication_url || p.evidence_reference, p.note]);
@@ -69,7 +89,7 @@ function facts(record) {
   return box;
 }
 
-function history(data, content) {
+function history(data, content, reviewer) {
   for (const entry of data.cases) {
     const block = element('div', null, 'settlement-event');
     block.append(element('strong', (entry.round === 1 ? 'Dispute' : 'Appeal') + ' · ' + entry.opened_by),
@@ -93,7 +113,29 @@ function history(data, content) {
     }
     content.append(block);
   }
-  if (data.evidence) content.append(facts(data.evidence));
+  if (data.evidence) content.append(facts(data,reviewer));
+}
+
+// Keep the entire decision form (including interval controls) in place. A new
+// statement cannot silently advance the revision on the next click.
+function showNewStatements(form, data, latest) {
+  const previous = data.cases.at(-1).statements;
+  const added = latest.cases.at(-1).statements.filter(s => !previous.some(old => old.role === s.role));
+  if (!added.length || data.case_id !== latest.case_id || data.assignment_revision !== latest.assignment_revision ||
+      !['disputed','appeal'].includes(latest.state)) return false;
+  const notice = element('div',null,'settlement-event');
+  notice.setAttribute('role','alert');
+  notice.append(element('strong','Decision not saved. Review the new evidence before submitting again.'));
+  for (const statement of added) {
+    notice.append(element('mark','New statement · ' + statement.role), timestamp(statement.at),
+      element('p',statement.note,'notes'));
+  }
+  const confirm = field(notice,'I reviewed the new evidence','input',{type:'checkbox',required:true});
+  confirm.parentElement.className = 'accept-amount';
+  form.prepend(notice);
+  confirm.focus();
+  Object.assign(data,latest);
+  return true;
 }
 
 function publicationFields(form, record) {
@@ -197,12 +239,23 @@ export function settlementPanel(item, refresh, reviewer = false, recover) {
       if (data.due_on) content.append(element('p',deadlines[data.obligation] + ' · ' + (data.obligation === 'missing_proof' ? 'after ' : '') + data.due_on + ' UTC' +
         (data.overdue ? ' · Overdue' : ''),'notes'));
       if (data.can_open) content.append(element('p','Manual dispute deadline · ' + data.dispute_until + ' UTC. Final acceptance or automatic review ends this window earlier.'));
-      history(data,content);
+      history(data,content,reviewer);
       const form = formFor(data,reviewer,async body => {
         try {
           await auth.fetch(url,{ method:'POST', body: JSON.stringify(body) });
           await refresh('Settlement updated');
         } catch (error) {
+          if (reviewer && error.status === 409) {
+            try {
+              const { data: latest } = await auth.fetch(url);
+              if (token !== generation || showNewStatements(form,data,latest)) return;
+            } catch (readError) {
+              if (![403,404].includes(readError.status)) {
+                message.textContent = 'Review changed. Could not load updates. Your draft is still here. Retry to check again.';
+                return;
+              }
+            }
+          }
           if (reviewer && [403,404,409].includes(error.status)) {
             content.replaceChildren();
             return refresh('Review changed. Check your current assignments before deciding.');

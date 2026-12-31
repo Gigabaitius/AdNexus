@@ -226,3 +226,25 @@ test('a reviewer losing the role while waiting cannot conclude an escalation', a
   assert.equal((await api(review,moderator,input)).status,201);
   assert.equal((await api(review,moderator,input)).status,404);
 });
+
+test('corrections after an on-time first handoff do not create a late material event',async () => {
+  const item=await reserve(api,buyer,host,await market.publish(host),5,1,'native',{materialDays:2});
+  const path=base+item.id+'/creative';
+  assert.equal((await submit(item)).status,200);
+  await setWindow(database,item,1);
+  await database.run('UPDATE booking_creatives SET submitted_at=$2 WHERE booking_id=$1',
+    [item.id,day(-1)+'T23:59:59Z']);
+  assert.equal((await api(path+'/review',host.token,
+    {revision:1,decision:'changes_requested',comment:'Adjust the title'})).status,200);
+  await sweep();
+  assert.equal((await state(item)).delay,null);
+  assert.deepEqual(await task(buyer),['creative_revise']);
+  await setWindow(database,item,0);
+  await database.run('UPDATE booking_creatives SET submitted_at=$2 WHERE booking_id=$1',
+    [item.id,day(-2)+'T23:59:59Z']);
+  await sweep();
+  const after=await state(item);
+  assert.equal(after.delay,'review_late');
+  assert.deepEqual(after.data.map(e=>e.kind),['review_late']);
+  assert.deepEqual(await task(buyer),['change_recover']);
+});

@@ -167,6 +167,7 @@ class PlatformModel extends BaseModel {
       pv.verification_status,
       pv.verification_level,
       pm.moderation_status,
+      pm.review_round,
       pm.total_reports,
       pm.moderation_priority
     FROM ${this.tableName} p
@@ -323,6 +324,7 @@ class PlatformModel extends BaseModel {
     const data = await this.safeQuery('all', `
       SELECT p.*, pm.moderation_status, pm.moderation_notes, ${offer.tradable} AS accepting_orders,
         CASE WHEN p.status='draft' THEN p.updated_at::text END AS draft_revision,
+        CASE WHEN p.status='active' THEN p.updated_at::text END AS retire_revision,
         v.verification_status = 'verified' AS is_verified,
         v.verification_status, v.ownership_method,
         proof.expires_at AT TIME ZONE 'UTC' AS valid_until,

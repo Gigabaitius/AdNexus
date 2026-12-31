@@ -27,8 +27,10 @@ function checkTariff(value, helpers) {
   return valid ? value : helpers.message({ custom: 'Specify one rate per component of the selected pricing model' });
 }
 
+const revision = Joi.number().integer().positive().max(2147483647);
 const platformValidation = {
   updatePricing: Joi.object({
+    pricing_revision: revision.default(1),
     pricing_model: Joi.string().valid(...Object.values(PRICING_MODELS)),
     currency: Joi.string().uppercase().valid('USD', 'EUR', 'GBP', 'RUB'),
     ...Object.fromEntries(priceFields.map(field => ['price_' + field, rate])),
@@ -37,7 +39,7 @@ const platformValidation = {
     price_negotiable: Joi.boolean(),
     bulk_discount_rates: Joi.object().unknown(),
     seasonal_pricing: Joi.object().unknown()
-  }).min(1),
+  }).min(2),
   /** Схема валидации для создания площадки
    * @type {import('joi').ObjectSchema}
    */
@@ -154,6 +156,7 @@ const platformValidation = {
    * @type {import('joi').ObjectSchema}
    */
   updatePlatform: Joi.object({
+    pricing_revision: revision,
     // Основные поля
     name: Joi.string()
       .min(MODEL_LIMITS.PLATFORM.NAME_MIN)
@@ -369,7 +372,7 @@ const platformValidation = {
   /** Схема валидации для верификации
    * @type {import('joi').ObjectSchema}
    */
-  discardDraft: Joi.object({ revision: Joi.string().max(64).required() }).required(),
+  removal: Joi.object({ revision: Joi.string().max(64).required() }).required(),
   platformId: Joi.object({ id: Joi.number().integer().positive().max(2147483647).required() }),
   verificationPage: Joi.object({ page: Joi.number().integer().positive().max(1000000).default(1) }),
   checkProof: Joi.object({ challenge_id: Joi.string().guid().required() }),
@@ -415,6 +418,7 @@ const platformValidation = {
    * @type {import('joi').ObjectSchema}
    */
   moderate: Joi.object({
+    review_round: revision.default(1),
     decision: Joi.string()
       .valid('approved', 'rejected', 'requires_changes')
       .required()

@@ -98,6 +98,11 @@ function linkForm(result, send) {
 
 function render(content, result, send) {
   const current = result.data[0];
+  if (['ready','changes_requested','submitted'].includes(result.publication_status)) {
+    content.append(element('p', result.public_channel
+      ? 'Public links must point to @' + result.public_channel + '. Check the post content and timing manually.'
+      : 'The destination cannot be matched automatically. Verify the platform, post content and timing manually.'));
+  }
   if (result.creative_version && !current) {
     content.append(element('h4', 'Approved ad · Version ' + result.creative_version, 'ad-version'));
   }
