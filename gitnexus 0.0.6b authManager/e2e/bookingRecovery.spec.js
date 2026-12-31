@@ -194,3 +194,26 @@ test('late material can still be sent before placement and immediately transfers
   expect(await tasks(owner)).toEqual(['creative_review']);
   await fits(page);
 });
+
+test('a correction after an on-time first handoff does not show a missed deadline', async ({page,baseURL}) => {
+  const {db,market,buyer,owner,api} = await pair(baseURL);
+  const item = await reserve(api,buyer,owner,await market.publish(owner),5,1,'native',{materialDays:2});
+  const path = 'campaigns/bookings/'+item.id+'/creative';
+  const submitted = await api(path,buyer.token,{action:'submit',revision:0,headline:'Guide',
+    body:'Walk through the old town',cta:'Join',landing_url:'https://example.com/guide'},'PUT');
+  expect(submitted.status).toBe(200);
+  await setWindow(db,item,1);
+  await db.run('UPDATE booking_creatives SET submitted_at=$2 WHERE booking_id=$1',[item.id,day(-1)+'T23:59:59Z']);
+  expect((await api(path+'/review',owner.token,{
+    revision:1,decision:'changes_requested',comment:'Adjust title'
+  })).status).toBe(200);
+  const card = await open(page,buyer,item,'creative');
+  await expect(card.locator('.creative .ad-state')).toHaveText('Changes requested');
+  await expect(card).not.toContainText('Material deadline missed');
+  await card.getByLabel('Headline').fill('Revised guide');
+  await card.getByText('Save ad draft').click();
+  await expect(card.locator('.creative .ad-state')).toHaveText('Private draft');
+  await page.reload();
+  await expect(card.locator('.creative .ad-state')).toHaveText('Private draft');
+  await expect(card).not.toContainText('Material deadline missed');
+});

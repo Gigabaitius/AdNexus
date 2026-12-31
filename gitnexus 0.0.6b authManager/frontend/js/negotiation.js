@@ -10,9 +10,11 @@ export function obligations(terms) {
     box.append(timing);
     return box;
   }
-  const late = !terms.access_lost && terms.status === 'confirmed' && terms.settlement_status === 'open' && !terms.review_pending
-    && ['empty', 'draft', 'changes_requested'].includes(terms.creative_status)
-    && terms.material_due < new Date().toISOString().slice(0, 10);
+  // A correction may be due after the first handoff. Only the server knows
+  // whether the first version was on time. Hide a stale hint on local submit.
+  const late = terms.delay === 'material_late' && !terms.access_lost &&
+    terms.status === 'confirmed' && terms.settlement_status === 'open' && !terms.review_pending &&
+    ['empty', 'draft', 'changes_requested'].includes(terms.creative_status);
   if (late) {
     const next = terms.role === 'publisher' ? 'Waiting for the advertiser to send the ad.' : 'Send the ad before placement starts.';
     box.append(element('p', 'Material deadline missed. ' + next +
