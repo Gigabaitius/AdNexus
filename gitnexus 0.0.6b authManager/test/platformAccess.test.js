@@ -145,6 +145,32 @@ test('duplicate aliases serialize across owners, distinct channels remain separa
   assert.equal((await proof(claimant, other)).data.status, 'verified');
 });
 
+test('retirement checks the current listing and identifies unresolved bookings before releasing a slot', async () => {
+  const owner = await market.member('Retiring');
+  const site = await market.publish(owner);
+  const read = async () => (await api('platforms',owner.token)).data[0];
+  const retire = (revision,token=owner.token) => api(path(site.id)+'/retire',token,{revision},'DELETE');
+  const old = (await read()).retire_revision;
+  assert.ok(old);
+  assert.equal((await retire(undefined)).status,400);
+  assert.equal((await retire(old,buyer.token)).status,404);
+  const booking = await reserve(api,buyer,owner,site);
+  await action(owner,site.id,'pause');
+  assert.equal((await retire(old)).status,409);
+  const blocked = await retire((await read()).retire_revision);
+  assert.equal(blocked.status,400);
+  assert.ok(blocked.message.includes('#'+booking.id));
+  const order = 'campaigns/bookings/'+booking.id;
+  const cancel = await api(order+'/changes',buyer.token,{kind:'cancel',previous_id:null});
+  const result = await api(order+'/decision',owner.token,{change_id:cancel.data.id,decision:'approved'});
+  assert.equal(result.status,200);
+  const fresh = (await read()).retire_revision;
+  assert.equal((await retire(fresh)).status,200);
+  assert.equal((await retire(fresh)).status,404);
+  assert.equal((await api('platforms',owner.token)).capacity.platforms_used,0);
+  assert.equal((await api('campaigns/bookings?id='+booking.id,buyer.token)).data[0].status,'cancelled');
+});
+
 test('owner pause and proof expiry preserve fulfilment and protect bookings that still require reporting', async () => {
   const owner = await market.member('Live');
   const item = await approvedBooking(market, buyer, owner);

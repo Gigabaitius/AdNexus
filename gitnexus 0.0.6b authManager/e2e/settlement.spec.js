@@ -58,7 +58,7 @@ test('publisher proposes a partial amount, advertiser accepts and closes the cam
 test('both sides see the dispute, evidence, ruling and appeal option', async ({ page,baseURL }) => {
   // Four sign-ins across three roles, including a return via an old decision link.
   test.setTimeout(60000);
-  const { buyer,publisher,item } = await prepare(baseURL);
+  const { buyer,publisher,item,market } = await prepare(baseURL);
   await require('../testing/app').database.run(`UPDATE booking_creatives SET submitted_at=now()-interval '3 days',
     reviewed_at=now()-interval '2 days' WHERE booking_id=$1`,[item.id]);
   const card = await booking(page,buyer,item.id);
@@ -95,6 +95,18 @@ test('both sides see the dispute, evidence, ruling and appeal option', async ({ 
   await dispute.getByLabel('Until (UTC)').last().fill(day(-1)+'T14:00');
   await dispute.getByLabel('Decision and reasons').fill('Partial delivery verified');
   await fits(page);
+  const path = 'campaigns/settlement/'+item.id;
+  const { case_id } = (await market.api(path,publisher.token)).data;
+  expect((await market.api(path,publisher.token,{case_id,action:'statement',note:'Updated publication log'})).status).toBe(201);
+  await dispute.getByText('Record decision').click();
+  await expect(dispute.locator('mark')).toHaveText('New statement · publisher');
+  await expect(dispute.getByRole('alert')).toContainText('Updated publication log');
+  await expect(dispute.getByLabel('Decision and reasons')).toHaveValue('Partial delivery verified');
+  await expect(dispute.getByLabel('Accepted amount')).toHaveValue('10.25');
+  await expect(dispute.getByLabel('From (UTC)')).toHaveCount(2);
+  const checked = dispute.getByLabel('I reviewed the new evidence');
+  await expect(checked).not.toBeChecked();
+  await checked.check();
   await dispute.getByText('Record decision').click();
   await expect(dispute).toHaveCount(0);
   await logout(page);

@@ -64,6 +64,30 @@ test('the last cent remains available, a permanent shortfall blocks the whole ba
   assert.deepEqual(await item.budget(), ['40.25', '0.00', '59.75']);
 });
 
+test('even a zero minimum cannot reopen a campaign after concurrent acceptance of the last cent', async () => {
+  const whileBlocked = require('../testing/whileBlocked');
+  const reports = require('../backend/services/campaign/reportService');
+  const item = await placement({budget:40.25});
+  const { buyer, campaignId } = item;
+  const site = await candidate(0);
+  const preview = async () => (await check(api('campaigns/drafts/' + campaignId + '/availability',buyer.token,
+    {platforms:[site.id]})))[0].budget_status;
+  const send = () => api('campaigns/requests',buyer.token,{campaignId,object_version:1,platforms:[site]});
+  const submitted = await item.submit(1000);
+  assert.equal(await preview(),'reserved');
+  // Hold the real acceptance transaction open until the request reaches its campaign lock.
+  const refusal = await whileBlocked(database, client => database.context.run(client, () =>
+    reports.review(buyer.id,item.id,{submission_id:submitted.id,decision:'confirmed'})), send);
+  assert.equal(refusal.status,409);
+  assert.equal(await preview(),'insufficient');
+  assert.deepEqual(await item.budget(),['40.25','0.00','0.00']);
+  const before = await item.draft();
+  assert.equal(before.can_close,true);
+  assert.equal(before.requested.length,1);
+  await check(send(),409);
+  assert.deepEqual(await item.draft(),before);
+});
+
 test('zero delivery needs a reason and explicit price approval, never inflates confirmed volume', async () => {
   const item = await placement();
   const zero = await item.submit(0);

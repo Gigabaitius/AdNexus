@@ -5,6 +5,7 @@ import { obligations } from './negotiation.js';
 import auth from './authManager.js';
 import { button, element, periodDays } from './listing.js';
 import { calendar } from './calendar.js';
+import { placementPrice, maxTotal } from './placementPrice.mjs';
 
 const units = { cpm: 'Impressions', cpc: 'Clicks', cpa: 'Actions' };
 
@@ -79,16 +80,17 @@ function offerForm(item, send, recheck) {
       return;
     }
     cutoff.textContent += ' ' + proofWindow(start.value, end.value);
-    const cents = n => BigInt(Math.round(Number(n) * 100));
-    const fixed = period ? cents(item.unit_price) * BigInt(days / period) : 0n;
-    let total = fixed;
-    if (unit) {
-      if (!volume.value || !volume.validity.valid) {
-        estimate.textContent = 'Enter planned ' + unit.toLowerCase() + ' to calculate the rate.';
-        return;
-      }
-      const charge = cents(item.metric_rate ?? item.unit_price) * BigInt(volume.valueAsNumber);
-      total += (item.metric ?? item.pricing_model) === 'cpm' ? (charge + 500n) / 1000n : charge;
+    if (unit && (!volume.value || !volume.validity.valid)) {
+      estimate.textContent = 'Enter planned ' + unit.toLowerCase() + ' to calculate the rate.';
+      return;
+    }
+    const { fixed, total } = placementPrice(item, days, volume?.valueAsNumber);
+    if (total <= 0n || total > maxTotal) {
+      const error = total <= 0n ? 'The total rounds to zero. Increase the volume.'
+        : 'The calculated total exceeds the limit. Reduce the volume or period.';
+      end.setCustomValidity(error);
+      estimate.textContent = error;
+      return;
     }
     const amount = (Number(total) / 100).toFixed(2);
     estimate.textContent = days + (days === 1 ? ' day' : ' days') + ' · Calculated total ' + amount + ' ' + item.currency;

@@ -20,7 +20,7 @@ class AdMedia extends HTMLElement {
         media.preload = 'metadata';
       }
       media.addEventListener('error', () => {
-        if (!signal.aborted) this.textContent = 'This file cannot be previewed in your browser.';
+        if (!signal.aborted) this.textContent = this.unavailable || 'This file cannot be previewed in your browser.';
       });
       this.src = URL.createObjectURL(file);
       media.src = this.src;
@@ -28,7 +28,7 @@ class AdMedia extends HTMLElement {
     } catch (error) {
       if (signal.aborted) return;
       if (error.status === 401) return location.replace('login.html');
-      this.textContent = 'Could not load the ad file. Refresh bookings to retry.';
+      this.textContent = this.unavailable || 'Could not load the ad file. Refresh bookings to retry.';
     }
   }
 
@@ -39,7 +39,7 @@ class AdMedia extends HTMLElement {
 }
 customElements.define('ad-media', AdMedia);
 
-export function adPreview(format, url, version) {
+export function adPreview(format, url, version, unavailable) {
   const panel = element('section', null, 'ad-preview ' + format);
   panel.setAttribute('aria-label', 'Ad preview');
   const media = element('div', null, 'ad-visual');
@@ -86,6 +86,7 @@ export function adPreview(format, url, version) {
       const asset = element('ad-media');
       asset.url = url;
       asset.file = files[index];
+      asset.unavailable = unavailable;
       frame.replaceChildren(asset);
     }
     show(0);

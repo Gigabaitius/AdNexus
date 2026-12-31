@@ -14,8 +14,8 @@ async function inventory(ids, start, end, excludeBooking = null) {
   const rows = await database.all(`SELECT p.id, p.url, p.reputation_version, pp.currency, ${offer.period} AS period,
       to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS today,
       av.availability_type, av.availability_schedule,
-      av.advance_booking_days, av.max_booking_duration_days, av.blackout_dates, av.booked_dates,
-      pp.minimum_duration_days, pp.minimum_budget,
+      av.advance_booking_days, ${offer.maximumDays} AS max_booking_duration_days, av.blackout_dates, av.booked_dates,
+      ${offer.minimumDays} AS minimum_duration_days, pp.minimum_budget,
       ARRAY(SELECT to_char(day, 'YYYY-MM-DD') FROM platform_blocked_days
         WHERE platform_id = p.id AND day BETWEEN $2 AND $3) AS blocked,
       (SELECT coalesce(json_agg(json_build_object('start', start_date, 'end', end_date)), '[]')
@@ -73,6 +73,9 @@ async function check(id, start, end, excludeBooking) {
   if (count < 1 || count > 366) throw new ValidationError('Choose between 1 and 366 days');
   const calendar = await availability(id, start, end, excludeBooking);
   if (count < calendar.min_days || count > calendar.max_days) {
+    // A move cannot change the duration. Refresh stale approvals so the two
+    // parties can see the new limits and decline or withdraw the change.
+    if (excludeBooking) throw new AppError('Booking duration no longer fits the platform limits.', 409);
     throw new ValidationError(`Choose between ${calendar.min_days} and ${calendar.max_days} days`);
   }
   const busy = calendar.days.find(slot => slot.status !== 'available');

@@ -64,7 +64,7 @@ class UserModel extends BaseModel {
    * @returns {Promise<Object|null>} Найденный пользователь
    */
   static async findByEmail(email) {
-    const query = `SELECT * FROM ${this.tableName} WHERE email = ?`;
+    const query = `SELECT * FROM ${this.tableName} WHERE account_email_key(email) = account_email_key(?)`;
     return await this.safeQuery('get', query, [email]);
   }
 

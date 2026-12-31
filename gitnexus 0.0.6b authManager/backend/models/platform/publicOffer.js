@@ -1,7 +1,7 @@
 // The catalog and the placement transaction must agree about publication and the current rate.
 const { database } = require('../../config/database');
 const { AppError } = require('../../utils/errors');
-const periodDays = { daily: 1, weekly: 7, monthly: 30 };
+const { periodDays } = require('../../../frontend/js/placementPrice.mjs');
 const fixedFields = Object.keys(periodDays).map(period => 'flat_' + period);
 const metrics = ['cpm', 'cpc', 'cpa'];
 const priceFields = [...fixedFields, ...metrics];
@@ -33,10 +33,13 @@ END`;
 // A first request must allow at least one full billing period, respecting lead time.
 // The calendar also checks occupancy before sending, proposing and confirming.
 const intervalDays = `CASE ${period} WHEN 'weekly' THEN 7 WHEN 'monthly' THEN 30 ELSE 1 END`;
+// The calendar, catalogue and pending changes all use inclusive booking days.
+const minimumDays = 'greatest(pp.minimum_duration_days,1)';
+const maximumDays = 'least(nullif(av.max_booking_duration_days,0),366)';
 const bookingWindow = `
   to_char((now() AT TIME ZONE 'UTC')::date + greatest(av.advance_booking_days,1), 'YYYY-MM-DD') AS earliest_start,
-  ceil(greatest(pp.minimum_duration_days,1)::numeric / (${intervalDays}))::int * (${intervalDays}) AS required_days,
-  least(av.max_booking_duration_days,366) AS maximum_days`;
+  ceil(${minimumDays}::numeric / (${intervalDays}))::int * (${intervalDays}) AS required_days,
+  ${maximumDays} AS maximum_days`;
 
 const joins = `FROM platforms p
   JOIN platform_moderation pm ON pm.platform_id = p.id
@@ -61,4 +64,4 @@ async function lockEligible(ids) {
   if (rows.length !== ids.length) throw new AppError('Platform unavailable. Check ownership and order intake.', 409);
 }
 
-module.exports = { bookingWindow, tradable, lockEligible, periodDays, fixedFields, metrics, priceFields, formats, formatList, rate, period, metric, metricRate, joins, published };
+module.exports = { minimumDays, maximumDays, bookingWindow, tradable, lockEligible, periodDays, fixedFields, metrics, priceFields, formats, formatList, rate, period, metric, metricRate, joins, published };

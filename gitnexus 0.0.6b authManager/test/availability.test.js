@@ -166,10 +166,12 @@ test('a repeating closure defeats every weekly start even across a very long cam
 
 test('minimum changes by one cent or to a different currency require review before confirmation', async () => {
   const request = await propose(await campaign(1,30),5);
+  let pricing_revision = 1;
   async function minimum(amount, currency) {
     const update = await api('platforms/'+site.id+'/pricing',owner.token,
-      {minimum_budget:amount,currency},'PUT');
+      {minimum_budget:amount,currency,pricing_revision},'PUT');
     assert.equal(update.status,200,update.message);
+    pricing_revision = update.data.pricing_revision;
     return (await inbox(request)).availability.conflicts;
   }
   assert.deepEqual(await minimum(50.01,'EUR'),['minimum']);

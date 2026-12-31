@@ -90,6 +90,7 @@ test('a report dispute freezes acceptance and retains all evidence and statement
   assert.equal((await dispute(item)).status, 409);
   assert.equal((await accept(item, report.data.id)).status, 409);
   assert.equal((await rule(item,id,{},host.token)).status, 403);
+  const before = (await api(root + 'reviews/' + item.id, admin)).data;
   assert.equal((await dispute(item,'statement',id,host)).status, 201);
   assert.equal((await dispute(item,'statement',id,host)).status, 409);
   const review = (await api(root + 'reviews/' + item.id, admin)).data;
@@ -98,8 +99,13 @@ test('a report dispute freezes acceptance and retains all evidence and statement
   assert.equal(review.evidence.ads[0].status, 'approved');
   assert.equal(review.evidence.reports[0].id, report.data.id);
   assert.equal(review.evidence.terms.agreed_price, 40.25);
-  assert.equal((await rule(item,id,{amount:42})).status, 400);
-  const decisions = await Promise.all([rule(item,id),rule(item,id)]);
+  assert.equal(review.assignment_revision,before.assignment_revision);
+  assert.notEqual(review.revision,before.revision);
+  assert.equal((await rule(item,id,{revision:before.revision})).status,409);
+  assert.equal((await rule(item,id)).status,409); // Old clients must refresh too.
+  const revision = review.revision;
+  assert.equal((await rule(item,id,{revision,amount:42})).status, 400);
+  const decisions = await Promise.all([rule(item,id,{revision}),rule(item,id,{revision})]);
   assert.deepEqual(decisions.map(r => r.status).sort(), [200,409]);
   assert.equal((await details(item)).state, 'appealable');
   assert.equal((await campaign(item)).budget_remaining, '59.75');

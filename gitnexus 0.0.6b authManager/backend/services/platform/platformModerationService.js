@@ -12,7 +12,7 @@ const PlatformModel = require('../../models/platform/platformModel');
 const PlatformModerationModel = require('../../models/platform/platformModerationModel');
 const PlatformVerificationModel = require('../../models/platform/platformVerificationModel');
 const NotificationService = require('../notification/notificationService');
-const { BusinessError, NotFoundError } = require('../../utils/errors');
+const { AppError, BusinessError, NotFoundError } = require('../../utils/errors');
 const logger = require('../../utils/logger');
 
 class PlatformModerationService {
@@ -49,9 +49,10 @@ class PlatformModerationService {
       }
       await PlatformModel.updateStatus(platformId, 'pending_review');
       await PlatformModerationModel.updateStatus(platformId, 'pending', null, checks.warnings.join('; ') || null);
-      await database.run('UPDATE platform_moderation SET moderation_priority = $1 WHERE platform_id = $2',
-        [checks.warnings.length ? 'high' : 'normal', platformId]);
-      return { status: 'pending', automatic: false, warnings: checks.warnings };
+      const { review_round } = await database.get(`UPDATE platform_moderation
+        SET moderation_priority = $1, review_round = review_round + 1
+        WHERE platform_id = $2 RETURNING review_round`, [checks.warnings.length ? 'high' : 'normal', platformId]);
+      return { status: 'pending', review_round, automatic: false, warnings: checks.warnings };
     });
   }
 
@@ -119,8 +120,9 @@ class PlatformModerationService {
    * @param {string} decision - Решение
    * @param {string} notes - Примечания
    * @returns {Promise<Object>} Результат модерации
+   * @param {number} reviewRound Submission displayed to the reviewer
    */
-  static async moderatePlatform(platformId, moderatorId, decision, notes = null) {
+  static async moderatePlatform(platformId, moderatorId, decision, notes, reviewRound) {
     await database.withTransaction(async () => {
       const row = await database.get(
         'SELECT user_id, status, name FROM platforms WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [platformId]
@@ -129,6 +131,11 @@ class PlatformModerationService {
       await lockReviewer(moderatorId);
       if (row.user_id === moderatorId) throw new BusinessError('A different moderator must review your platform');
       if (row.status !== 'pending_review') throw new BusinessError('Platform is not pending moderation');
+      const submission = await database.get(
+        'SELECT review_round FROM platform_moderation WHERE platform_id = $1 FOR UPDATE', [platformId]);
+      if (submission?.review_round !== reviewRound) {
+        throw new AppError('Submission changed. Review the current listing before deciding.', 409);
+      }
       if (decision === 'approved') await requireVerified(row.user_id);
       const status = { approved: 'active', rejected: 'rejected', requires_changes: 'draft' }[decision];
       await PlatformModerationModel.updateStatus(platformId, decision, moderatorId, notes);

@@ -36,7 +36,8 @@ router.put('/:id',
 );
 
 router.delete('/:id', platformId, platformController.deletePlatform);
-router.delete('/:id/draft', platformId, validate(platformValidation.discardDraft), platformController.discardDraft);
+router.delete('/:id/draft', platformId, validate(platformValidation.removal), platformController.discardDraft);
+router.delete('/:id/retire', platformId, validate(platformValidation.removal), platformController.retirePlatform);
 
 // Управление статусом
 router.post('/:id/status',

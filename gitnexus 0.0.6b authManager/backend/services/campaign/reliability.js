@@ -36,6 +36,7 @@ function explain(row) {
   return {
     id:row.booking_id,role:row.role,platform_id:row.platform_id,url:row.platform_url,
     same_listing:row.same_listing,state:row.state,final_day:row.final_day,
+    archived_feedback:!row.same_listing && Boolean(row.reviewable),
     appealed:row.round===2,excluded,
     failure:!excluded && Boolean(row.failure),
     events:obligations(row).map(event=>({...event,counted:!excluded && counted.has(event.result)})),
@@ -61,7 +62,7 @@ async function history(user,{role,id,before}) {
     SELECT i.booking_id,i.platform_id,i.role,t.platform_url,
       p.reputation_version=i.platform_version AND p.user_id=i.publisher AS same_listing,
       to_char(${since},'YYYY-MM-DD') AS since,to_char(${today},'YYYY-MM-DD') AS until,
-      s.state,s.round,s.fault,s.agreed_price,s.accepted_amount::numeric(12,2) AS accepted_amount,s.currency,
+      o.reviewable,s.state,s.round,s.fault,s.agreed_price,s.accepted_amount::numeric(12,2) AS accepted_amount,s.currency,
       to_char(o.final_day,'YYYY-MM-DD') AS final_day,
       to_char(b.start_date,'YYYY-MM-DD') AS start_date,
       to_char(b.start_date-coalesce(t.material_days,1),'YYYY-MM-DD') AS material_due,

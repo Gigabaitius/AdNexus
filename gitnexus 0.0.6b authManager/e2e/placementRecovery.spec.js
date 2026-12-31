@@ -65,6 +65,22 @@ test('a date change that becomes impossible keeps the original dates and offers 
   await fits(page);
 });
 
+test('a stale reschedule approval explains the new minimum and keeps decline available',async ({page,baseURL}) => {
+  const {api,owner,move,item} = await pair(baseURL);
+  await move();
+  const card = await openTask(page,owner,/Review date change/);
+  await expect(card.getByText('Approve reschedule')).toBeVisible();
+  expect((await api('platforms/'+item.siteId+'/pricing',owner.token,{minimum_duration_days:4},'PUT')).status).toBe(200);
+  await card.getByText('Approve reschedule').click();
+  await expect(card.locator('.pending-change')).toContainText('at least 4 days');
+  await expect(card.getByText('Approve reschedule')).toHaveCount(0);
+  await card.getByText('Decline change').click();
+  await expect(card.locator('.pending-change')).toHaveCount(0);
+  await expect(card.locator('.reserved-terms')).toContainText(day(9)+' — '+day(11));
+  await expect(card.getByLabel('Change type').locator('option')).toHaveCount(1);
+  await fits(page);
+});
+
 test('a missed handoff with too little campaign time leads to mutual cancellation, not invalid dates',async ({page,baseURL}) => {
   const {api,buyer,owner,db,item,url} = await pair(baseURL);
   await setWindow(db,item,0,2);

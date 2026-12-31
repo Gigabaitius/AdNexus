@@ -18,6 +18,7 @@ const post = (path, body) => auth.fetch(base + path, { method: 'POST', body: JSO
 const terms = item => [item.objective?.replaceAll('_', ' '), item.ad_format, rate(item.pricing || item)]
   .filter(Boolean).join(' · ');
 const dates = item => item.start_date + ' — ' + item.end_date;
+const exhaustedBudget = 'The full campaign budget has been accepted. Start a new campaign to send another request.';
 
 function status(id, text = '', error = false) {
   byId(id).classList.toggle('error', error);
@@ -230,14 +231,17 @@ export function setupCampaigns(user) {
         const reason = option.currency && option.currency !== draft.currency
           ? 'Currency changed. Refresh the selection.'
           : option.budget_status === 'insufficient'
-            ? 'Minimum ' + option.minimum_budget + ' ' + option.currency +
-              ' exceeds the budget left after accepted placements. Remove this platform to continue.' : '';
+            ? option.minimum_budget
+              ? 'Minimum ' + option.minimum_budget + ' ' + option.currency +
+                ' exceeds the budget left after accepted placements. Remove this platform to continue.'
+              : exhaustedBudget
+            : '';
         const valid = option.slot && !reason;
         if (!valid) blocked = true;
         hint.className = valid ? 'notes' : 'issue';
         hint.textContent = reason || periodHint(option);
         if (valid && option.budget_status === 'reserved') {
-          hint.textContent += ' The minimum requires releasing another reserve. Negotiations reserve neither dates nor budget.';
+          hint.textContent += ' Booking requires releasing another reserve. Negotiations reserve neither dates nor budget.';
         }
       }
       byId('send').disabled = blocked || data.length !== hints.size;
@@ -270,10 +274,16 @@ export function setupCampaigns(user) {
     for (const item of draft?.selection.items || []) formats.set(item.id,item.format);
   }
 
-  async function refreshCatalog(draft) {
+  async function refreshCatalog(draft, resumeNew = false) {
+    // A picker value may still refer to the campaign under an open editor.
+    // Keep unsaved formats local to that editor across account section changes.
     const next = draft ? draft.selection.items.map(item => item.id) : [...selected(user)];
+    const unsaved = resumeNew ? new Map(formats) : null;
     const result = next.length ? await auth.fetch('/api/platforms/search?limit=20&ids=' + next.join(',')) : {data:[]};
     restore(draft);
+    if (unsaved) for (const id of ids) {
+      if (unsaved.has(id)) formats.set(id,unsaved.get(id));
+    }
     catalog = new Map(result.data.map(item => [item.id,item]));
   }
 
@@ -307,9 +317,11 @@ export function setupCampaigns(user) {
     }
     chosen.replaceChildren();
     const guide = byId('selection-guide');
+    const exhausted = draft && Number(draft.accepted_total) >= Number(draft.budget_total);
     guide.textContent = !draft ? 'Create a campaign to save your selection across devices.'
       : draft.settled_at ? 'This campaign is closed.'
       : draft.expired ? 'Choose a campaign with upcoming dates.'
+      : exhausted ? exhaustedBudget
       : !user.email_verified ? 'Verify your email in Profile before sending requests.'
       : !draft.ad_object ? 'Submit the advertising object for review. You can choose platforms now.'
       : draft.ad_object.page_review ? 'Check the reported page before sending new requests.'
@@ -317,8 +329,9 @@ export function setupCampaigns(user) {
       : draft.ad_object.status !== 'approved' ? 'See the review above and correct the object before sending.'
       : !ids.size ? 'Your object is approved. Choose a platform in the catalog.'
       : 'Selection saved. Review the current address, price, format and available dates below.';
-    let blocked = !user.email_verified || !!draft?.settled_at || !!draft?.expired || draft?.ad_object?.status !== 'approved' || !!draft?.ad_object?.page_review;
-    if (!ids.size) chosen.append(element('p', 'Choose one or more platforms in the catalog.', 'empty'));
+    let blocked = exhausted || !user.email_verified || !!draft?.settled_at || !!draft?.expired ||
+      draft?.ad_object?.status !== 'approved' || !!draft?.ad_object?.page_review;
+    if (!ids.size && !exhausted) chosen.append(element('p', 'Choose one or more platforms in the catalog.', 'empty'));
     for (const id of ids) {
       const item = catalog.get(id);
       const card = element('article', null, 'listing');
@@ -334,8 +347,14 @@ export function setupCampaigns(user) {
       if (!draft?.settled_at && !draft?.expired && (draft || !editing)) top.append(remove);
       card.append(top);
       if (item) card.append(element('p', item.url),
-        element('p', 'Verified access applies to this platform only.', 'notes'), element('p', terms(item), 'metrics'), reputationSummary(item.reputation));
+        element('p', 'Verified access applies to this platform only.', 'notes'),
+        element('p', terms(item) + ' · Minimum ' + (item.pricing.minimum_budget ?? 0) + ' ' + item.pricing.currency, 'metrics'),
+        reputationSummary(item.reputation));
       const saved = draft?.selection.items.find(entry => entry.id === id);
+      if (saved && item && saved.pricing.minimum_budget !== item.pricing.minimum_budget) {
+        card.append(element('p', 'Minimum changed · ' + (saved.pricing.minimum_budget ?? 0) + ' ' + saved.pricing.currency +
+          ' → ' + (item.pricing.minimum_budget ?? 0) + ' ' + item.pricing.currency, 'issue'));
+      }
       const reason = problem(item, draft, user);
       if (reason) {
         blocked = true;
@@ -423,13 +442,14 @@ export function setupCampaigns(user) {
       ++generation;
       byId('send').disabled = true;
       byId('retry-campaigns').hidden = true;
-      const previous = picker.value || chosenCampaign(user);
+      const resumeNew = !editor.hidden && !editing;
+      const previous = editing && !editor.hidden ? editing.id : picker.value || chosenCampaign(user);
       let creating;
       try {
         const { data } = await auth.fetch(base + 'drafts');
         const target = data.find(c => c.id === Number(previous)) || data[0];
-        creating = !target || (previous === 'new' && selected(user).size);
-        await refreshCatalog(creating ? null : target);
+        creating = resumeNew || !target || (previous === 'new' && selected(user).size);
+        await refreshCatalog(creating ? null : target, resumeNew);
         campaigns = data;
         picker.replaceChildren(...campaigns.map(item => new Option(item.title, item.id)));
         if (target) picker.value = target.id;
@@ -466,6 +486,7 @@ export function setupCampaigns(user) {
   byId('new-campaign').addEventListener('click', async () => {
     await run('campaign-status',async () => {
       await refreshCatalog(null);
+      rememberCampaign(user,'new');
       newDraft();
     });
     // The form cannot receive focus while run() keeps the panel inert.
@@ -517,8 +538,9 @@ export function setupCampaigns(user) {
     event.preventDefault();
     if (byId('send').disabled) return;
     const platforms = [...ids].map(id => {
-      const { model, rate, currency, period, metric, metricRate } = catalog.get(id).pricing;
-      return { id, platform_version: catalog.get(id).platform_version, format: formats.get(id), model, rate, currency, period, metric, metricRate };
+      const { model, rate, currency, period, metric, metricRate, minimum_budget } = catalog.get(id).pricing;
+      return { id, platform_version: catalog.get(id).platform_version, format: formats.get(id),
+        model, rate, currency, period, metric, metricRate, minimum_budget };
     });
     run('send-status', async () => {
       const { data } = await post('requests', {

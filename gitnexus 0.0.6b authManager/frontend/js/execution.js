@@ -5,7 +5,7 @@ import { field, timestamp } from './bookingReview.js';
 
 const labels = {
   material_late: 'Advertiser material missing at deadline',
-  review_late: 'Publisher review pending at placement start',
+  review_late: 'Creative approval pending at placement start',
   change_pending: 'Change unresolved at placement start',
   proof_late: 'Publisher evidence missing at placement end',
   issue: 'Problem reported', reply: 'Response received', escalated: 'Awaiting independent review',

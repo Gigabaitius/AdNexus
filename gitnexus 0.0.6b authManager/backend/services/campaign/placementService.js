@@ -7,6 +7,7 @@ const { canReport, requestHold } = require('./adReviewScope');
 const { requireVerified } = require('../user/accountAccess');
 const { database } = require('../../config/database');
 const { rates } = require('./reportMetrics');
+const { cents } = require('../../../frontend/js/placementPrice.mjs');
 const notifications = require('../notification/notificationService');
 const offer = require('../../models/platform/publicOffer');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
@@ -84,9 +85,17 @@ async function editDraft(userId, draftId, draft) {
 
 // All values are PostgreSQL decimals with at most two fractional digits.
 function budgetStatus(draft, minimum) {
-  const cents = value => Math.round(Number(value) * 100);
-  if (cents(minimum) > cents(draft.budget_total) - cents(draft.accepted_total)) return 'insufficient';
-  return cents(minimum) > cents(draft.budget_remaining) ? 'reserved' : 'available';
+  // Even a listing without a minimum must eventually have a positive booking price.
+  const required = cents(minimum) || 1n;
+  if (required > cents(draft.budget_total) - cents(draft.accepted_total)) return 'insufficient';
+  return required > cents(draft.budget_remaining) ? 'reserved' : 'available';
+}
+
+function matchesTerms(row, pricing) {
+  return row.pricing_model === pricing.model && row.currency === pricing.currency &&
+    Number(row.minimum_budget) === (pricing.minimum_budget ?? 0) && Number(row.rate) === pricing.rate &&
+    row.price_period === (pricing.period ?? null) && row.metric === (pricing.metric ?? null) &&
+    Number(row.metric_rate) === (pricing.metricRate ?? 0);
 }
 
 async function preview(userId, draftId, { platforms, draft_version }) {
@@ -133,22 +142,27 @@ async function send(userId, { campaignId, draft_version, selection_revision, obj
     const requests = [];
     for (const [i, row] of rows.entries()) {
       const expected = selected.get(row.id);
+      const snapshot = saved.items.find(item => item.id === row.id);
       if (row.requested) throw conflict('A request already exists for ' + row.name + '. Start a new campaign.');
       if (expected.platform_version !== row.reputation_version) {
         throw conflict('Platform changed. Reload the selection and check the address before sending. No requests sent.');
       }
       if (row.user_id === userId) throw new ValidationError('You cannot request your own platform');
+      // Older clients omitted the minimum. Use the saved value if present,
+      // otherwise only a listing with no minimum is safe to send.
+      const terms = expected.minimum_budget === undefined && snapshot
+        ? { ...expected, minimum_budget: snapshot.pricing.minimum_budget } : expected;
+      if (!row.formats.includes(expected.format) || !matchesTerms(row, terms) ||
+          (snapshot && (snapshot.platform_version !== row.reputation_version || snapshot.url !== row.url ||
+            snapshot.format !== expected.format || !matchesTerms(row, snapshot.pricing)))) {
+        throw conflict('Terms changed for ' + row.name + '. Review the current listing. No requests sent.');
+      }
       if (row.currency !== draft.currency || Number(draft.budget_total) < Number(row.minimum_budget)) {
         throw new ValidationError('Check the currency and minimum budget for ' + row.name);
       }
       if (budgetStatus({ ...draft, ...totals }, row.minimum_budget) === 'insufficient') {
+        if (!Number(row.minimum_budget)) throw conflict('The full campaign budget has been accepted. No requests sent.');
         throw conflict('The minimum for ' + row.name + ' exceeds the budget left after final acceptance. No requests sent.');
-      }
-      if (!row.formats.includes(expected.format) || row.pricing_model !== expected.model ||
-          row.currency !== expected.currency || Number(row.rate) !== expected.rate ||
-          row.price_period !== (expected.period ?? null) || row.metric !== (expected.metric ?? null) ||
-          Number(row.metric_rate) !== (expected.metricRate ?? 0)) {
-        throw conflict('Terms changed for ' + row.name + '. Reload the page to review them.');
       }
       if (!options[i].slot) {
         const { required_days, reason } = options[i];

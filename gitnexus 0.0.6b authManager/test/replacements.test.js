@@ -83,6 +83,49 @@ test('decline leads to one explicit fresh request, scoped to the advertiser and 
   await check(send(buyer,id,source,choice),409);
 });
 
+test('one free cent buys a 14.99 CPM impression, but not a half-cent rounding tie at 15.00',async()=>{
+  const buyer=await market.member('Agency'), owner=await market.member('First');
+  const {campaignId:id}=await reserve(api,buyer,owner,await market.publish(owner),5,1,'native',{budget:40.26,volume:1000});
+  const first=await market.publish(owner);
+  const [declined]=await check(api(root+'requests',buyer.token,{campaignId:id,object_version:1,
+    platforms:[{id:first.id,format:'native',currency:'EUR',model:'cpm',rate:10}]}),201);
+  await check(status(owner,declined.id,'declined'));
+  const publisher=await market.member('Other');
+  const fits=await market.publish(publisher,{pricing:{cpm:14.99}});
+  const tie=await market.publish(publisher,{pricing:{cpm:15}});
+  const hybrid=await market.publish(publisher,{pricing_model:'hybrid',pricing:{flat_daily:0.01,cpm:0.01}});
+  const data=await read(buyer,id,declined.id);
+  const small=candidate(data,fits), over=candidate(data,tie), mixed=candidate(data,hybrid);
+  assert.equal(data.budget_remaining,'0.01');
+  assert.deepEqual([small.volume,small.blocked],[1,null]);
+  assert.deepEqual([over.volume,over.blocked],[0,'rate']);
+  assert.deepEqual([mixed.fixed,mixed.volume,mixed.blocked],[0.01,499,null]);
+  await check(send(buyer,id,declined.id,over),409);
+  const sent=await check(send(buyer,id,declined.id,small),201);
+  await check(status(publisher,sent.replacement_id,'accepted'));
+  const route=request(sent.replacement_id);
+  const propose=volume=>api(route+'/proposals',buyer.token,
+    {previous_id:null,start_date:day(9),end_date:day(9),volume});
+  await check(propose(2),409);
+  const offer=await check(propose(small.volume),201);
+  const placed=await check(api(route+'/book',publisher.token,{proposal_id:offer.id}),201);
+  assert.equal(Number(placed.agreed_price),0.01);
+  assert.equal((await draft(buyer,id)).budget_remaining,'0.00');
+});
+
+test('a rounded zero is never a free placement and the upper bound fits the accepted volume range',()=>{
+  const { maxVolume, placementPrice } = require('../frontend/js/placementPrice.mjs');
+  const tiny={model:'cpm',rate:0.01};
+  assert.equal(maxVolume(tiny,1,0n),0);
+  assert.equal(maxVolume(tiny,1,1n),1499);
+  assert.equal(placementPrice(tiny,1,1499).total,1n);
+  assert.equal(placementPrice(tiny,1,1500).total,2n);
+  assert.equal(maxVolume(tiny,1,100000000n),2147483647);
+  const hybrid={model:'hybrid',period:'weekly',rate:10,metric:'cpm',metricRate:14.99};
+  assert.equal(maxVolume(hybrid,14,2001n),1);
+  assert.equal(placementPrice(hybrid,14,1).total,2001n);
+});
+
 test('finish, a new request and final campaign closure cannot contradict each other',async()=>{
   const item=await fixture();
   const {buyer,id,source,site}=item;

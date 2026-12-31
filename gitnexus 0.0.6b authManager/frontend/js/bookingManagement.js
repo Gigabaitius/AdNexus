@@ -78,6 +78,13 @@ function changeForm(item, send) {
   return panel;
 }
 
+function durationConflict(item) {
+  if (item.duration < item.move_min_days) return 'The platform now requires at least ' + item.move_min_days + ' days.';
+  if (item.duration > item.move_max_days) return 'The platform now allows at most ' + item.move_max_days +
+    (item.move_max_days === 1 ? ' day.' : ' days.');
+  return '';
+}
+
 function pendingPanel(item, send) {
   const panel = element('div', null, 'pending-change');
   const change = item.pending;
@@ -87,6 +94,7 @@ function pendingPanel(item, send) {
   if (change.note) panel.append(element('p', change.note, 'notes'));
   const blocked = {
     platform_unavailable: 'Rescheduling is unavailable while the platform is closed to new orders.',
+    duration: durationConflict(item),
     too_late: 'The proposed start no longer allows enough time for the agreed preparation period.',
     dates_unavailable: 'The proposed dates are no longer available.'
   }[change.blocked_reason];
@@ -166,7 +174,7 @@ function card(item, refresh, params, target) {
       article.append(notice);
     } else if (item.editable && !item.pending && !item.can_reschedule) {
       article.append(element('p', item.published
-        ? 'No other dates fit the campaign and preparation period. You can agree on cancellation.'
+        ? (durationConflict(item) || 'No other dates fit the campaign and preparation period.') + ' You can agree on cancellation.'
         : 'Rescheduling unavailable while new orders are closed. You can agree on cancellation.'));
     }
     if (item.editable && !item.pending && item.delay && ['ongoing','past'].includes(item.status) && !item.access_lost) {

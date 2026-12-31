@@ -180,3 +180,35 @@ test('a reviewer who gets a case back cannot rule using a form from their earlie
   assert.equal((await record()).accepted_amount,null);
   assert.equal((await submit(fresh.revision)).status,200);
 });
+
+test('a late statement invalidates an appeal ruling, even when it arrives concurrently', async t => {
+  const {item,id,reviewer,owner,buyer,decide,open,record} = await fixture(t);
+  const second = await reviewer();
+  assert.equal((await decide(id)).status,200);
+  const appeal = await open('appeal',id);
+  const path = base+'reviews/'+item.id;
+  const read = async () => (await api(path,second.token)).data;
+  const statement = who => api(base+item.id,who.token,
+    {case_id:appeal,action:'statement',note:'New supporting records'});
+  const resolve = revision => api(path,second.token,{case_id:appeal,revision,
+    outcome:'failed',amount:0,fault:'publisher',note:'No placement confirmed'});
+  const initial = await read();
+  assert.equal((await statement(owner)).status,201);
+  assert.equal((await resolve(initial.revision)).status,409);
+  assert.equal((await decide(appeal,second.token)).status,409);
+  assert.equal((await record()).state,'appeal');
+  const updated = await read();
+  assert.equal(updated.cases.at(-1).statements.length,1);
+  const [argument,ruling] = await Promise.all([statement(buyer),resolve(updated.revision)]);
+  if (argument.status === 201) {
+    assert.equal(ruling.status,409);
+    const fresh = await read();
+    assert.equal(fresh.cases.at(-1).statements.length,2);
+    assert.equal((await resolve(fresh.revision)).status,200);
+  } else {
+    assert.equal(argument.status,409);
+    assert.equal(ruling.status,200);
+    assert.equal((await read()).cases.at(-1).statements.length,1);
+  }
+  assert.equal((await record()).state,'failed');
+});

@@ -1,4 +1,5 @@
 import auth from './authManager.js';
+import { feedbackPanel } from './reputation.js';
 import { button, element } from './listing.js';
 
 const outcomes = {
@@ -72,6 +73,7 @@ function entry(item, single) {
       : 'Advertiser ' + rating.score + '/5';
     card.append(element('p',score + (rating.included ? ' · Included in all-time rating' : ' · Archived rating')));
   } else card.append(element('p','No published rating received'));
+  if (item.archived_feedback) card.append(feedbackPanel(item.id));
   return card;
 }
 

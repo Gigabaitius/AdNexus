@@ -8,25 +8,19 @@ const offer = require('../../models/platform/publicOffer');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
 
 const conflict = message => new AppError(message, 409);
-const cents = price => BigInt(Math.round(Number(price) * 100));
+const { placementPrice, maxTotal } = require('../../../frontend/js/placementPrice.mjs');
 
 function calculate(request, days, volume) {
-  let total = 0n;
   if (request.price_period) {
     const length = offer.periodDays[request.price_period];
     if (days % length) throw new ValidationError('Choose a multiple of ' + length + ' days');
-    total += cents(request.unit_price) * BigInt(days / length);
   }
-  const fixed = Number(total) / 100;
   if (request.pricing_model === 'flat_rate') {
     if (volume != null) throw new ValidationError('Fixed pricing does not use a volume');
-  } else {
-    if (!volume) throw new ValidationError('Specify the planned volume');
-    const variable = cents(request.metric_rate ?? request.unit_price) * BigInt(volume);
-    total += (request.metric ?? request.pricing_model) === 'cpm' ? (variable + 500n) / 1000n : variable;
-  }
-  if (total <= 0n || total > 9999999999n) throw new ValidationError('Calculated total is out of range');
-  return { calculated: Number(total) / 100, fixed };
+  } else if (!volume) throw new ValidationError('Specify the planned volume');
+  const { fixed, total } = placementPrice(request, days, volume);
+  if (total <= 0n || total > maxTotal) throw new ValidationError('Calculated total is out of range');
+  return { calculated: Number(total) / 100, fixed: Number(fixed) / 100 };
 }
 
 async function current(userId, requestId, revision) {

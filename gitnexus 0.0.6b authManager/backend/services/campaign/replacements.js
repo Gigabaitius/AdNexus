@@ -40,22 +40,17 @@ function obstacle(draft) {
   return null;
 }
 
-const cents = amount => Math.round(Number(amount)*100);
+const { cents, placementPrice, maxVolume, maxTotal } = require('../../../frontend/js/placementPrice.mjs');
 
 // A planning estimate at the advertised tariff for the first available
 // period. Never promise inventory or use an unresolved reserve for this.
 function estimate(pricing, dates, remaining) {
   const available = cents(remaining);
-  const fixed = pricing.period ? cents(pricing.rate)*(dates.required_days/offer.periodDays[pricing.period]) : 0;
-  let volume = null;
-  if (pricing.model!=='flat_rate') {
-    const scale = (pricing.metric || pricing.model)==='cpm' ? 1000 : 1;
-    const rate = cents(pricing.metricRate ?? pricing.rate);
-    volume = Math.min(2147483647,Math.max(0,Math.floor((available-fixed)*scale/rate)));
-  }
+  const { fixed } = placementPrice(pricing, dates.required_days);
+  const volume = pricing.model === 'flat_rate' ? null : maxVolume(pricing, dates.required_days, available);
   const blocked = !dates.slot ? 'dates' : cents(pricing.minimum_budget)>available ? 'minimum'
-    : fixed>available || volume===0 ? 'rate' : null;
-  return {fixed:fixed/100,volume,blocked};
+    : fixed>available || fixed>maxTotal || volume===0 ? 'rate' : null;
+  return {fixed:Number(fixed)/100,volume,blocked};
 }
 
 async function options(user, draft, before, target) {

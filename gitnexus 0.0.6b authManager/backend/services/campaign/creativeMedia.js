@@ -2,6 +2,7 @@ const sharp = require('sharp');
 const { database } = require('../../config/database');
 const { ValidationError, NotFoundError } = require('../../utils/errors');
 const { tables, visible } = require('./bookingScope');
+const { activeReviewer } = require('../user/reviewerAccess');
 
 const image = { types: ['image/png', 'image/jpeg', 'image/webp'], min: 1, max: 1, megabytes: 3 };
 const specs = {
@@ -78,4 +79,24 @@ async function read(userId, bookingId, fileId) {
   return file;
 }
 
-module.exports = { specs, prepare, attach, read };
+// A file mentioned in a case is not a permanent capability. Check the current
+// assignment, active round, snapshot and exact version on every preview.
+async function reviewFile(user, { bookingId, caseId, fileId }) {
+  const file = await database.get(`SELECT f.bytes, f.mime ${tables}
+    JOIN booking_disputes d ON d.booking_id=b.id
+    JOIN users u ON u.id=d.assigned_to AND ${activeReviewer}
+    JOIN booking_creative_files f ON f.booking_id=b.id
+    JOIN booking_creative_media m ON m.booking_id=b.id AND m.file_id=f.id
+    JOIN booking_creatives v ON v.booking_id=b.id AND v.version=m.version AND v.status='approved'
+    WHERE u.id=$1 AND b.id=$2 AND d.id=$3 AND f.id=$4 AND d.ruled_at IS NULL
+      AND c.planning_only AND c.settled_at IS NULL AND b.status='approved' AND p.user_id=r.recipient_id
+      AND u.id NOT IN (c.user_id,r.recipient_id)
+      AND d.evidence->'ads' @> jsonb_build_array(jsonb_build_object(
+        'version',m.version,'status','approved','files',jsonb_build_array(
+          jsonb_build_object('id',f.id,'mime',f.mime,'position',m.position))))`,
+  [user,bookingId,caseId,fileId]);
+  if (!file) throw new NotFoundError('Review file not found');
+  return file;
+}
+
+module.exports = { specs, prepare, attach, read, reviewFile };

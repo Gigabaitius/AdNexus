@@ -43,6 +43,33 @@ async function setup(privatePost=false) {
   return {item,base,path,read,post,publication_id,confirm,campaign,original,replacement,channel};
 }
 
+test('Telegram aliases use the ownership key for initial and replacement posts',async () => {
+  const name = 'CityDesk'+owner.id;
+  const platform = {type:'telegram_channel',url:'https://WWW.Telegram.DOG/S/'+name+'/57'};
+  const item = await approvedBooking(market,buyer,owner,false,{platform});
+  await setWindow(database,item);
+  const path = 'campaigns/bookings/'+item.id+'/publication';
+  const publish = publication_url => api(path,owner.token,{publication_url,previous_id:null,creative_version:1});
+  const domains = ['t.me','www.t.me','telegram.me','www.telegram.me','telegram.dog','www.telegram.dog'];
+  assert.equal((await api(path,buyer.token)).public_channel,name.toLowerCase());
+  for (const host of domains) {
+    assert.equal((await publish('https://'+host+'/s/SomeoneElse/1')).status,400);
+  }
+  const sent = await publish('https://www.T.ME/'+name.toUpperCase()+'/9');
+  assert.equal(sent.status,201);
+  assert.equal((await api(path+'/review',buyer.token,{submission_id:sent.data.id,decision:'confirmed'})).status,200);
+  const events = 'campaigns/execution/'+item.id;
+  const post = async (user,kind,replacement_url) => {
+    const { publication_id,previous_id,start_date } = await api(events,user.token);
+    return api(events,user.token,{publication_id,previous_id,start_date,kind,replacement_url,note:'Delivery record'});
+  };
+  assert.equal((await post(buyer,'removed')).status,201);
+  for (const host of domains) {
+    assert.equal((await post(owner,'republished','https://'+host+'/OtherChannel/2')).status,400);
+  }
+  assert.equal((await post(owner,'republished','https://www.telegram.me/S/'+name.toLowerCase()+'/12')).status,201);
+});
+
 test('removal, replacement and recheck are separate observations tied to the original confirmed post',async () => {
   const {item,base,read,post,confirm,publication_id,original,replacement,channel} = await setup();
   assert.equal((await post(buyer,'removed')).status,409);

@@ -61,12 +61,14 @@ async function attachAdvertisers(items) {
   }
 }
 
-async function outcome(user, id) {
-  const row = await database.get(`SELECT advertiser, publisher, advertiser=$1 AS buyer,
+// A removed or transferred listing cannot receive new feedback. The original
+// participants still need to see and contest reviews from their own booking.
+async function outcome(user, id, includeArchive=false) {
+  const row = await database.get(`SELECT advertiser, publisher, advertiser=$1 AS buyer, NOT same_listing AS archived,
     to_char(review_until,'YYYY-MM-DD') AS deadline,
     (clock_timestamp() AT TIME ZONE 'UTC')::date<=review_until AS active
     FROM reputation_outcomes WHERE booking_id=$2 AND $1 IN (advertiser,publisher)
-      AND reviewable AND same_listing`, [user,id]);
+      AND reviewable AND (same_listing OR $3)`, [user,id,includeArchive]);
   if (!row) throw new NotFoundError('No eligible placement');
   return row;
 }
@@ -75,7 +77,7 @@ const noAction = action => `NOT EXISTS (SELECT FROM feedback_actions a WHERE a.f
   AND a.action='${action}')`;
 
 async function read(user, id) {
-  const {buyer,deadline,active} = await outcome(user,id);
+  const {buyer,deadline,active,archived} = await outcome(user,id,true);
   const rows = await database.all(`SELECT id, revision, score, owner_score, body, moderation,
     author_id=$2 AS mine, released,
     CASE WHEN author_id=$2 AND moderation IN ('hidden','appeal') THEN (
@@ -83,11 +85,11 @@ async function read(user, id) {
       ORDER BY a.revision DESC LIMIT 1) END AS removal_reason,
     moderation='hidden' AND ${noAction('appeal')} AS can_appeal,
     moderation IN ('normal','approved') AND ${noAction('reported')} AS can_report
-    FROM feedback_visibility f WHERE booking_id=$1 AND same_listing AND (author_id=$2 OR (${published}))`,
+    FROM feedback_visibility f WHERE booking_id=$1 AND (author_id=$2 OR (${published}))`,
   [id,user]);
   const own = rows.find(row => row.mine);
   const received = rows.find(row => !row.mine);
-  return {buyer, deadline, can_submit:active && !own, own, received};
+  return {buyer, deadline, archived, can_submit:!archived && active && !own, own, received};
 }
 
 // Count placements, including those with no feedback. A future acceptance

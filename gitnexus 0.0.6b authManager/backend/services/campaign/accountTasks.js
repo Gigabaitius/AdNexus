@@ -22,7 +22,9 @@ const requests = `SELECT r.id AS request_id, NULL::int AS booking_id, c.title, p
 // A pending change blocks ad work for both parties until a decision is made.
 const bookings = `SELECT r.id AS request_id, b.id AS booking_id, c.title, p.name AS platform_name,
     ${participantRole} AS role, b.start_date, b.end_date, x.check_due, s.due_on AS settlement_due, b.start_date - coalesce(t.material_days, 1) AS material_due,
-    window_rules.respond_by, change_window.due_on AS change_due,
+    window_rules.respond_by, change_window.due_on AS change_due, ad.version AS creative_version,
+    s.state = 'open' AND ${reviewPending} IS NOT TRUE
+      AND x.kind IN ('issue','reply') AND x.actor_id <> $1 AS respond,
     CASE
       WHEN s.state = 'appealable' AND c.settled_at IS NULL THEN 'settlement_appeal'
       WHEN s.state <> 'open' OR ${reviewPending} THEN NULL
@@ -30,7 +32,6 @@ const bookings = `SELECT r.id AS request_id, b.id AS booking_id, c.title, p.name
         CASE WHEN move.blocked_reason IS NOT NULL THEN
           CASE WHEN ch.author_id=$1 THEN 'change_withdraw' ELSE 'change_decline' END
           WHEN ch.author_id <> $1 THEN 'change_' || ch.kind END
-      WHEN x.kind IN ('issue','reply') AND x.actor_id <> $1 THEN 'publication_respond'
       WHEN p.access_lost AND coalesce(proof.status,'') NOT IN ('submitted','confirmed')
         AND coalesce(x.kind,'') NOT IN ('issue','reply','escalated') THEN
         CASE WHEN (${canChange}) THEN 'change_access' ELSE 'publication_access' END
@@ -79,13 +80,18 @@ const actions = `WITH requests AS (${requests}), bookings AS (${bookings}),
           WHEN action IN ('change_reschedule','change_cancel') THEN change_due
           WHEN action IN ('change_recover','change_cancel_only','publication_access') THEN settlement_due
           WHEN action IN ('change_access','change_withdraw','change_decline') THEN respond_by
-          WHEN action IN ('creative_prepare','creative_finish','creative_revise') THEN material_due
-          WHEN action = 'creative_review' THEN start_date - 1
+          WHEN action IN ('creative_review','creative_revise')
+            OR (action = 'creative_finish' AND creative_version > 1) THEN start_date - 1
+          WHEN action IN ('creative_prepare','creative_finish') THEN material_due
           WHEN action = 'publication_submit' THEN CASE WHEN start_date = ${today} THEN start_date ELSE end_date END
           WHEN action IN ('publication_review','publication_revise','report_review','report_revise','report_submit','settlement_appeal') THEN settlement_due END,
         CASE WHEN action = 'publication_submit' THEN
           jsonb_build_object('on_time_by', start_date, 'submit_until', end_date) END
       FROM bookings WHERE action IS NOT NULL
+      UNION ALL
+      -- Responding to an incident does not suspend a separate agreed deadline.
+      SELECT request_id, booking_id, title, platform_name, role, 'publication_respond', NULL, NULL
+      FROM bookings WHERE respond
     )`;
 
 // Both counters and the requested page must reflect the same committed decisions.
@@ -101,9 +107,9 @@ async function accountTasks(userId, { page, role, stage }) {
       count(*) FILTER (WHERE role = 'advertiser')::int AS advertiser,
       count(*) FILTER (WHERE role = 'publisher')::int AS publisher,
       coalesce((SELECT json_agg(CASE WHEN proof_window IS NULL THEN to_jsonb(item) - 'proof_window'
-        ELSE to_jsonb(item) END ORDER BY due_on NULLS LAST, request_id) FROM (
+        ELSE to_jsonb(item) END ORDER BY due_on NULLS LAST, request_id, action) FROM (
         SELECT * FROM matching WHERE $3::text IS NULL OR role = $3
-        ORDER BY due_on NULLS LAST, request_id LIMIT $4 OFFSET $5
+        ORDER BY due_on NULLS LAST, request_id, action LIMIT $4 OFFSET $5
       ) item), '[]') AS data
     FROM matching`, [userId, stage, role, limit, (page - 1) * limit]);
   const { advertiser, publisher, today: date, data } = result;

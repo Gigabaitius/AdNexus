@@ -1,3 +1,6 @@
+import { periodDays } from './placementPrice.mjs';
+export { periodDays };
+
 export function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -11,8 +14,6 @@ export function button(text, onClick, className = 'secondary') {
   node.addEventListener('click', onClick);
   return node;
 }
-
-export const periodDays = { daily: 1, weekly: 7, monthly: 30 };
 
 export function rate(pricing) {
   const model = pricing.pricing_model || pricing.model;

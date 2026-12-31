@@ -128,6 +128,57 @@ test('private drafts, revisions and pending booking changes produce only the cur
   await only(host);
 });
 
+test('revisions after first submission have until the last day before placement', async () => {
+  const { buyer, host } = await pair();
+  const booking = await reserve(market.api,buyer,host,await market.publish(host),5,1,'native',{materialDays:3});
+  const path = 'bookings/' + booking.id + '/creative';
+  const ad = { headline:'City',body:'City walks',cta:'Join',landing_url:'https://example.com/guide' };
+  await only(buyer,'creative_prepare',day(2));
+  await write(buyer,path,{ ...ad,revision:0,action:'draft' },'PUT');
+  await only(buyer,'creative_finish',day(2));
+  await write(buyer,path,{ ...ad,revision:1,action:'submit' },'PUT');
+  await write(host,path+'/review',{ revision:2,decision:'changes_requested',comment:'Adjust title' });
+  await only(buyer,'creative_revise',day(4));
+  await write(buyer,path,{ ...ad,revision:3,action:'draft' },'PUT');
+  await only(buyer,'creative_finish',day(4));
+});
+
+test('an incident keeps report handoffs, counters, filters and reminders until a dispute freezes both', async () => {
+  const { buyer, host } = await pair();
+  const item = await require('../testing/reports').confirmedPlacement(database,market,buyer,host,{responseDays:1});
+  await database.run('UPDATE booking_publications SET submitted_at=$2,reviewed_at=$3 WHERE booking_id=$1',
+    [item.id,day(-1)+'T10:00:00Z',day(-1)+'T12:00:00Z']);
+  const path = 'execution/'+item.id;
+  const send = async (user,kind) => {
+    const { publication_id,previous_id,start_date } = await market.api('campaigns/'+path,user.token);
+    return write(user,path,{ publication_id,previous_id,start_date,kind,note:'Check delivery' });
+  };
+  const { reminders } = require('../backend/services/campaign/accountTasks');
+  const due = user => database.all('SELECT action FROM ('+reminders+') a WHERE user_id=$1 AND booking_id=$2',[user.id,item.id]);
+  await only(host,'report_submit',day(0));
+  await send(buyer,'issue');
+  const pending = await tasks(host);
+  assert.deepEqual(pending.counts,{ advertiser:0,publisher:2,all:2 });
+  assert.deepEqual(pending.data.map(t=>[t.action,t.due_on]),[['report_submit',day(0)],['publication_respond',null]]);
+  for (const stage of ['report','publication']) {
+    const filtered = await tasks(host,'role=publisher&stage='+stage);
+    assert.equal(filtered.counts.publisher,1);
+    assert.equal(filtered.data[0].stage,stage);
+  }
+  assert.deepEqual(await due(host),[{action:'report_submit'}]);
+  await send(host,'reply');
+  await only(host,'report_submit',day(0));
+  assert.deepEqual(await due(host),[{action:'report_submit'}]);
+  await write(host,'bookings/'+item.id+'/report',{ publication_id:item.publicationId,previous_id:null,
+    impressions:300,clicks:20,conversions:2,source:'Publisher analytics' });
+  assert.deepEqual((await tasks(buyer)).data.map(t=>t.action),['report_review','publication_respond']);
+  assert.deepEqual(await due(buyer),[{action:'report_review'}]);
+  await write(buyer,'settlement/'+item.id,{action:'open',case_id:null,note:'Check delivery'});
+  await only(buyer);
+  await only(host);
+  assert.deepEqual(await due(buyer),[]);
+});
+
 test('first links have a cutoff, timely links and reports can be reviewed and corrected after it', async () => {
   const { buyer, host } = await pair();
   const item = await approvedBooking(market, buyer, host);

@@ -13,6 +13,13 @@ const rowFields = `s.booking_id, s.state, s.obligation, s.case_id, s.round, s.ag
   s.due_on < s.today AS overdue`;
 const source = `${tables} JOIN booking_settlement s ON s.booking_id = b.id`;
 
+// Both components only increase within a case. Keep the assignment revision
+// separate for transfers and for deciding whether the editor can be retained.
+// Each participant can append one statement. The opening snapshot is immutable.
+function reviewRevision(assignment, statements) {
+  return assignment + statements;
+}
+
 // Share the booking lock with changes, publication and report submission. State
 // is read again in a separate statement after any concurrent writer commits.
 async function lock(user, id, participant) {
@@ -50,7 +57,9 @@ async function open(row, user, reason) {
     SELECT b.id, $2, $3, $4, ${today} + t.response_days, jsonb_build_object(
       'terms', (to_jsonb(t) - 'author_id') || jsonb_build_object('metric',coalesce(r.metric,r.pricing_model),'currency',b.currency), 'platform', p.name, 'format', b.ad_format,
       'currency', b.currency, 'start', b.start_date, 'end', b.end_date,
-      'ads', (SELECT jsonb_agg(to_jsonb(a) - 'author_id' - 'reviewer_id' ORDER BY version)
+      'ads', (SELECT jsonb_agg((to_jsonb(a) - 'author_id' - 'reviewer_id') ||
+        CASE WHEN a.status='approved' THEN jsonb_build_object('files',approved_ad_files(a.booking_id,a.version))
+          ELSE '{}'::jsonb END ORDER BY version)
         FROM booking_creatives a WHERE booking_id=b.id AND status <> 'draft'),
       'publications', (SELECT jsonb_agg(to_jsonb(pub) - 'submitted_by' - 'reviewed_by' ORDER BY id)
         FROM booking_publications pub WHERE booking_id=b.id),
@@ -159,13 +168,16 @@ async function rule(user, id, input) {
     }
     // A case can return to the same person. A pre-transfer form would still
     // have the right case and user IDs, so check the assignment as well.
-    const reviewer = await database.get(`SELECT ${assignments.revision('$2')} AS revision,
+    const reviewer = await database.get(`SELECT ${assignments.revision('$2')} AS assignment,
+        (SELECT count(*)::int FROM dispute_statements WHERE case_id=$2) AS statements,
         EXISTS (SELECT FROM dispute_assignments WHERE case_id=$2 AND previous_id=$1) AS returning
       FROM users u WHERE u.id=$1 AND ${activeReviewer} FOR SHARE OF u`,[user,row.case_id]);
     if (!reviewer) throw new NotFoundError('Review not found');
-    // Older clients may omit the revision on a first assignment only.
-    if ((reviewer.returning || input.revision !== undefined) && reviewer.revision !== input.revision) {
-      throw conflict('Assignment changed. Review the current case before deciding.');
+    // The booking lock serializes statements, assignments and decisions. Legacy
+    // forms without a revision are safe only before any new argument or return.
+    const current = reviewRevision(reviewer.assignment, reviewer.statements);
+    if ((reviewer.returning || reviewer.statements || input.revision !== undefined) && current !== input.revision) {
+      throw conflict('Review changed. Check the current statements and assignment before deciding.');
     }
     const { outcome, amount, fault, note } = input;
     const full = Number(row.agreed_price);
@@ -193,7 +205,7 @@ async function rule(user, id, input) {
 async function read(user, id, reviewer = false) {
   const access = reviewer ? 's.assigned_to=$1 AND $1 NOT IN (c.user_id,r.recipient_id)' : visible;
   const data = await database.get(`SELECT ${rowFields}, c.title, p.name,
-    ${reviewer ? assignments.revision('s.case_id') + ' AS revision,' : ''}
+    ${reviewer ? assignments.revision('s.case_id') + ' AS assignment_revision,' : ''}
     (s.state='open' AND s.today <= s.dispute_until) AS can_open,
     coalesce((SELECT json_agg(json_build_object('id',d.id,'round',d.round,'reason',d.reason,
       'opened_at',d.opened_at,'opened_by',CASE WHEN d.opened_by IS NULL THEN 'system'
@@ -210,6 +222,7 @@ async function read(user, id, reviewer = false) {
     (SELECT evidence FROM booking_disputes WHERE id=s.case_id) AS evidence
     ${source} WHERE b.id=$2 AND ${access}`, [user,id]);
   if (!data) throw new NotFoundError('Booking not found');
+  if (reviewer) data.revision = reviewRevision(data.assignment_revision, data.cases.at(-1).statements.length);
   return data;
 }
 

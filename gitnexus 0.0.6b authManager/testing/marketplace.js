@@ -47,8 +47,11 @@ function marketplace(origin) {
     });
     assert.equal(result.status, 201, result.error);
     const id = result.data.id;
-    assert.equal((await api('platforms/' + id + '/submit-moderation', owner.token, {})).status, 200);
-    const approved = await api('platforms/moderation/' + id, admin.accessToken, { decision: 'approved' });
+    const submission = await api('platforms/' + id + '/submit-moderation', owner.token, {});
+    assert.equal(submission.status, 200);
+    assert.equal(submission.data.review_round, 1);
+    const approved = await api('platforms/moderation/' + id, admin.accessToken,
+      { decision: 'approved', review_round: submission.data.review_round });
     assert.equal(approved.status, 200, approved.message);
     if (verified) await verify(owner, id, admin.accessToken);
     return result.data;
