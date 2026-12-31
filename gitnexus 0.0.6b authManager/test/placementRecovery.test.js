@@ -129,7 +129,9 @@ test('a pending move follows current duration limits for both parties without re
   assert.equal((await row(owner)).pending.blocked_reason,'duration');
   assert.equal((await answer(next,'withdrawn')).status,200);
   assert.equal((await row(buyer)).can_reschedule,false);
-  const cancel = (await change(null,next)).data.id;
+  const cancellation = await change(undefined,next);
+  assert.equal(cancellation.status,201,cancellation.message);
+  const cancel = cancellation.data.id;
   assert.equal((await row(owner)).pending.blocked_reason,null);
   assert.equal((await answer(cancel)).status,200);
 });

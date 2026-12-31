@@ -104,11 +104,16 @@ test('one free cent buys a 14.99 CPM impression, but not a half-cent rounding ti
   const sent=await check(send(buyer,id,declined.id,small),201);
   await check(status(publisher,sent.replacement_id,'accepted'));
   const route=request(sent.replacement_id);
-  const propose=volume=>api(route+'/proposals',buyer.token,
-    {previous_id:null,start_date:day(9),end_date:day(9),volume});
-  await check(propose(2),409);
-  const offer=await check(propose(small.volume),201);
-  const placed=await check(api(route+'/book',publisher.token,{proposal_id:offer.id}),201);
+  const propose=(volume,previous_id=null)=>api(route+'/proposals',buyer.token,
+    {previous_id,start_date:day(9),end_date:day(9),volume});
+  const book=proposal_id=>api(route+'/book',publisher.token,{proposal_id});
+  // Negotiation may anticipate released reserves, but a booking must fit the free cent.
+  const large=await check(propose(2),201);
+  assert.equal(Number(large.agreed_price),0.03);
+  await check(book(large.id),409);
+  assert.equal((await draft(buyer,id)).budget_remaining,'0.01');
+  const offer=await check(propose(small.volume,large.id),201);
+  const placed=await check(book(offer.id),201);
   assert.equal(Number(placed.agreed_price),0.01);
   assert.equal((await draft(buyer,id)).budget_remaining,'0.00');
 });
@@ -116,6 +121,8 @@ test('one free cent buys a 14.99 CPM impression, but not a half-cent rounding ti
 test('a rounded zero is never a free placement and the upper bound fits the accepted volume range',()=>{
   const { maxVolume, placementPrice } = require('../frontend/js/placementPrice.mjs');
   const tiny={model:'cpm',rate:0.01};
+  assert.equal(placementPrice(tiny,1,499).total,0n);
+  assert.equal(placementPrice(tiny,1,500).total,1n);
   assert.equal(maxVolume(tiny,1,0n),0);
   assert.equal(maxVolume(tiny,1,1n),1499);
   assert.equal(placementPrice(tiny,1,1499).total,1n);

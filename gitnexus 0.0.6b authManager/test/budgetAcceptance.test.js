@@ -76,8 +76,10 @@ test('even a zero minimum cannot reopen a campaign after concurrent acceptance o
   const submitted = await item.submit(1000);
   assert.equal(await preview(),'reserved');
   // Hold the real acceptance transaction open until the request reaches its campaign lock.
+  const confirmation = await require('../backend/validation/reportSchemas').review.validateAsync(
+    {submission_id:submitted.id,decision:'confirmed'});
   const refusal = await whileBlocked(database, client => database.context.run(client, () =>
-    reports.review(buyer.id,item.id,{submission_id:submitted.id,decision:'confirmed'})), send);
+    reports.review(buyer.id,item.id,confirmation)), send);
   assert.equal(refusal.status,409);
   assert.equal(await preview(),'insufficient');
   assert.deepEqual(await item.budget(),['40.25','0.00','0.00']);

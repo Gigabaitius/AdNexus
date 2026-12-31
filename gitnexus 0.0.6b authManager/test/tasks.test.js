@@ -1,4 +1,4 @@
-const { priceApproval } = require('../testing/reports');
+const { priceApproval, confirmedPlacement } = require('../testing/reports');
 const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { start, stop, database } = require('../testing/app');
@@ -145,7 +145,7 @@ test('revisions after first submission have until the last day before placement'
 
 test('an incident keeps report handoffs, counters, filters and reminders until a dispute freezes both', async () => {
   const { buyer, host } = await pair();
-  const item = await require('../testing/reports').confirmedPlacement(database,market,buyer,host,{responseDays:1});
+  const item = await confirmedPlacement(database,market,buyer,host,{responseDays:1});
   await database.run('UPDATE booking_publications SET submitted_at=$2,reviewed_at=$3 WHERE booking_id=$1',
     [item.id,day(-1)+'T10:00:00Z',day(-1)+'T12:00:00Z']);
   const path = 'execution/'+item.id;

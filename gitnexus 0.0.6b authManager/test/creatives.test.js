@@ -274,12 +274,11 @@ test('only the assigned reviewer sees approved carousel files during the active 
   const moved = await check(api(reviewPath,other.token));
   await decide(id,other.token,moved.revision);
   assert.equal((await preview(other.token,id,file)).status,404);
-  const appeal = await open('appeal',id);
-  assert.equal((await preview(admin,id,file)).status,404);
-  assert.equal((await preview(admin,appeal.id,file)).status,200);
-  assert.equal((await preview(other.token,appeal.id,file)).status,404);
-  // Simulate storage expiry. The manifest stays intact without a second copy of the bytes.
+  // Storage expiry between rounds must not erase the first slide from the appeal.
   await database.run('DELETE FROM booking_creative_files WHERE booking_id=$1 AND id=$2',[item.id,file]);
+  const appeal = await open('appeal',id);
+  assert.equal((await preview(admin,id,manifest[1].id)).status,404);
+  assert.equal((await preview(other.token,appeal.id,manifest[1].id)).status,404);
   const latest = await check(api(reviewPath,admin));
   assert.deepEqual(latest.evidence.ads[1].files,manifest);
   assert.equal((await preview(admin,appeal.id,file)).status,404);

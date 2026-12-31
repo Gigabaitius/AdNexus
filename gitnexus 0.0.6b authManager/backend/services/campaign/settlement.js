@@ -58,7 +58,12 @@ async function open(row, user, reason) {
       'terms', (to_jsonb(t) - 'author_id') || jsonb_build_object('metric',coalesce(r.metric,r.pricing_model),'currency',b.currency), 'platform', p.name, 'format', b.ad_format,
       'currency', b.currency, 'start', b.start_date, 'end', b.end_date,
       'ads', (SELECT jsonb_agg((to_jsonb(a) - 'author_id' - 'reviewer_id') ||
-        CASE WHEN a.status='approved' THEN jsonb_build_object('files',approved_ad_files(a.booking_id,a.version))
+        -- An appeal keeps even an unavailable file in the original manifest.
+        CASE WHEN a.status='approved' THEN jsonb_build_object('files',coalesce(
+          (SELECT d.evidence->'ads'->-1->'files' FROM booking_disputes d
+           WHERE d.booking_id=a.booking_id AND d.round=1 AND $2=2
+             AND (d.evidence->'ads'->-1) @> jsonb_build_object('status','approved','version',a.version)),
+          approved_ad_files(a.booking_id,a.version)))
           ELSE '{}'::jsonb END ORDER BY version)
         FROM booking_creatives a WHERE booking_id=b.id AND status <> 'draft'),
       'publications', (SELECT jsonb_agg(to_jsonb(pub) - 'submitted_by' - 'reviewed_by' ORDER BY id)

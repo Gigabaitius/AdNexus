@@ -167,6 +167,7 @@ class PlatformModel extends BaseModel {
       pv.verification_status,
       pv.verification_level,
       pm.moderation_status,
+      pm.review_round,
       pm.total_reports,
       pm.moderation_priority
     FROM ${this.tableName} p
