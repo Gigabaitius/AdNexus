@@ -183,6 +183,8 @@ async function send(userId, { campaignId, draft_version, selection_revision, obj
         draft.title + ' · ' + row.name, 'requests');
       requests.push(result);
     }
+    // The last recipient in a batch can also invalidate an earlier recheck.
+    await database.run('SELECT flag_conflicted_orders($1)',[campaignId]);
     await selection.sent(campaignId,userId,saved,selected);
     return requests;
   });
@@ -222,6 +224,10 @@ async function list(userId, { box, page, id, material_days }) {
       THEN 'Platform changed. The advertiser can withdraw this request and use a new campaign after verification.'
       WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND ${requestHold} IS NOT NULL
       THEN 'New placements paused for this advertising page. Check the review status above.'
+      WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND q.status='changes_requested'
+      THEN 'Independent review requested changes. Withdraw or close this request and use a new campaign.'
+      WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND q.status IN ('pending','unavailable')
+      THEN 'Waiting for an independent second review of the advertising object before booking.'
       WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND r.object_version IS NULL
       THEN 'Legacy request without a reviewed object. Start a new campaign to proceed.'
       WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND (u.status <> 'active' OR NOT u.email_verified)
@@ -247,6 +253,7 @@ async function list(userId, { box, page, id, material_days }) {
       FROM placement_proposals t WHERE t.request_id = r.id ORDER BY t.id DESC LIMIT 1) AS proposal
     ${requestTables} JOIN users u ON u.id = c.user_id
     LEFT JOIN campaign_platforms b ON b.placement_request_id = r.id
+    LEFT JOIN current_order_rechecks q ON q.request_id=r.id
     WHERE ${filter} ORDER BY r.id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
   [...values, limit, (page - 1) * limit]);
   const open = data.filter(row => row.status === 'accepted');

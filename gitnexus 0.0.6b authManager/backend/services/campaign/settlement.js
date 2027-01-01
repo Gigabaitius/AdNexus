@@ -1,7 +1,7 @@
 const { database } = require('../../config/database');
 const sweepIds = require('./sweepIds');
 const assignments = require('./disputeAssignments');
-const { activeReviewer, eligible, assign } = assignments;
+const { activeReviewer, escalate, assign } = assignments;
 const notifications = require('../notification/notificationService');
 const { NotFoundError, ValidationError } = require('../../utils/errors');
 const { tables, visible, conflict, today, reviewPending, lockReviewPair } = require('./bookingScope');
@@ -13,24 +13,24 @@ const rowFields = `s.booking_id, s.state, s.obligation, s.case_id, s.round, s.ag
   s.due_on < s.today AS overdue`;
 const source = `${tables} JOIN booking_settlement s ON s.booking_id = b.id`;
 
-// Both components only increase within a case. Keep the assignment revision
+// All components only increase within a case. Keep the assignment revision
 // separate for transfers and for deciding whether the editor can be retained.
 // Each participant can append one statement. The opening snapshot is immutable.
-function reviewRevision(assignment, statements) {
-  return assignment + statements;
+function reviewRevision(assignment, statements, evidence) {
+  return assignment + statements + evidence;
 }
 
 // Share the booking lock with changes, publication and report submission. State
 // is read again in a separate statement after any concurrent writer commits.
 async function lock(user, id, participant) {
   const values = participant ? [id, user] : [id];
-  const row = await database.get(`SELECT c.user_id AS advertiser, r.recipient_id AS publisher,
+  const row = await database.get(`SELECT c.id AS campaign_id, c.user_id AS advertiser, r.recipient_id AS publisher,
       b.id, c.title ${tables} WHERE b.id = $1 AND c.planning_only AND c.settled_at IS NULL
       AND b.status = 'approved' AND p.user_id = r.recipient_id
       ${participant ? 'AND $2 IN (c.user_id,r.recipient_id)' : ''}
       FOR UPDATE OF c,p,b`, values);
   if (!row) throw new NotFoundError('Active booking not found');
-  const current = await database.get(`SELECT ${rowFields}, s.assigned_to, s.today > s.end_date AS ended,
+  const current = await database.get(`SELECT ${rowFields}, s.assigned_to, independent_reviewer(s.booking_id,s.round,s.assigned_to) AS independent, s.today > s.end_date AS ended,
       s.today <= s.dispute_until AS in_time FROM booking_settlement s WHERE booking_id = $1`, [id]);
   if (!current) throw new NotFoundError('Placement not found');
   return { ...row, ...current };
@@ -77,12 +77,12 @@ async function open(row, user, reason) {
         'start',original_start,'end',original_end,'publication',publication_id) ORDER BY id)
         FROM booking_execution_events WHERE booking_id=b.id),
       'changes', (SELECT jsonb_agg(to_jsonb(ch) - 'author_id' - 'decided_by' ORDER BY id)
-        FROM booking_changes ch WHERE booking_id=b.id))
+        FROM booking_changes ch WHERE booking_id=b.id)) || dispute_context(r.id)
     ${tables} JOIN placement_proposals t ON t.id=b.proposal_id WHERE b.id=$1 RETURNING id, round`,
   [row.id, round, user, reason]);
-  await assign(row, result.id, row.assigned_to, { initial:true });
-  await notify(row, !user ? 'Deadline missed. Independent review opened' :
-    round === 2 ? 'Appeal opened' : 'Placement dispute opened');
+  await assign(row, result.id, round, { initial:true });
+  await notify(row, round === 2 ? 'Appeal opened' :
+    !user ? 'Deadline missed. Independent review opened' : 'Placement dispute opened');
   return result;
 }
 
@@ -95,7 +95,7 @@ async function submit(user, id, input) {
         VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING case_id`, [row.case_id,user,input.note]);
       if (!result) throw conflict('Your statement is already recorded');
       await notify(row, 'New dispute statement');
-      if (row.assigned_to) await notifications.send(row.assigned_to,'dispute_statement',
+      if (row.independent) await notifications.send(row.assigned_to,'dispute_statement',
         'New dispute statement','Booking #' + row.id,'review');
       return result;
     }
@@ -137,10 +137,20 @@ async function deliveryBasis(row, input) {
   const basis = input.delivery_basis;
   const { evidence } = await database.get('SELECT evidence FROM booking_disputes WHERE id=$1',[row.case_id]);
   const removed = evidence.checks?.some(event => event.observation === 'removed');
-  if (input.outcome === 'partial' || (input.outcome === 'fulfilled' && removed)) {
+  const confirmed = evidence.publications?.some(post => post.status === 'confirmed');
+  if (input.outcome === 'partial' || (input.outcome === 'fulfilled' && (removed || !confirmed))) {
     if (!basis) throw new ValidationError('Explain which records or agreement support the accepted amount.');
   } else if (basis) {
     throw new ValidationError('Delivery evidence is not applicable to this outcome.');
+  }
+  if (basis && !confirmed && (!basis.verified || !basis.purpose)) {
+    throw new ValidationError('Verify the source and identify the reason for the amount without a confirmed publication.');
+  }
+  if (basis?.purpose === 'concession' && input.outcome !== 'partial') {
+    throw new ValidationError('A price concession requires a reduced amount.');
+  }
+  if (basis?.verified_volume != null && (!basis.verified || basis.purpose !== 'delivery' || !evidence.terms.volume)) {
+    throw new ValidationError('Record a verified volume only for documented delivery against a planned quantity.');
   }
   if (basis?.method !== 'records') return basis;
   const approved = evidence.ads?.find(ad => ad.status === 'approved');
@@ -165,7 +175,7 @@ async function deliveryBasis(row, input) {
 async function rule(user, id, input) {
   return database.withTransaction(async () => {
     const row = await lock(user, id, false);
-    if (row.assigned_to !== user || [row.advertiser,row.publisher].includes(user)) {
+    if (row.assigned_to !== user || !row.independent) {
       throw new NotFoundError('Review not found');
     }
     if (!['disputed','appeal'].includes(row.state) || row.case_id !== input.case_id) {
@@ -175,13 +185,14 @@ async function rule(user, id, input) {
     // have the right case and user IDs, so check the assignment as well.
     const reviewer = await database.get(`SELECT ${assignments.revision('$2')} AS assignment,
         (SELECT count(*)::int FROM dispute_statements WHERE case_id=$2) AS statements,
+        (SELECT evidence_revision FROM booking_disputes WHERE id=$2) AS evidence_revision,
         EXISTS (SELECT FROM dispute_assignments WHERE case_id=$2 AND previous_id=$1) AS returning
       FROM users u WHERE u.id=$1 AND ${activeReviewer} FOR SHARE OF u`,[user,row.case_id]);
     if (!reviewer) throw new NotFoundError('Review not found');
     // The booking lock serializes statements, assignments and decisions. Legacy
     // forms without a revision are safe only before any new argument or return.
-    const current = reviewRevision(reviewer.assignment, reviewer.statements);
-    if ((reviewer.returning || reviewer.statements || input.revision !== undefined) && current !== input.revision) {
+    const current = reviewRevision(reviewer.assignment, reviewer.statements, reviewer.evidence_revision);
+    if ((reviewer.returning || reviewer.statements || reviewer.evidence_revision || input.revision !== undefined) && current !== input.revision) {
       throw conflict('Review changed. Check the current statements and assignment before deciding.');
     }
     const { outcome, amount, fault, note } = input;
@@ -208,14 +219,15 @@ async function rule(user, id, input) {
 }
 
 async function read(user, id, reviewer = false) {
-  const access = reviewer ? 's.assigned_to=$1 AND $1 NOT IN (c.user_id,r.recipient_id)' : visible;
+  const access = reviewer ? `s.state IN ('disputed','appeal') AND s.assigned_to=$1
+    AND independent_reviewer(b.id,s.round,$1)` : visible;
   const data = await database.get(`SELECT ${rowFields}, c.title, p.name,
     ${reviewer ? assignments.revision('s.case_id') + ' AS assignment_revision,' : ''}
     (s.state='open' AND s.today <= s.dispute_until) AS can_open,
     coalesce((SELECT json_agg(json_build_object('id',d.id,'round',d.round,'reason',d.reason,
       'opened_at',d.opened_at,'opened_by',CASE WHEN d.opened_by IS NULL THEN 'system'
         WHEN d.opened_by=c.user_id THEN 'advertiser' ELSE 'publisher' END,
-      'assigned',d.assigned_to IS NOT NULL,'due_on',d.due_on,'outcome',d.outcome,'amount',d.accepted_amount,
+      'assigned',d.ruled_at IS NOT NULL OR coalesce(independent_reviewer(b.id,d.round,d.assigned_to),false),'due_on',d.due_on,'outcome',d.outcome,'amount',d.accepted_amount,
       'fault',d.fault,'explanation',d.explanation,'ruled_at',d.ruled_at,'appeal_until',d.appeal_until,
       'delivery_basis',d.delivery_basis,
       'publication_time',CASE WHEN d.published_at IS NOT NULL THEN json_build_object(
@@ -224,10 +236,11 @@ async function read(user, id, reviewer = false) {
          THEN 'advertiser' ELSE 'publisher' END, 'mine',st.author_id=$1,'note',st.note,'at',st.created_at)
          ORDER BY st.created_at) FROM dispute_statements st WHERE st.case_id=d.id),'[]')) ORDER BY d.round)
       FROM booking_disputes d WHERE d.booking_id=b.id),'[]') AS cases,
+    (SELECT evidence_revision FROM booking_disputes WHERE id=s.case_id) AS evidence_revision,
     (SELECT evidence FROM booking_disputes WHERE id=s.case_id) AS evidence
     ${source} WHERE b.id=$2 AND ${access}`, [user,id]);
   if (!data) throw new NotFoundError('Booking not found');
-  if (reviewer) data.revision = reviewRevision(data.assignment_revision, data.cases.at(-1).statements.length);
+  if (reviewer) data.revision = reviewRevision(data.assignment_revision, data.cases.at(-1).statements.length, data.evidence_revision);
   return data;
 }
 
@@ -235,7 +248,7 @@ async function queue(user, page) {
   const limit = 10;
   const data = await database.all(`SELECT ${rowFields}, c.title, p.name, count(*) OVER ()::int AS total
     ${source} WHERE s.state IN ('disputed','appeal') AND s.assigned_to=$1
-      AND $1 NOT IN (c.user_id,r.recipient_id)
+      AND independent_reviewer(b.id,s.round,$1)
     ORDER BY s.due_on, s.case_id LIMIT $2 OFFSET $3`,[user,limit,(page-1)*limit]);
   const total = data[0]?.total || 0;
   return { data, pagination: { page, limit, total, totalPages: Math.ceil(total/limit) } };
@@ -245,16 +258,14 @@ async function sweep() {
   return sweepIds('SELECT max(id) AS last FROM campaign_platforms',
     (cursor, last, size) => database.all(`SELECT s.booking_id AS id ${source}
       LEFT JOIN booking_disputes current_case ON current_case.id=s.case_id
-      LEFT JOIN booking_disputes original ON s.round=2 AND original.booking_id=b.id AND original.round=1
       WHERE b.id > $1 AND b.id <= $2 AND b.status='approved'
         AND c.planning_only AND c.settled_at IS NULL AND p.user_id=r.recipient_id
         AND (${reviewPending} OR
           (s.state IN ('appeal','disputed') AND (
             (s.due_on < s.today AND current_case.overdue_notified_at IS NULL)
-            OR (s.assigned_to IS NOT NULL AND NOT EXISTS (SELECT FROM users u
-              WHERE u.id=s.assigned_to AND ${activeReviewer}))
-            OR (s.assigned_to IS NULL AND EXISTS (SELECT FROM users u
-              WHERE ${eligible('c.user_id','r.recipient_id','original.assigned_to')}))
+            OR (s.assigned_to IS NOT NULL AND NOT independent_reviewer(b.id,s.round,s.assigned_to))
+            OR (s.assigned_to IS NULL AND (current_case.unassigned_notified_at IS NULL
+              OR EXISTS (SELECT FROM users u WHERE ${activeReviewer} AND independent_reviewer(b.id,s.round,u.id))))
           )
         ))
       ORDER BY b.id LIMIT $3`, [cursor, last, size]),
@@ -269,17 +280,12 @@ async function processBooking(bookingId) {
     if (row.state === 'open' && row.overdue) {
       await open(row, null, 'Deadline missed · ' + row.obligation + ' · ' + row.due_on + ' UTC');
     } else if (['disputed','appeal'].includes(row.state)) {
-      const active = row.assigned_to && await database.get(
-        `SELECT u.id FROM users u WHERE u.id=$1 AND ${activeReviewer}`, [row.assigned_to]);
-      if (!active) {
-        const first = row.round === 2 && await database.get(
-          'SELECT assigned_to FROM booking_disputes WHERE booking_id=$1 AND round=1', [bookingId]);
-        await assign(row, row.case_id, row.round === 2 ? first.assigned_to : null);
-      }
+      if (!row.independent) await assign(row, row.case_id, row.round);
       if (row.overdue) {
         const late = await database.get(`UPDATE booking_disputes SET overdue_notified_at=now()
           WHERE id=$1 AND overdue_notified_at IS NULL RETURNING assigned_to`,[row.case_id]);
         if (late) {
+          await escalate(row,true);
           await notify(row, 'Review overdue. The full amount remains reserved');
           if (late.assigned_to) await notifications.send(late.assigned_to, 'dispute_overdue',
             'Placement decision overdue','Booking #' + row.id,'review');
@@ -287,6 +293,34 @@ async function processBooking(bookingId) {
       }
     }
   });
+}
+
+// Called under the campaign lock. Keep the opening snapshot and append the
+// current history separately. A decision based on an older copy must fail.
+async function pageChanged(campaign, version, state) {
+  const cases = await database.all(`UPDATE booking_disputes d SET
+      evidence=d.evidence || jsonb_build_object('latest_page_reviews',dispute_page_history($1,$2)),
+      evidence_revision=d.evidence_revision+1
+    FROM campaign_platforms b JOIN placement_requests r ON r.id=b.placement_request_id
+    WHERE b.id=d.booking_id AND r.campaign_id=$1 AND r.object_version=$2 AND d.ruled_at IS NULL
+    RETURNING d.booking_id,d.assigned_to,independent_reviewer(d.booking_id,d.round,d.assigned_to) AS independent`,
+  [campaign,version]);
+  for (const item of cases) {
+    if (item.independent) await notifications.send(item.assigned_to,'dispute_evidence',
+      'Advertising page evidence changed','Booking #' + item.booking_id,'review');
+  }
+  // An allegation alone never uses the parties' single appeal. A confirmed
+  // change can reopen a provisional decision while the full reserve is held.
+  if (!['redirect','changed_offer'].includes(state)) return;
+  const provisional = await database.all(`SELECT b.id ${source}
+    WHERE c.id=$1 AND r.object_version=$2 AND s.state='appealable' ORDER BY b.id`,[campaign,version]);
+  for (const {id} of provisional) {
+    const row = await lock(null,id,false);
+    await lockReviewPair(row);
+    const valid = await database.get(`SELECT 1 FROM booking_disputes WHERE id=$1
+      AND appeal_until >= (clock_timestamp() AT TIME ZONE 'UTC')::date`,[row.case_id]);
+    if (valid) await open(row,null,'Advertising page review confirmed ' + state.replaceAll('_',' '));
+  }
 }
 
 // A declined or withdrawn request also locks the draft. It needs a terminal path.
@@ -311,4 +345,4 @@ async function closeCampaign(user, id) {
   });
 }
 
-module.exports = { read, submit, queue, rule, attention: assignments.attention, transfer, sweep, closable, closeCampaign };
+module.exports = { read, submit, queue, rule, attention: assignments.attention, transfer, sweep, pageChanged, closable, closeCampaign };

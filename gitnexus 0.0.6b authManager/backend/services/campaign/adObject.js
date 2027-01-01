@@ -53,9 +53,14 @@ async function approved(id, version) {
   if (row.page_review) throw conflict('Advertising page flagged. Refresh the campaign to check the review.');
 }
 
-const due = `(o.status = 'pending' OR (o.status = 'unavailable' AND o.retry_at <= now()))
+const awaitingRecheck = `r.campaign_id=o.campaign_id AND r.object_version=o.version
+  AND r.status IN ('accepted','pending') AND r.closed_at IS NULL
+  AND (q.status='pending' OR (q.status='unavailable' AND q.retry_at<=now()))`;
+const due = `(((o.status = 'pending' OR (o.status = 'unavailable' AND o.retry_at <= now()))
   AND NOT EXISTS (SELECT 1 FROM campaign_ad_objects newer
-    WHERE newer.campaign_id = o.campaign_id AND newer.version > o.version)`;
+    WHERE newer.campaign_id = o.campaign_id AND newer.version > o.version))
+  OR (o.status='approved' AND EXISTS (SELECT FROM current_order_rechecks q
+    JOIN placement_requests r ON r.id=q.request_id WHERE ${awaitingRecheck})))`;
 
 async function queue(user, page) {
   const limit = 10;
@@ -63,7 +68,7 @@ async function queue(user, page) {
     JOIN users u ON u.id = c.user_id WHERE ${eligible} AND ${due}`;
   const { total } = await database.get(`SELECT count(*)::int AS total ${source}`, [user]);
   const data = await database.all(`SELECT o.campaign_id,o.version,o.review_round,o.kind,o.name,o.offer,
-    o.destination,o.represented_by,o.principal,o.status,o.comment,o.retry_at,o.submitted_at,
+    o.destination,o.represented_by,o.principal,o.status,o.status='approved' AS recheck,o.comment,o.retry_at,o.submitted_at,
     coalesce(length(o.evidence)>0,false) AS has_evidence,c.title,u.username,c.user_id AS owner_id
     ${source} ORDER BY coalesce(o.retry_at, o.submitted_at), o.campaign_id LIMIT $2 OFFSET $3`,
   [user, limit, (page - 1) * limit]);
@@ -100,7 +105,7 @@ async function evidence(user, id, { version, review_round }) {
 async function decide(user, id, { version, review_round, decision, comment }) {
   return database.withTransaction(async () => {
     const draft = await lockReview(user, id);
-    const object = await database.get(`SELECT campaign_id,version,kind,destination,represented_by
+    const object = await database.get(`SELECT campaign_id,version,kind,destination,represented_by,status
       FROM campaign_ad_objects o WHERE campaign_id=$1 AND version=$2 AND review_round=$3 AND ${due}`,
     [id,version,review_round]);
     if (!object) throw conflict('Review changed. Refresh the queue before deciding.');
@@ -121,6 +126,28 @@ async function decide(user, id, { version, review_round, decision, comment }) {
       offer: manual('manual_offer'),
       authority: manual(object.represented_by === 'client' ? 'private_evidence' : 'self_declaration')
     };
+    if (object.status === 'approved') {
+      // The campaign lock covers arrivals and withdrawals. Advance the round
+      // so neither an old form nor an old authority view can be reused.
+      const orders = await database.all(`UPDATE ad_order_rechecks x SET status=$3,reviewed_by=$4,
+          reviewed_at=now(),review_checks=$6::jsonb,comment=$5,
+          retry_at=CASE WHEN $3='unavailable' THEN now()+interval '1 hour' END
+        FROM campaign_ad_objects o, current_order_rechecks q JOIN placement_requests r ON r.id=q.request_id
+        WHERE o.campaign_id=$1 AND o.version=$2 AND ${awaitingRecheck}
+          AND x.request_id=q.request_id AND x.review_round=q.review_round
+        RETURNING r.recipient_id,x.request_id,x.status,x.reviewed_at,x.retry_at`,
+      [id,version,decision,user,comment,JSON.stringify(checks)]);
+      if (!orders.length) throw conflict('Request closed. Refresh the review queue.');
+      await database.run(`UPDATE campaign_ad_objects SET review_round=review_round+1
+        WHERE campaign_id=$1 AND version=$2`,[id,version]);
+      const title = 'Independent order review · ' + decision.replaceAll('_',' ');
+      for (const order of orders) {
+        await notifications.send(order.recipient_id,'ad_order_review',title,draft.title,'requests/'+order.request_id);
+        await notifications.send(draft.user_id,'ad_order_review',title,comment || draft.title,'requests-sent/'+order.request_id);
+      }
+      const {status,reviewed_at,retry_at} = orders[0];
+      return {version,status,reviewed_at,retry_at};
+    }
     const result = await database.get(`UPDATE campaign_ad_objects o SET status = $3, reviewed_by = $4,
       reviewed_at = now(), review_checks = $7::jsonb, comment = $5, review_round = review_round + 1,
       retry_at = CASE WHEN $3 = 'unavailable' THEN now() + interval '1 hour' END

@@ -94,7 +94,7 @@ async function read(user, id, page = 1, reviewer = false) {
       ) entry), '[]') AS data
     ${tables} JOIN booking_execution x ON x.booking_id = b.id
     LEFT JOIN booking_publications post ON post.booking_id=b.id AND post.id=x.publication_id
-    WHERE b.id = $2 AND ${reviewer ? `x.kind = 'escalated' AND $1 NOT IN (c.user_id,r.recipient_id)
+    WHERE b.id = $2 AND ${reviewer ? `x.kind = 'escalated' AND campaign_outsider(c.id,$1)
       AND EXISTS (SELECT FROM users u WHERE u.id=$1 AND ${activeReviewer})` : visible}`,
   [user, id, limit, (page - 1) * limit]);
   if (!row || (reviewer && row.frozen)) throw new NotFoundError('Booking not found');
@@ -106,7 +106,7 @@ async function read(user, id, page = 1, reviewer = false) {
 async function post(user, id, input, reviewer = false) {
   return database.withTransaction(async () => {
     const row = await database.get(`SELECT b.id AS booking_id, c.user_id AS advertiser, r.recipient_id AS publisher
-      ${tables} WHERE b.id = $2 AND ${reviewer ? '$1 NOT IN (c.user_id,r.recipient_id)' : visible}
+      ${tables} WHERE b.id = $2 AND ${reviewer ? 'campaign_outsider(c.id,$1)' : visible}
       FOR UPDATE OF c, p, b`, [user, id]);
     if (!row) throw new NotFoundError('Booking not found');
     if (reviewer) await lockReviewer(user);
@@ -142,7 +142,7 @@ async function queue(user, page) {
     ${tables} JOIN booking_execution x ON x.booking_id = b.id
     JOIN placement_proposals t ON t.id = b.proposal_id
     LEFT JOIN booking_publications proof ON proof.id = x.publication_id
-    WHERE x.kind = 'escalated' AND EXISTS (SELECT FROM booking_settlement s WHERE s.booking_id=b.id AND s.state='open' AND NOT ${reviewPending}) AND $1 NOT IN (c.user_id,r.recipient_id)
+    WHERE x.kind = 'escalated' AND EXISTS (SELECT FROM booking_settlement s WHERE s.booking_id=b.id AND s.state='open' AND NOT ${reviewPending}) AND campaign_outsider(c.id,$1)
       AND EXISTS (SELECT FROM users u WHERE u.id=$1 AND ${activeReviewer})
     ORDER BY x.last_at, b.id LIMIT $2 OFFSET $3`, [user, limit, (page - 1) * limit]);
   const total = rows[0]?.total || 0;

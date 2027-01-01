@@ -147,6 +147,7 @@ document.addEventListener('visibilitychange',() => { if (document.hidden) clearE
 function reviewCard(item, page) {
   const card = element('article', null, 'listing');
   card.append(element('h4', item.title + ' · ' + item.username), objectSummary(item));
+  if (item.recheck) card.append(element('strong','Independent second review required before booking.'));
   if (item.comment) card.append(element('p', 'Previous check · ' + item.comment, 'notes'));
   card.append(element('p', describeDomain(item.domain)),
     item.has_evidence ? evidencePanel(item) : element('p','No private evidence supplied.','notes'));

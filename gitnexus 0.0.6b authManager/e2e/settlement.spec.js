@@ -167,3 +167,55 @@ test('the final journal labels publication, evidence and confirmation separately
   await expect(entry.locator('time').first()).toContainText('10:15:23');
   await fits(page);
 });
+
+test('without a confirmed publication the reviewer must verify a source for both full and partial price', async ({page,baseURL}) => {
+  test.setTimeout(60000);
+  const market = marketplace(baseURL);
+  const publisher = await market.member('Host');
+  const buyer = await market.member('Brand');
+  const { reserve } = require('../testing/reservations');
+  const { setWindow } = require('../testing/publications');
+  const item = await reserve(market.api,buyer,publisher,await market.publish(publisher),7,1,
+    'native',{volume:1000,basis:'volume',source:'Partner statistics'});
+  await setWindow(require('../testing/app').database,item,-1);
+  const path = 'campaigns/settlement/'+item.id;
+  expect((await market.api(path,buyer.token,{action:'open',case_id:null,note:'No proof delivered'})).status).toBe(201);
+  await login(page,'DemoAdmin');
+  await expect(page.locator('.admin-main')).toBeVisible();
+  await menu(page,'My account');
+  await page.getByRole('link',{name:'Review',exact:true}).click();
+  const card = page.locator('#dispute-queue article').filter({hasText:item.title});
+  await card.locator('summary').first().click();
+  await card.getByText('Evidence at opening').click();
+  await expect(card).toContainText('Advertising object · Version 1');
+  await expect(card).toContainText('https://example.com/guide');
+  const outcome = card.getByLabel('Outcome');
+  const save = card.getByText('Record decision',{exact:true});
+  const requests = [];
+  page.on('request',request=>{
+    if (request.method()==='POST' && request.url().endsWith('/settlement/reviews/'+item.id)) requests.push(request);
+  });
+  await card.getByLabel('Decision and reasons').fill('Compensation confirmed by both parties');
+  for (const choice of ['partial','fulfilled']) {
+    await outcome.selectOption(choice);
+    if (choice==='partial') await card.getByLabel('Accepted amount').fill('0.01');
+    await expect(card.getByLabel('Basis for amount')).toBeVisible();
+    await save.click();
+    await expect(card.getByLabel('Basis for amount')).toBeFocused();
+  }
+  await card.getByLabel('Basis for amount').selectOption('other');
+  await card.getByLabel('Supporting records or agreement').fill('Settlement agreement dated 12 March, clause 3');
+  await card.getByLabel('Reason for the amount').selectOption('compensation');
+  const verified = card.getByLabel('I verified the supporting source');
+  await save.click();
+  await expect(verified).toBeFocused();
+  expect(requests).toHaveLength(0);
+  await fits(page);
+  await verified.check();
+  await save.click();
+  await expect(card).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  const decision = (await market.api(path,publisher.token)).data.cases[0];
+  expect(decision.delivery_basis.purpose).toBe('compensation');
+  expect(decision.amount).toBe(40.25);
+});

@@ -22,6 +22,7 @@ async function report(user, requestId, { version, reason }) {
       WHERE r.id=$2 AND o.version=$3 AND o.status='approved' AND ${canReport}
       ON CONFLICT DO NOTHING RETURNING state`, [user, requestId, version, reason]);
     if (!row) throw conflict('This version cannot be reported again from this request. Refresh to check its status.');
+    await require('./settlement').pageChanged(campaign.id,version,row.state);
     await notifications.send(campaign.user_id, 'ad_page_report', 'Advertising page under review',
       campaign.title + ' · Version ' + version + ' · New placements paused.', 'requests-sent/' + requestId);
     return row;
@@ -51,6 +52,7 @@ async function resolve(user, id, { decision }) {
     const row = await database.get(`UPDATE ad_object_reports SET state=$3,reviewer_id=$2,decided_at=clock_timestamp()
       WHERE id=$1 AND state='pending' RETURNING request_id,reporter_id,version,state`,[id,user,decision]);
     if (!row) throw conflict('Report already reviewed. Refresh the queue.');
+    await require('./settlement').pageChanged(campaign.id,row.version,row.state);
     const title = decision === 'cleared' ? 'Advertising page cleared' : 'Advertising page change confirmed';
     const message = campaign.title + ' · Version ' + row.version;
     await notifications.send(campaign.user_id,'ad_page_review',title,message,'requests-sent/'+row.request_id);

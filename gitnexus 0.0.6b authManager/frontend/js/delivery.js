@@ -27,6 +27,11 @@ export function incidentHistory(incident) {
 export function deliveryRecord(basis,status) {
   const section = element('section',null,'delivery-record');
   section.append(element('strong','Acceptance basis · ' + status),element('p',basis.source,'notes'));
+  if (basis.purpose) {
+    const labels = {delivery:'Documented delivery',concession:'Price concession',compensation:'Compensation'};
+    section.append(element('p',labels[basis.purpose] + (basis.verified ? ' · Source verified by reviewer' : '')));
+    if (basis.verified_volume) section.append(element('p','Volume verified separately · ' + basis.verified_volume));
+  }
   if (basis.method === 'records') {
     const seconds = basis.seconds;
     section.append(element('p','Documented time · ' + Math.floor(seconds/3600) + ' h ' +
@@ -43,6 +48,7 @@ export function deliveryRecord(basis,status) {
 
 export function deliveryFields(form,outcome,record) {
   const hasRemoval = record?.checks?.some(event => event.observation === 'removed');
+  const unconfirmed = !record?.publications?.some(post => post.status === 'confirmed');
   const box = element('fieldset',null,'delivery-basis');
   box.append(element('legend','Acceptance basis'),
     element('p','Use records that establish actual delivery. A report of removal and a later check alone do not prove the duration.'));
@@ -51,6 +57,27 @@ export function deliveryFields(form,outcome,record) {
   method.add(new Option('Other evidence · Duration unknown','other'));
   if (record?.ads?.some(ad=>ad.status==='approved')) method.add(new Option('Documented intervals','records'));
   const source = field(box,'Supporting records or agreement','textarea',{rows:2,maxLength:500,required:true});
+  let purpose, verified, volume, concession;
+  if (unconfirmed) {
+    box.append(element('p','Publication has not been confirmed. Identify the source you checked. An amount alone does not establish the volume delivered.'));
+    purpose = field(box,'Reason for the amount','select',{required:true});
+    purpose.add(new Option('Choose reason',''));
+    purpose.add(new Option('Documented delivery','delivery'));
+    purpose.add(new Option('Compensation','compensation'));
+    concession = new Option('Price concession','concession');
+    purpose.add(concession);
+    if (record?.terms?.volume) {
+      volume = field(box,'Verified volume (optional)','input',{type:'number',step:1,min:1,max:2147483647});
+    }
+    verified = field(box,'I verified the supporting source','input',{type:'checkbox',required:true});
+    verified.parentElement.className = 'accept-amount';
+    const recheck = () => { verified.checked = false; };
+    source.addEventListener('input',recheck);
+    purpose.addEventListener('change',recheck);
+    method.addEventListener('change',recheck);
+    volume?.addEventListener('input',recheck);
+    purpose.addEventListener('change',update);
+  }
   const intervals = element('fieldset');
   intervals.append(element('legend','Documented intervals (UTC)'),
     element('p','Enter each continuous period once, in order. Exclude gaps. The end time is exclusive.'));
@@ -73,7 +100,12 @@ export function deliveryFields(form,outcome,record) {
   box.append(intervals);
   form.append(box);
   function update() {
-    const required = outcome.value === 'partial' || (hasRemoval && outcome.value === 'fulfilled');
+    const required = outcome.value === 'partial' || ((unconfirmed || hasRemoval) && outcome.value === 'fulfilled');
+    if (unconfirmed) {
+      concession.disabled = outcome.value !== 'partial';
+      if (concession.disabled && concession.selected) purpose.value = '';
+      if (volume) volume.parentElement.hidden = volume.disabled = purpose.value !== 'delivery';
+    }
     box.hidden = box.disabled = !required;
     intervals.hidden = intervals.disabled = method.value !== 'records';
   }
@@ -83,6 +115,11 @@ export function deliveryFields(form,outcome,record) {
   return () => {
     if (box.disabled) return;
     const basis = {method:method.value,source:source.value.trim()};
+    if (unconfirmed) {
+      basis.purpose = purpose.value;
+      basis.verified = verified.checked;
+      if (volume && !volume.disabled && volume.value) basis.verified_volume = volume.valueAsNumber;
+    }
     if (method.value === 'records') {
       basis.intervals = [...rows.children].map(row => {
         const [from,until] = row.querySelectorAll('input');
