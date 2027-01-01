@@ -54,6 +54,25 @@ function facts(data, reviewer) {
     for (const text of values) if (text) row.append(element('p',text,'notes'));
     box.append(row);
   }
+  const object = record.ad_object;
+  if (object) {
+    line('Advertising object · Version ' + object.version,object.reviewed_at,
+      [object.name,object.offer,object.destination,
+        object.exact_destination === true ? 'Reviewer confirmed the exact destination at approval.' :
+          'No separate record of destination verification.']);
+    if (object.rechecked_at) line('Independent second review',object.rechecked_at,[]);
+  }
+  function pageReviews(entries,label) {
+    for (const report of entries || []) {
+      line(label + ' · ' + report.reason.replaceAll('_',' '),report.at,[report.state.replaceAll('_',' ')]);
+      if (report.decided_at) line('Page review decision',report.decided_at,[]);
+    }
+  }
+  pageReviews(record.page_reviews,'Page report at opening');
+  pageReviews(record.latest_page_reviews,'Updated page report');
+  for (const message of record.messages || []) {
+    line('Request message · ' + message.role,message.at,[message.body]);
+  }
   for (const ad of record.ads || []) {
     line('Ad ' + ad.version + ' · ' + ad.status, ad.submitted_at,
       [ad.headline, ad.body, ad.cta, ad.landing_url, ad.review_comment]);
@@ -99,6 +118,8 @@ function history(data, content, reviewer) {
         element('p',statement.note,'notes'));
     }
     if (!entry.assigned) block.append(element('p','Waiting for an eligible independent reviewer. The full budget stays reserved.'));
+    if (!entry.outcome && data.overdue) block.append(element('p',
+      'Review overdue. An administrator can arrange another reviewer. No fault is assumed and the amount stays reserved.'));
     if (entry.outcome) block.append(element('strong', labels[entry.outcome] + ' · ' + money(entry.amount,data.currency)),
       timestamp(entry.ruled_at), element('p','Responsibility · ' + responsibilities[entry.fault]),
       element('p',entry.explanation,'notes'));
@@ -121,7 +142,7 @@ function history(data, content, reviewer) {
 function showNewStatements(form, data, latest) {
   const previous = data.cases.at(-1).statements;
   const added = latest.cases.at(-1).statements.filter(s => !previous.some(old => old.role === s.role));
-  if (!added.length || data.case_id !== latest.case_id || data.assignment_revision !== latest.assignment_revision ||
+  if (data.evidence_revision !== latest.evidence_revision || !added.length || data.case_id !== latest.case_id || data.assignment_revision !== latest.assignment_revision ||
       !['disputed','appeal'].includes(latest.state)) return false;
   const notice = element('div',null,'settlement-event');
   notice.setAttribute('role','alert');
@@ -249,6 +270,10 @@ export function settlementPanel(item, refresh, reviewer = false, recover) {
             try {
               const { data: latest } = await auth.fetch(url);
               if (token !== generation || showNewStatements(form,data,latest)) return;
+              if (data.evidence_revision !== latest.evidence_revision) {
+                content.replaceChildren();
+                return refresh('Page evidence changed. Reopen the case to review the updated facts.');
+              }
             } catch (readError) {
               if (![403,404].includes(readError.status)) {
                 message.textContent = 'Review changed. Could not load updates. Your draft is still here. Retry to check again.';

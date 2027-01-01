@@ -12,7 +12,7 @@ const upgrades = [
   '021_platform_capacity.sql', '022_delivery_evidence.sql', '023_review_order.sql', '024_budget_acceptance.sql',
   '025_advertiser_verification.sql', '026_campaign_selections.sql', '027_campaign_replacements.sql',
   '028_reliability_history.sql', '029_platform_revisions_email.sql', '030_dispute_media.sql',
-  '031_handoff_reliability.sql'
+  '031_handoff_reliability.sql','032_independent_reviews.sql'
 ];
 const pathFor = id => 'campaigns/bookings/'+id+'/creative';
 async function attachment(origin,id,token) {
@@ -131,6 +131,13 @@ async function check() {
         DROP CONSTRAINT user_verification_tokens_type_check,
         ADD CONSTRAINT user_verification_tokens_type_check
           CHECK (type IN ('email','phone','password_reset','api_activation'))`);
+      await app.database.run('DROP FUNCTION dispute_context(integer), dispute_page_history(integer,integer)');
+      await app.database.run('ALTER TABLE booking_disputes DROP COLUMN evidence_revision, DROP COLUMN unassigned_notified_at');
+      await app.database.run('DROP FUNCTION flag_conflicted_orders(integer)');
+      await app.database.run('DROP VIEW current_order_rechecks');
+      await app.database.run('DROP TABLE ad_order_rechecks');
+      await app.database.run('DROP FUNCTION independent_reviewer(integer,integer,integer), campaign_outsider(integer,integer)');
+      await app.database.run('DROP INDEX placement_campaign_recipient');
       await app.database.run('DROP FUNCTION approved_ad_files(integer,integer)');
       await app.database.run('DROP INDEX users_email_key_unique');
       await app.database.run('DROP FUNCTION account_email_key(text)');

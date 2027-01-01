@@ -90,7 +90,7 @@ async function reviewFile(user, { bookingId, caseId, fileId }) {
     JOIN booking_creatives v ON v.booking_id=b.id AND v.version=m.version AND v.status='approved'
     WHERE u.id=$1 AND b.id=$2 AND d.id=$3 AND f.id=$4 AND d.ruled_at IS NULL
       AND c.planning_only AND c.settled_at IS NULL AND b.status='approved' AND p.user_id=r.recipient_id
-      AND u.id NOT IN (c.user_id,r.recipient_id)
+      AND independent_reviewer(b.id,d.round,u.id)
       AND d.evidence->'ads' @> jsonb_build_array(jsonb_build_object(
         'version',m.version,'status','approved','files',jsonb_build_array(
           jsonb_build_object('id',f.id,'mime',f.mime,'position',m.position))))`,

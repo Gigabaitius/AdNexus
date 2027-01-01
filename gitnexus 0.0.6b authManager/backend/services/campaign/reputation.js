@@ -127,7 +127,7 @@ async function submit(user, id, {score,owner_score,body}) {
 }
 
 // Moderators cannot handle their own placements. An appeal requires a second reviewer.
-const independent = `$1 NOT IN (f.advertiser,f.publisher) AND (f.moderation<>'appeal' OR NOT EXISTS
+const independent = `campaign_outsider((SELECT campaign_id FROM campaign_platforms WHERE id=f.booking_id),$1) AND (f.moderation<>'appeal' OR NOT EXISTS
   (SELECT FROM feedback_actions a WHERE a.feedback_id=f.id AND a.action='hidden' AND a.actor_id=$1))`;
 const pending = `f.released AND f.moderation IN ('held','reported','appeal') AND ${independent}`;
 
@@ -152,7 +152,8 @@ async function act(user,id,{action,revision,reason},reviewer=false) {
   return database.withTransaction(async () => {
     if (reviewer) {
       // The HTTP role check may predate a wait on this feedback row.
-      await database.get('SELECT id FROM placement_feedback WHERE id=$1 FOR UPDATE',[id]);
+      await database.get(`SELECT c.id FROM placement_feedback f JOIN campaign_platforms b ON b.id=f.booking_id
+        JOIN campaigns c ON c.id=b.campaign_id WHERE f.id=$1 FOR UPDATE OF c,f`,[id]);
       await lockReviewer(user);
     }
     const item = await database.get(`SELECT f.revision,f.author_id,f.moderation,

@@ -22,6 +22,7 @@ const labels = {
 };
 const results = {
   on_time:'On time', late:'Late', missing:'Missed', full:'Yes', not_full:'No',
+  unconfirmed:'Amount awarded without a confirmed publication',
   counterparty:'Responsibility assigned to the other party',
   not_due:'The deadline has not passed', access_lost:'Access was lost at the cutoff',
   change_pending:'A booking change paused the handoff', frozen:'The dispute froze this action by the deadline',

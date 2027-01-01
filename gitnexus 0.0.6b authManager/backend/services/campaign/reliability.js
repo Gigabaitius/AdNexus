@@ -19,8 +19,11 @@ function obligations(row) {
     {metric:'material',due:row.material_due,actual:row.material_sent,result:row.material_result},
     ...(row.response_events || [])
   ];
-  const price = row.fulfilled===null ? (row.fault==='advertiser' ? 'counterparty' : 'not_due')
-    : row.fulfilled ? 'full' : 'not_full';
+  let price = row.fulfilled ? 'full' : 'not_full';
+  if (row.fulfilled === null) {
+    price = row.fault==='advertiser' ? 'counterparty' :
+      ['fulfilled','partial'].includes(row.state) ? 'unconfirmed' : 'not_due';
+  }
   return [
     {metric:'proof',due:row.start_date,actual:row.proof_sent,result:row.proof_result},
     {metric:'completed',result:price}

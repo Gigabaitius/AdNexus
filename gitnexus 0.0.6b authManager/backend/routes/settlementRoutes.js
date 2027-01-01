@@ -36,6 +36,9 @@ const publicationTime = Joi.object({
 }).prefs({stripUnknown:false});
 const deliveryBasis = Joi.object({
   method: Joi.string().valid('records','other').required(),
+  purpose: Joi.string().valid('delivery','concession','compensation'),
+  verified: Joi.boolean().strict().valid(true),
+  verified_volume: Joi.number().integer().strict().min(1).max(2147483647),
   source: plain(500).required(),
   intervals: Joi.when('method', { is:'records',
     then:Joi.array().items(Joi.object({from:utcSecond,until:utcSecond}).prefs({stripUnknown:false}))
@@ -44,7 +47,7 @@ const deliveryBasis = Joi.object({
 }).prefs({stripUnknown:false});
 const decision = Joi.object({
   delivery_basis: deliveryBasis, publication_time: publicationTime, published_at: Joi.forbidden(),
-  case_id: id, revision: revision.max(2147483647 + 2), note, outcome: Joi.string().valid('fulfilled','partial','failed').required(),
+  case_id: id, revision: revision.max(Number.MAX_SAFE_INTEGER), note, outcome: Joi.string().valid('fulfilled','partial','failed').required(),
   amount: Joi.number().strict().precision(2).min(0).max(99999999.99).required(),
   fault: Joi.string().valid('none','unknown','publisher','advertiser','both').required()
 });

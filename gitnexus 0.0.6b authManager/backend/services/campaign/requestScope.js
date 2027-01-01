@@ -1,7 +1,7 @@
 const { database } = require('../../config/database');
 const { NotFoundError } = require('../../utils/errors');
 const offer = require('../../models/platform/publicOffer');
-const { requestHold } = require('./adReviewScope');
+const { requestHold, orderCleared } = require('./adReviewScope');
 const { today } = require('./bookingScope');
 
 // Even if publication or ownership changes, the advertiser can withdraw an open request.
@@ -11,7 +11,7 @@ const withdrawable = `r.closed_at IS NULL AND w.last_day >= ${today} AND c.delet
 // can continue only through a fresh, versioned offer after re-verification.
 const sameListing = 'r.platform_version IS NOT DISTINCT FROM p.reputation_version';
 const discussable = `p.user_id = r.recipient_id AND (r.status = 'accepted' OR (${sameListing}))`;
-const available = `${withdrawable} AND ${discussable} AND ${requestHold} IS NULL AND EXISTS (SELECT 1 FROM campaign_ad_objects obj
+const available = `${withdrawable} AND ${discussable} AND ${orderCleared} AND ${requestHold} IS NULL AND EXISTS (SELECT 1 FROM campaign_ad_objects obj
     WHERE obj.campaign_id = c.id AND obj.version = r.object_version AND obj.status = 'approved')
   AND EXISTS (SELECT 1 FROM users buyer WHERE buyer.id = c.user_id AND buyer.email_verified AND buyer.status = 'active')
   AND ${offer.tradable}`;
