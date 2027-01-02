@@ -11,10 +11,11 @@ const withdrawable = `r.closed_at IS NULL AND w.last_day >= ${today} AND c.delet
 // can continue only through a fresh, versioned offer after re-verification.
 const sameListing = 'r.platform_version IS NOT DISTINCT FROM p.reputation_version';
 const discussable = `p.user_id = r.recipient_id AND (r.status = 'accepted' OR (${sameListing}))`;
-const available = `${withdrawable} AND ${discussable} AND ${orderCleared} AND ${requestHold} IS NULL AND EXISTS (SELECT 1 FROM campaign_ad_objects obj
+const declinable = `${withdrawable} AND ${discussable} AND ${orderCleared} AND ${requestHold} IS NULL AND EXISTS (SELECT 1 FROM campaign_ad_objects obj
     WHERE obj.campaign_id = c.id AND obj.version = r.object_version AND obj.status = 'approved')
   AND EXISTS (SELECT 1 FROM users buyer WHERE buyer.id = c.user_id AND buyer.email_verified AND buyer.status = 'active')
   AND ${offer.tradable}`;
+const available = `c.status='active' AND c.settled_at IS NULL AND ${declinable}`;
 const requestTables = `FROM placement_requests r
   JOIN negotiation_windows w ON w.request_id = r.id
   JOIN campaigns c ON c.id = r.campaign_id
@@ -33,4 +34,4 @@ async function lockCampaign(requestId, user) {
   return row;
 }
 
-module.exports = { lockCampaign, sameListing, discussable, available, withdrawable, requestTables };
+module.exports = { lockCampaign, sameListing, discussable, available, declinable, withdrawable, requestTables };

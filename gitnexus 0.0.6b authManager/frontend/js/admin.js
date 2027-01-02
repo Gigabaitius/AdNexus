@@ -605,6 +605,9 @@ const campaignManager = {
     </button>
   `);
 
+    // Placement campaigns have separate permissions and no funded launch.
+    if (campaign.planning_only) return `<div class="action-buttons">${buttons.join('')}</div>`;
+
     // Редактирование для черновиков и отклоненных
     if (['draft', 'rejected', 'approved'].includes(campaign.status) && !campaign.deleted_at) {
       buttons.push(`
@@ -1881,6 +1884,8 @@ const campaignManager = {
       'approved': 'status-approved',
       'active': 'status-active',
       'paused': 'status-paused',
+      'closing': 'status-pending',
+      'cancelled': 'status-rejected',
       'completed': 'status-completed',
       'rejected': 'status-rejected'
     };
@@ -1900,6 +1905,8 @@ const campaignManager = {
       'approved': 'Approved',
       'active': 'Active',
       'paused': 'Paused',
+      'closing': 'Finishing',
+      'cancelled': 'Cancelled',
       'completed': 'Completed',
       'rejected': 'Rejected'
     };

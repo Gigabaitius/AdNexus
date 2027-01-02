@@ -17,13 +17,13 @@ async function context(user, id, source, lock) {
       AND planning_only AND deleted_at IS NULL FOR UPDATE`,[id,user]);
     if (!row) throw new NotFoundError('Campaign not found');
   }
-  const draft = await database.get(`SELECT id, draft_version,currency,settled_at,
+  const draft = await database.get(`SELECT id, draft_version,currency,settled_at,status,
       to_char(greatest(start_date,${today}+1),'YYYY-MM-DD') AS first,
       to_char(end_date,'YYYY-MM-DD') AS last,budget_remaining,reserved_total,
       coalesce((SELECT revision FROM campaign_selections WHERE campaign_id=campaigns.id
         AND owner_id=$2),0) AS selection_revision, ${latest} AS ad_object
     FROM campaigns JOIN campaign_budget_summary totals ON totals.campaign_id=campaigns.id
-    WHERE id=$1 AND user_id=$2 AND planning_only AND deleted_at IS NULL AND status='draft'`,[id,user]);
+    WHERE id=$1 AND user_id=$2 AND planning_only AND deleted_at IS NULL`,[id,user]);
   if (!draft) throw new NotFoundError('Campaign not found');
   if (draft.settled_at) throw conflict('Campaign closed.');
   const row = await database.get(`SELECT o.format FROM (${outcomes}) o
@@ -35,6 +35,7 @@ async function context(user, id, source, lock) {
 
 function obstacle(draft) {
   if (draft.first>draft.last) return 'dates';
+  if (draft.status!=='active') return 'stopped';
   if (!(Number(draft.budget_remaining)>0)) return 'budget';
   if (draft.ad_object?.status!=='approved' || draft.ad_object.page_review) return 'object';
   return null;

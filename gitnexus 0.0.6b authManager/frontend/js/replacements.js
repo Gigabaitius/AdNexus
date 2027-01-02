@@ -4,6 +4,7 @@ import { periodHint } from './availability.js';
 
 const outcomes = { declined:'Request declined', cancelled:'Booking cancelled', failed:'Placement not fulfilled' };
 const reasons = {
+  stopped:'New placement requests are currently stopped.',
   dates:'No booking days remain after the minimum lead time. Start a new campaign with new dates.',
   budget:'No unreserved budget is available. An open dispute or appeal keeps the full fee reserved.',
   object:'Check the current advertising object. Only an approved version without an open page issue can be sent.'
@@ -119,7 +120,8 @@ function decisionPanel(draft,source,refresh,newCampaign) {
       'Other orders remain open and the campaign can be closed separately.'),
     button('Confirm without replacement',()=>decide()),button('Keep looking',()=>body.replaceChildren()));
   }
-  actions.append(button('Find a replacement',()=>find(),'primary'),button('Finish without replacement',finish));
+  if (!['paused','closing'].includes(draft.status)) actions.append(button('Find a replacement',()=>find(),'primary'));
+  actions.append(button('Finish without replacement',finish));
   panel.append(actions,status,body);
   return panel;
 }

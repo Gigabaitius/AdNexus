@@ -196,7 +196,7 @@ class CampaignPerformanceModel extends BaseModel {
       FROM campaign_performance cp
       JOIN campaigns c ON cp.campaign_id = c.id
       WHERE cp.impressions_total >= ?
-        AND c.status = 'active'
+        AND c.status = 'active' AND NOT c.planning_only
         AND c.deleted_at IS NULL
       ORDER BY ${orderBy}
       LIMIT ?
@@ -217,7 +217,7 @@ class CampaignPerformanceModel extends BaseModel {
         AVG(cost_per_conversion) as avg_cpa
       FROM campaign_performance cp
       JOIN campaigns c ON cp.campaign_id = c.id
-      WHERE c.status = 'active'
+      WHERE c.status = 'active' AND NOT c.planning_only
         AND c.deleted_at IS NULL
         AND cp.impressions_total > ?
     `;

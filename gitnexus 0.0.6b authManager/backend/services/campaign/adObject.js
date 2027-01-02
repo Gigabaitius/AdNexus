@@ -15,18 +15,24 @@ const snapshot = `(SELECT json_build_object('version', a.version, 'kind', a.kind
 
 const latest = `(SELECT json_build_object('campaign_id', o.campaign_id, 'version', o.version,
   'kind', o.kind, 'name', o.name, 'offer', o.offer, 'destination', o.destination,
-  'represented_by', o.represented_by, 'principal', o.principal, 'status', o.status,
+  'represented_by', o.represented_by, 'principal', o.principal,
+  'status', CASE WHEN campaigns.settled_at IS NOT NULL AND o.status IN ('pending','unavailable')
+                 THEN 'withdrawn' ELSE o.status END,
   'comment', o.comment, 'reviewed_at', o.reviewed_at, 'checks', o.review_checks, 'submitted_at', o.submitted_at,
-  'retry_at', o.retry_at, 'page_review', ${hold('o.campaign_id','o.version')})
+  'retry_at', CASE WHEN campaigns.settled_at IS NULL THEN o.retry_at END,
+  'page_review', ${hold('o.campaign_id','o.version')})
   FROM campaign_ad_objects o
   WHERE o.campaign_id = campaigns.id ORDER BY o.version DESC LIMIT 1)`;
 
 async function submit(user, id, input) {
   return database.withTransaction(async () => {
-    const draft = await database.get(`SELECT id, settled_at FROM campaigns WHERE id = $1 AND user_id = $2
-      AND planning_only AND deleted_at IS NULL AND status = 'draft' FOR UPDATE`, [id, user]);
+    const draft = await database.get(`SELECT id,status,settled_at,end_date<(now() AT TIME ZONE 'UTC')::date AS expired
+      FROM campaigns WHERE id = $1 AND user_id = $2
+      AND planning_only AND deleted_at IS NULL FOR UPDATE`, [id, user]);
     if (!draft) throw new NotFoundError('Campaign not found');
-    if (draft.settled_at) throw conflict('Campaign is closed');
+    if (draft.settled_at || draft.status==='closing' || draft.expired) {
+      throw conflict('The campaign is no longer accepting new advertising objects.');
+    }
     await requireVerified(user);
     const previous = await database.get(`SELECT version, status FROM campaign_ad_objects
       WHERE campaign_id = $1 ORDER BY version DESC LIMIT 1`, [id]);

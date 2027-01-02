@@ -89,8 +89,13 @@ router.post(replacementPath, replacementId, validate(schema.replacementDecision)
     res.set('Cache-Control','private, no-store').status(data.replacement_id ? 201 : 200).json({success:true,data});
   });
 
-router.get('/drafts', async (req, res) => {
-  res.set('Cache-Control', 'private, no-store').json({ success: true, data: await placements.listDrafts(req.user.id) });
+router.post('/drafts/:draftId/lifecycle', validate(schema.draftId,'params'), validate(schema.lifecycle),
+  async (req,res) => {
+    const data = await require('../services/campaign/campaignLifecycle').transition(req.user.id,req.params.draftId,req.body);
+    res.set('Cache-Control','private, no-store').json({success:true,data});
+  });
+router.get('/drafts', validate(schema.campaignList,'query'), async (req, res) => {
+  res.set('Cache-Control', 'private, no-store').json({ success: true, data: await placements.listDrafts(req.user.id,req.query.archived) });
 });
 router.get('/drafts/selections', async (req,res) => {
   const data = await selection.destinations(req.user.id);

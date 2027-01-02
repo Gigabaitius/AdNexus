@@ -453,6 +453,7 @@ class CampaignService {
    */
   static async pauseCampaign(campaignId, userId) {
     const campaign = await this.getCampaignById(campaignId, userId);
+    if (campaign.planning_only) throw new BusinessError('Use the placement campaign controls');
 
     if (campaign.status !== 'active') {
       throw new BusinessError('Only active campaigns can be paused');
@@ -472,6 +473,7 @@ class CampaignService {
    */
   static async resumeCampaign(campaignId, userId) {
     const campaign = await this.getCampaignById(campaignId, userId);
+    if (campaign.planning_only) throw new BusinessError('Use the placement campaign controls');
 
     if (campaign.status !== 'paused') {
       throw new BusinessError('Only paused campaigns can be resumed');
@@ -501,6 +503,7 @@ class CampaignService {
    */
   static async completeCampaign(campaignId, userId) {
     const campaign = await this.getCampaignById(campaignId, userId);
+    if (campaign.planning_only) throw new BusinessError('Use the placement campaign controls');
 
     if (!['active', 'paused'].includes(campaign.status)) {
       throw new BusinessError('Campaign cannot be completed from current status');
@@ -749,7 +752,7 @@ class CampaignService {
     const query = `
       UPDATE campaigns 
       SET status = 'archived'
-      WHERE status = 'completed'
+      WHERE status = 'completed' AND NOT planning_only
         AND completed_at < datetime('now', '-' || ? || ' days')
         AND deleted_at IS NULL
     `;

@@ -131,7 +131,7 @@ class CampaignSchedulingModel extends BaseModel {
       FROM campaign_scheduling cs
       JOIN campaigns c ON cs.campaign_id = c.id
       WHERE cs.report_schedule = ?
-        AND c.status = 'active'
+        AND c.status = 'active' AND NOT c.planning_only
         AND c.deleted_at IS NULL
         AND (
           cs.last_report_sent_at IS NULL 
@@ -151,7 +151,7 @@ class CampaignSchedulingModel extends BaseModel {
       FROM campaign_scheduling cs
       JOIN campaigns c ON cs.campaign_id = c.id
       WHERE cs.auto_start = 1
-        AND c.status = 'draft'
+        AND c.status = 'draft' AND NOT c.planning_only
         AND c.approval_status = 'approved'
         AND date('now') >= c.start_date
         AND c.deleted_at IS NULL
@@ -170,7 +170,7 @@ class CampaignSchedulingModel extends BaseModel {
       FROM campaign_scheduling cs
       JOIN campaigns c ON cs.campaign_id = c.id
       WHERE cs.auto_stop = 1
-        AND c.status = 'active'
+        AND c.status = 'active' AND NOT c.planning_only
         AND (
           date('now') > c.end_date
           OR c.budget_spent >= c.budget_total * 0.95 
@@ -190,7 +190,7 @@ class CampaignSchedulingModel extends BaseModel {
       FROM campaign_scheduling cs
       JOIN campaigns c ON cs.campaign_id = c.id
       WHERE cs.auto_renew = 1
-        AND c.status = 'active'
+        AND c.status = 'active' AND NOT c.planning_only
         AND date('now') >= date(c.end_date, '-1 day')
         AND cs.renewal_budget > 0
     `;

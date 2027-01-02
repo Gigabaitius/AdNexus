@@ -53,7 +53,7 @@ class CampaignModel extends BaseModel {
       ...paginationOptions
     } = options;
 
-    const where = { user_id: userId };
+    const where = { user_id: userId, planning_only: false };
 
     if (status) {
       where.status = status;
@@ -67,7 +67,7 @@ class CampaignModel extends BaseModel {
     if (search) {
       const searchQuery = `
         SELECT c.* FROM campaigns c
-        WHERE c.user_id = $1 
+        WHERE c.user_id = $1 AND NOT c.planning_only
           ${status ? 'AND c.status = $2' : ''}
           ${!includeDeleted ? 'AND c.deleted_at IS NULL' : ''}
           AND (
@@ -355,7 +355,7 @@ class CampaignModel extends BaseModel {
   static async findLowBudgetCampaigns(threshold = MODEL_LIMITS.CAMPAIGN.LOW_BUDGET_THRESHOLD) {
     const query = `
       SELECT * FROM campaigns
-      WHERE status = 'active'
+      WHERE status = 'active' AND NOT planning_only
         AND deleted_at IS NULL
         AND (budget_spent / budget_total) > $1
     `;
@@ -371,7 +371,7 @@ class CampaignModel extends BaseModel {
   static async findEndingSoon(days = MODEL_LIMITS.CAMPAIGN.ENDING_SOON_DAYS) {
     const query = `
       SELECT * FROM campaigns
-      WHERE status = 'active'
+      WHERE status = 'active' AND NOT planning_only
         AND deleted_at IS NULL
         AND end_date <= CURRENT_DATE + INTERVAL '${days} days'
         AND end_date >= CURRENT_DATE

@@ -8,8 +8,9 @@ const role = "actor.status='active' AND (actor.is_moderator=1 OR actor.is_admin=
 const independent = 'campaign_outsider(c.id,$1)';
 const orderCleared = `NOT EXISTS (SELECT FROM current_order_rechecks check_order
   WHERE check_order.request_id=r.id AND check_order.status<>'approved')`;
-const eligible = `c.planning_only AND c.deleted_at IS NULL AND c.settled_at IS NULL
+const canInvestigate = `c.planning_only AND c.deleted_at IS NULL
   AND ${independent} AND EXISTS (SELECT FROM users actor WHERE actor.id=$1 AND ${role})`;
+const eligible = `${canInvestigate} AND c.settled_at IS NULL`;
 
 async function checkReviewer(user, campaign) {
   const allowed = await database.get(`SELECT 1 FROM campaigns c JOIN users actor ON actor.id=$1
@@ -38,4 +39,4 @@ const canReport = `r.recipient_id=$1 AND p.user_id=$1 AND c.user_id<>$1
   AND ${requestHold} IS NULL AND NOT EXISTS (SELECT FROM ad_object_reports prior
     WHERE prior.campaign_id=r.campaign_id AND prior.version=r.object_version AND prior.reporter_id=$1)`;
 
-module.exports = { eligible, checkReviewer, orderCleared, hold, requestHold, canReport };
+module.exports = { eligible, canInvestigate, checkReviewer, orderCleared, hold, requestHold, canReport };

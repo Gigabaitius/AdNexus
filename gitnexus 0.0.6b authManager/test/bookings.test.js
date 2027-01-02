@@ -93,7 +93,7 @@ test('both sides negotiate a frozen hybrid price and only the counterparty can b
   assert.equal(inbox.budget_total, undefined);
   const row = await database.get(`SELECT c.status, b.platform_approved, b.paid_amount, b.pricing_details
     FROM campaigns c JOIN campaign_platforms b ON b.campaign_id = c.id WHERE b.id = $1`, [inbox.booking_id]);
-  assert.equal(row.status, 'draft');
+  assert.equal(row.status, 'active');
   assert.equal(row.platform_approved, true);
   assert.equal(row.paid_amount, '0.00');
   assert.equal(JSON.parse(row.pricing_details).metric_rate, '10.01');

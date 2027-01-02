@@ -5,6 +5,7 @@ import { nextStep, closePanel } from './negotiation.js';
 import auth from './authManager.js';
 import { setupComparison } from './comparison.js';
 import { replacementHistory } from './replacements.js';
+import { lifecycle, archivePanel } from './campaignLifecycle.js';
 import { campaignOutcomes } from './settlement.js';
 import { campaignResults } from './reports.js';
 import { historyPanel } from './placementHistory.js';
@@ -112,10 +113,10 @@ function requestCard(item, incoming, refresh, isCurrent, draft = {}) {
     row.append(withdraw);
     card.append(row);
   }
-  if (incoming && item.status === 'pending') {
+  if (incoming && (item.status === 'pending' || item.can_decline)) {
     const row = element('div', null, 'listing-actions');
-    row.append(button('Decline', () => decide(row, 'declined')),
-      button('Accept', () => decide(row, 'accepted'), 'primary'));
+    row.append(button('Decline', () => decide(row, 'declined')));
+    if (item.status === 'pending') row.append(button('Accept', () => decide(row, 'accepted'), 'primary'));
     card.append(row);
   }
   if (item.status === 'accepted' || item.booking_id) card.append(bookingPanel(item, refresh, incoming));
@@ -215,6 +216,7 @@ export function setupCampaigns(user) {
   const chosen = byId('chosen');
   const formats = new Map();
   let editing = null;
+  let changedFields = false;
   let campaigns = [];
   let catalog = new Map();
   let busy = false;
@@ -254,6 +256,26 @@ export function setupCampaigns(user) {
 
   const current = () => campaigns.find(item => item.id === Number(picker.value));
 
+  const refreshArchive = archivePanel(changeState);
+  async function changeState(draft,action) {
+    if (busy) return;
+    let problem;
+    await run('campaign-status',async ()=>{
+      try {
+        await post('drafts/'+draft.id+'/lifecycle',{action,draft_version:draft.draft_version});
+      } catch (error) { problem = error; }
+    });
+    // Re-read after a lost response. Never replay a transition from this form.
+    if (action==='restore' && !problem && (editor.hidden || (!editing && !changedFields && !ids.size))) {
+      editor.hidden = true;
+      rememberCampaign(user,draft.id);
+      picker.value = '';
+    }
+    await load();
+    if (action==='archive' || action==='restore') await refreshArchive();
+    if (problem) fail('campaign-status',problem);
+  }
+
   function updateChoice(draft, change) {
     return run('send-status', async () => {
       try {
@@ -291,15 +313,18 @@ export function setupCampaigns(user) {
     const version = ++generation;
     const hints = new Map();
     const draft = editor.hidden ? current() : null;
+    const stopped = !!draft && (draft.expired || draft.settled_at || ['paused','closing'].includes(draft.status));
     byId('new-campaign').hidden = !editor.hidden;
     byId('cancel-campaign').hidden = !campaigns.length;
     byId('campaign-choice').hidden = !draft;
     compare(draft);
     objectEditor(draft, run, render, load);
     if (draft) {
-      const locked = draft.requested.length > 0;
+      const locked = draft.status!=='draft' || draft.requested.length > 0;
       byId('edit-campaign').hidden = locked;
-      byId('edit-rule').textContent = locked ? 'Details locked after the first request.' : 'Editable until the first request.';
+      byId('edit-rule').textContent = draft.settled_at ? 'This campaign is final.' :
+        locked ? 'Details locked after the first request. A new approved object applies only to new requests.' :
+        'Editable until the first request.';
       const summary = [draft.objective.replaceAll('_', ' '), draft.budget_total + ' ' + draft.currency, dates(draft)];
       const brief = byId('campaign-brief');
       brief.replaceChildren(element('strong', summary.join(' · ')));
@@ -308,12 +333,13 @@ export function setupCampaigns(user) {
       const remaining = draft.budget_remaining ?? draft.budget_total;
       brief.append(element('p', 'Accepted ' + accepted + ' ' + draft.currency +
         ' · Reserved ' + reserved + ' ' + draft.currency + ' · Remaining ' + remaining + ' ' + draft.currency, 'budget'));
-      if (draft.settled_at) brief.append(element('strong', 'Campaign closed'));
+      brief.append(lifecycle(draft, changeState));
       if (draft.placements?.length || draft.can_close) brief.append(campaignOutcomes(draft, load));
       if (draft.replacements?.length) brief.append(replacementHistory(draft,load,() => byId('new-campaign').click()));
       if (draft.results) brief.append(campaignResults(draft.results));
       if (draft.description) brief.append(element('p', draft.description));
-      if (draft.expired) brief.append(element('p', 'Campaign dates have passed. Create a new campaign.'));
+      if (draft.expired && !draft.settled_at) brief.append(element('p', locked ?
+        'Campaign dates have passed. Existing obligations remain in effect.' : 'Campaign dates have passed. Edit the dates to continue.'));
     }
     chosen.replaceChildren();
     const guide = byId('selection-guide');
@@ -321,6 +347,8 @@ export function setupCampaigns(user) {
     guide.textContent = !draft ? 'Create a campaign to save your selection across devices.'
       : draft.settled_at ? 'This campaign is closed.'
       : draft.expired ? 'Choose a campaign with upcoming dates.'
+      : draft.status==='paused' ? 'Resume the campaign before choosing platforms or sending requests.'
+      : draft.status==='closing' ? 'New requests are closed for this campaign.'
       : exhausted ? exhaustedBudget
       : !user.email_verified ? 'Verify your email in Profile before sending requests.'
       : !draft.ad_object ? 'Submit the advertising object for review. You can choose platforms now.'
@@ -329,9 +357,9 @@ export function setupCampaigns(user) {
       : draft.ad_object.status !== 'approved' ? 'See the review above and correct the object before sending.'
       : !ids.size ? 'Your object is approved. Choose a platform in the catalog.'
       : 'Selection saved. Review the current address, price, format and available dates below.';
-    let blocked = exhausted || !user.email_verified || !!draft?.settled_at || !!draft?.expired ||
+    let blocked = stopped || exhausted || !user.email_verified ||
       draft?.ad_object?.status !== 'approved' || !!draft?.ad_object?.page_review;
-    if (!ids.size && !exhausted) chosen.append(element('p', 'Choose one or more platforms in the catalog.', 'empty'));
+    if (!ids.size && !exhausted && !stopped) chosen.append(element('p', 'Choose one or more platforms in the catalog.', 'empty'));
     for (const id of ids) {
       const item = catalog.get(id);
       const card = element('article', null, 'listing');
@@ -344,7 +372,7 @@ export function setupCampaigns(user) {
         render();
       });
       top.append(element('h4', item?.name || 'Platform #' + id));
-      if (!draft?.settled_at && !draft?.expired && (draft || !editing)) top.append(remove);
+      if (!stopped && (draft || !editing)) top.append(remove);
       card.append(top);
       if (item) card.append(element('p', item.url),
         element('p', 'Verified access applies to this platform only.', 'notes'),
@@ -363,7 +391,7 @@ export function setupCampaigns(user) {
         blocked = true;
         card.append(element('p','Listing or terms changed. Previously saved · ' + saved.url +
           ' · ' + rate({...saved.pricing,unit_price:saved.pricing.rate,metric_rate:saved.pricing.metricRate}) + ' · ' + saved.format, 'issue'));
-        if (!draft.expired && !draft.settled_at) card.append(button('Use current listing', () =>
+        if (!stopped) card.append(button('Use current listing', () =>
           updateChoice(draft,{add:[choice(item,item.formats.includes(saved.format) ? saved.format : item.formats[0])]})));
       } else {
         const label = element('label', 'Ad format');
@@ -371,13 +399,13 @@ export function setupCampaigns(user) {
         for (const name of item.formats) select.add(new Option(name, name));
         if (item.formats.includes(formats.get(id))) select.value = formats.get(id);
         formats.set(id, select.value);
-        select.disabled = !!draft?.expired || !!draft?.settled_at || (!draft && !!editing);
+        select.disabled = stopped || (!draft && !!editing);
         select.addEventListener('change', () => {
           if (draft) return updateChoice(draft,{add:[choice(item,select.value)]});
           formats.set(id,select.value);
         });
         label.append(select);
-        if (draft && !draft.settled_at && !draft.expired) {
+        if (draft && !stopped) {
           const hint = element('p', 'Checking available dates…', 'notes');
           hint.setAttribute('role', 'status');
           hints.set(id, hint);
@@ -387,7 +415,7 @@ export function setupCampaigns(user) {
       }
       chosen.append(card);
     }
-    byId('send-panel').hidden = !draft || !!draft.settled_at || !ids.size;
+    byId('send-panel').hidden = !draft || stopped || !ids.size;
     byId('send').disabled = true;
     if (hints.size) checkPeriods(draft, hints, blocked, version);
     byId('send').textContent = ids.size === 1 ? 'Send request' : 'Send ' + ids.size + ' requests';
@@ -397,6 +425,7 @@ export function setupCampaigns(user) {
     editing = draft;
     status('campaign-status');
     editor.reset();
+    changedFields = false;
     byId('save-campaign').textContent = draft ? 'Save campaign' : 'Create campaign';
     editor.hidden = false;
     editor.elements.start_date.min = new Date().toISOString().slice(0, 10);
@@ -472,7 +501,10 @@ export function setupCampaigns(user) {
     status('send-status');
     load();
   });
-  editor.addEventListener('input', () => status('campaign-status'));
+  editor.addEventListener('input', () => {
+    changedFields = true;
+    status('campaign-status');
+  });
   picker.addEventListener('change', () => {
     rememberCampaign(user, picker.value);
     status('send-status');
@@ -548,6 +580,8 @@ export function setupCampaigns(user) {
       });
       ids.clear();
       current().selection.items = [];
+      current().status = 'active';
+      current().requested.push(...platforms.map(item=>item.id));
       form.reset();
       render();
       inbox.sent(data.length);

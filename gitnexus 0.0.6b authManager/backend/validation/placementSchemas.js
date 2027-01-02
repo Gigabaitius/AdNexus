@@ -30,6 +30,11 @@ exports.draft = Joi.object({
 });
 
 exports.draftId = Joi.object({ draftId: id });
+exports.campaignList = Joi.object({ archived: Joi.boolean().default(false) });
+exports.lifecycle = Joi.object({
+  action: Joi.string().valid('pause','resume','finish','cancel','archive','restore').required(),
+  draft_version: id.strict()
+}).prefs({stripUnknown:false});
 exports.replacementId = Joi.object({ draftId:id, requestId:id });
 exports.replacementPage = Joi.object({ before:id.optional() }).prefs({stripUnknown:false});
 exports.replacementDecision = Joi.object({

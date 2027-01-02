@@ -197,7 +197,7 @@ class CampaignOptimizationModel extends BaseModel {
       JOIN campaigns c ON co.campaign_id = c.id
       JOIN campaign_performance cp ON co.campaign_id = cp.campaign_id
       WHERE co.auto_optimization_enabled = 1
-        AND c.status = 'active'
+        AND c.status = 'active' AND NOT c.planning_only
         AND c.deleted_at IS NULL
         AND cp.impressions_total > ?
         AND (
@@ -232,7 +232,7 @@ class CampaignOptimizationModel extends BaseModel {
       FROM campaign_optimization co
       JOIN campaigns c ON co.campaign_id = c.id
       JOIN campaign_performance cp ON co.campaign_id = cp.campaign_id
-      WHERE c.status = 'active'
+      WHERE c.status = 'active' AND NOT c.planning_only
         AND c.deleted_at IS NULL
         AND cp.impressions_total >= ?
         AND (

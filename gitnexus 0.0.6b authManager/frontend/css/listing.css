@@ -76,6 +76,17 @@
 .brief { margin-top: 14px; font-size: 15px; }
 .brief p { margin-top: 6px; white-space: pre-line; }
 #campaigns label { display: block; }
+.campaign-lifecycle { margin: 14px 0; }
+.campaign-phase { color: #49359f; }
+.campaign-lifecycle .listing-actions { margin-top: 0; }
+.campaign-blockers, #campaign-archive { margin: 12px 0; }
+.campaign-blockers summary, #campaign-archive summary { cursor: pointer; font-weight: 600; }
+.campaign-blockers > div, #campaign-archive .row { padding: 10px 0; border-top: 1px solid #dedcec; }
+.campaign-blockers > div:first-of-type, #campaign-archive .row:first-child { margin-top: 8px; }
+.campaign-blockers a, #campaign-archive strong { overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .campaign-lifecycle .listing-actions, .campaign-lifecycle button, #campaign-archive button { width: 100%; }
+}
 #chosen label { max-width: 240px; margin-top: 12px; }
 #chosen .issue { color: #a0273a; }
 #mailboxes { justify-content: flex-start; }
