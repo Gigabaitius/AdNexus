@@ -13,13 +13,12 @@ const offer = require('../../models/platform/publicOffer');
 const { AppError, NotFoundError, ValidationError } = require('../../utils/errors');
 
 const { today, failed } = require('./bookingScope');
-const { lockCampaign, sameListing, discussable, available, withdrawable, requestTables } = require('./requestScope');
-const draftFields = `id, draft_version, title, description, objective, budget_total, currency, status,
+const { lockCampaign, sameListing, discussable, available, declinable, withdrawable, requestTables } = require('./requestScope');
+const { phase, blockers } = require('./campaignLifecycle');
+const draftFields = `id, draft_version, title, description, objective, budget_total, currency, ${phase} AS status,
   to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date`;
-const listedDraft = "user_id = $1 AND planning_only AND deleted_at IS NULL AND status = 'draft'";
-
+const listedDraft = 'user_id = $1 AND planning_only AND deleted_at IS NULL';
 const ownDraft = listedDraft + ' AND settled_at IS NULL';
-const { closable } = require('./settlement');
 
 async function createDraft(userId, draft) {
   if (!draft.selection) return insertDraft(userId,draft);
@@ -40,9 +39,10 @@ async function insertDraft(userId, draft) {
     draft.currency, draft.start_date, draft.end_date]);
 }
 
-async function listDrafts(userId) {
+async function listDrafts(userId, archived=false) {
   const drafts = await database.all(`SELECT ${draftFields}, ${selection.snapshot} AS selection, ${objects.latest} AS ad_object, booked_total, accepted_total, reserved_total, budget_remaining, settled_at,
-    (settled_at IS NULL AND ${closable}) AS can_close, ${replacements.history} AS replacements,
+    archived_at, EXISTS (SELECT FROM ad_object_reports i WHERE i.campaign_id=campaigns.id
+      AND i.state='pending') AS page_investigation, ${blockers} AS blockers, ${replacements.history} AS replacements,
     coalesce((SELECT json_agg(json_build_object('id',s.booking_id,'name',p.name,'state',s.state,
       'amount',s.accepted_amount,'price',s.agreed_price,'currency',s.currency) ORDER BY s.booking_id)
       FROM booking_settlement s JOIN campaign_platforms b ON b.id=s.booking_id
@@ -54,8 +54,9 @@ async function listDrafts(userId) {
       HAVING count(*) > 0) AS results,
     ARRAY(SELECT platform_id FROM placement_requests WHERE campaign_id = campaigns.id) AS requested
     FROM campaigns JOIN campaign_budget_summary totals ON totals.campaign_id = campaigns.id
-    WHERE ${listedDraft} ORDER BY id DESC`, [userId]);
+    WHERE ${listedDraft} AND (archived_at IS NOT NULL)=$2 ORDER BY id DESC`, [userId,archived]);
   for (const draft of drafts) {
+    draft.can_close = !draft.settled_at && draft.requested.length>0 && draft.blockers.length===0;
     if (draft.results) Object.assign(draft.results, rates(draft.results));
   }
   return drafts;
@@ -99,10 +100,11 @@ function matchesTerms(row, pricing) {
 }
 
 async function preview(userId, draftId, { platforms, draft_version }) {
-  const draft = await database.get(`SELECT draft_version, budget_total, accepted_total, budget_remaining, to_char(start_date,'YYYY-MM-DD') AS start_date,
+  const draft = await database.get(`SELECT draft_version, ${phase} AS phase, budget_total, accepted_total, budget_remaining, to_char(start_date,'YYYY-MM-DD') AS start_date,
       to_char(end_date,'YYYY-MM-DD') AS end_date
     FROM campaigns JOIN campaign_budget_summary ON campaign_id=campaigns.id WHERE ${ownDraft} AND id=$2`, [userId, draftId]);
   if (!draft) throw new NotFoundError('Campaign not found');
+  if (['paused','closing'].includes(draft.phase)) throw conflict('Campaign is not accepting new placements.');
   if (draft_version && draft_version !== draft.draft_version) throw conflict('Campaign changed. Reload before sending.');
   const options = await calendar.suggestions(platforms.map(platform_id => ({...draft, platform_id})));
   return options.map((item, i) => ({id: platforms[i], ...item,
@@ -111,12 +113,13 @@ async function preview(userId, draftId, { platforms, draft_version }) {
 
 async function send(userId, { campaignId, draft_version, selection_revision, object_version, platforms, message }) {
   return database.withTransaction(async () => {
-    const draft = await database.get(`SELECT title, draft_version, currency, budget_total, end_date < ${today} AS expired,
+    const draft = await database.get(`SELECT status, title, draft_version, currency, budget_total, end_date < ${today} AS expired,
         to_char(start_date,'YYYY-MM-DD') AS first, to_char(end_date,'YYYY-MM-DD') AS last
       FROM campaigns WHERE ${ownDraft} AND id = $2 FOR UPDATE`, [userId, campaignId]);
     if (!draft) throw new NotFoundError('Campaign not found');
     if (draft.draft_version !== draft_version) throw conflict('Campaign changed. Reload before sending.');
     if (draft.expired) throw conflict('Campaign dates have passed');
+    if (!['draft','active'].includes(draft.status)) throw conflict('Campaign is not accepting new placements.');
 
     await requireVerified(userId);
     await objects.approved(campaignId, object_version);
@@ -183,6 +186,9 @@ async function send(userId, { campaignId, draft_version, selection_revision, obj
         draft.title + ' · ' + row.name, 'requests');
       requests.push(result);
     }
+    if (draft.status==='draft') {
+      await database.run("UPDATE campaigns SET status='active' WHERE id=$1",[campaignId]);
+    }
     // The last recipient in a batch can also invalidate an earlier recheck.
     await database.run('SELECT flag_conflicted_orders($1)',[campaignId]);
     await selection.sent(campaignId,userId,saved,selected);
@@ -217,7 +223,12 @@ async function list(userId, { box, page, id, material_days }) {
       WHEN r.status IN ('accepted','pending') AND (${available}) IS NOT TRUE THEN 'unavailable'
       ELSE r.status END AS status,
     r.status = 'pending' AND (${withdrawable}) AS can_withdraw,
+    r.status = 'pending' AND c.status IN ('paused','closing') AND (${declinable}) AS can_decline,
     CASE WHEN r.closed_at IS NOT NULL THEN NULL
+      WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND c.status='paused'
+      THEN 'Campaign paused. No new agreements until the advertiser resumes. Existing deadlines still apply.'
+      WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND c.status='closing'
+      THEN 'Campaign is finishing. Withdraw or decline the request, or close negotiations.'
       WHEN b.id IS NULL AND r.status IN ('accepted','pending') AND p.user_id <> r.recipient_id
       THEN 'Platform owner changed. Withdraw the request or close negotiations. Use a new campaign for this owner.'
       WHEN b.id IS NULL AND r.status = 'pending' AND NOT (${sameListing})
@@ -266,7 +277,7 @@ async function list(userId, { box, page, id, material_days }) {
 async function decide(ownerId, requestId, status) {
   return database.withTransaction(async () => {
     await lockCampaign(requestId, ownerId);
-    const request = await database.get(`SELECT r.status, p.id AS platform_id, c.user_id, c.title, p.name, (${available}) AS available
+    const request = await database.get(`SELECT r.status, p.id AS platform_id, c.user_id, c.title, p.name, (${status==='declined' ? declinable : available}) AS available
       ${requestTables} WHERE r.id = $1 AND r.recipient_id = $2 AND p.user_id = $2
       FOR UPDATE OF r FOR SHARE OF p, pm`, [requestId, ownerId]);
     if (!request) throw new NotFoundError('Request not found');

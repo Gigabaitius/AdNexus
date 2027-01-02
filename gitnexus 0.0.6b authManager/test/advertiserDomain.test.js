@@ -194,11 +194,11 @@ test('both parties see the booked checks and access status, erasure waits for di
   await assert.rejects(cleanup({...policy,accessDays:1}),RangeError);
   await assert.rejects(cleanup({...policy,apply:'false'}),RangeError);
   // Simulate an inconsistent restored close date. Even here the open case must win.
-  const age = () => database.run("UPDATE campaigns SET settled_at=now()-interval '31 days' WHERE id=$1",[item.id]);
+  const age = () => database.run("UPDATE campaigns SET status='completed',settled_at=now()-interval '31 days' WHERE id=$1",[item.id]);
   await database.run("UPDATE campaign_ad_objects SET submitted_at=now()-interval '32 days' WHERE campaign_id=$1",[item.id]);
   await age();
   assert.deepEqual(await apply(),empty);
-  await database.run('UPDATE campaigns SET settled_at=NULL WHERE id=$1',[item.id]);
+  await database.run("UPDATE campaigns SET status='active',settled_at=NULL,completed_at=NULL WHERE id=$1",[item.id]);
   await check(api(path+'reviews/'+booking.id,item.admin,{case_id:dispute.id,outcome:'failed',
     amount:0,fault:'unknown',note:'No confirmed placement'}));
   await age();

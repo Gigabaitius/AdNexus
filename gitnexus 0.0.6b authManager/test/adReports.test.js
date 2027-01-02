@@ -138,7 +138,7 @@ test('a report on a booked version preserves the original destination, dates and
   assert.equal((await send(order.campaignId,await market.publish(owner),2)).status,201);
 });
 
-test('withdrawal and campaign closure retire pending reports and evidence, with no silent finding against the advertiser',async () => {
+test('closing a withdrawn request protects private evidence and preserves independent investigation of the page',async () => {
   const {id,title,campaignId} = await requestPlacement(market,buyer,site);
   assert.equal((await report(id)).status,201);
   const incident = await lookup(title);
@@ -151,10 +151,17 @@ test('withdrawal and campaign closure retire pending reports and evidence, with 
   assert.equal((await close(campaignId)).status,200);
   assert.equal((await evidence(campaignId,admin)).status,409);
   assert.equal((await review(campaignId,admin)).status,409);
-  assert.equal(await lookup(title),undefined);
-  assert.equal((await resolve(incident.id,'changed_offer')).status,409);
+  assert.equal((await lookup(title)).id,incident.id);
+  const closed = await summary(campaignId);
+  assert.equal(closed.ad_object.status,'withdrawn');
+  assert.equal(closed.page_investigation,true);
+  assert.equal((await resolve(incident.id,'changed_offer')).status,200);
+  assert.equal((await summary(campaignId)).page_investigation,false);
+  assert.equal((await resolve(incident.id,'cleared')).status,409);
   const row = await database.get('SELECT state,reviewer_id FROM ad_object_reports WHERE id=$1',[incident.id]);
-  assert.deepEqual(row,{state:'archived',reviewer_id:null});
+  assert.equal(row.state,'changed_offer');
+  assert.ok(row.reviewer_id);
+  assert.equal((await summary(campaignId)).status,'completed');
   assert.ok(!JSON.stringify(await summary(campaignId)).includes(secret));
 });
 

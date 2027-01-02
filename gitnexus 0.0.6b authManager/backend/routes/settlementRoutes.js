@@ -56,8 +56,11 @@ router.use((req,res,next) => {
   res.set('Cache-Control', 'private, no-store');
   next();
 });
-router.post('/campaigns/:draftId/close', validate(draftId,'params'), async (req,res) => {
-  res.json({ success: true, data: await settlement.closeCampaign(req.user.id, req.params.draftId) });
+const close = Joi.object({draft_version:id.optional().strict()}).prefs({stripUnknown:false});
+router.post('/campaigns/:draftId/close', validate(draftId,'params'), validate(close), async (req,res) => {
+  const data = await require('../services/campaign/campaignLifecycle').transition(req.user.id,req.params.draftId,
+    {action:'close',draft_version:req.body.draft_version});
+  res.json({success:true,data});
 });
 router.get('/attention', requireAdmin, validate(attention,'query'), async (req,res) => {
   res.json({ success:true, ...await settlement.attention(req.user.id,req.query) });

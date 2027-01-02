@@ -29,7 +29,8 @@ async function current(userId, requestId, revision) {
   await lockCampaign(requestId, userId);
   const row = await database.get(`SELECT r.*, c.user_id AS advertiser, c.title, p.name, p.url AS platform_url, p.reputation_version,
       to_char(c.start_date, 'YYYY-MM-DD') AS first, to_char(c.end_date, 'YYYY-MM-DD') AS last,
-      (${offer.tradable} AND r.closed_at IS NULL AND r.object_version IS NOT NULL AND c.deleted_at IS NULL AND c.settled_at IS NULL AND c.planning_only AND ${orderCleared}) AS available
+      (${offer.tradable} AND r.closed_at IS NULL AND r.object_version IS NOT NULL AND c.deleted_at IS NULL AND c.settled_at IS NULL AND c.planning_only
+        AND c.status='active' AND c.end_date>=${today} AND ${orderCleared}) AS available
     FROM placement_requests r JOIN campaigns c ON c.id = r.campaign_id
     JOIN platforms p ON p.id = r.platform_id JOIN platform_moderation pm ON pm.platform_id = p.id
     WHERE r.id = $1 AND r.recipient_id = p.user_id AND $2 IN (r.recipient_id, c.user_id)

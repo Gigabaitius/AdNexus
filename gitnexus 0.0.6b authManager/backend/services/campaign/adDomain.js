@@ -57,7 +57,7 @@ async function current(owner, item) {
 // after any wait so a replacement at exactly the same URL is still detected.
 async function read(owner, id, version) {
   const draft = await database.get(`SELECT id FROM campaigns WHERE id=$1 AND user_id=$2
-    AND planning_only AND deleted_at IS NULL AND settled_at IS NULL AND status='draft' FOR UPDATE`, [id, owner]);
+    AND planning_only AND deleted_at IS NULL AND settled_at IS NULL AND status IN ('draft','active','paused') AND end_date>=(now() AT TIME ZONE 'UTC')::date FOR UPDATE`, [id, owner]);
   if (!draft) throw new NotFoundError('Campaign not found');
   await requireVerified(owner);
   const item = await database.get(`SELECT campaign_id, version, kind, destination FROM campaign_ad_objects

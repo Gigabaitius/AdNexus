@@ -161,7 +161,7 @@ test('late corrections preserve both links, the approved version, actors and bud
     FROM campaign_platforms b JOIN campaigns c ON c.id=b.campaign_id
     JOIN campaign_budget_summary s ON s.campaign_id=c.id WHERE b.id=$1`, [item.id]);
   assert.deepEqual(money, { status: 'approved', payment_status: 'pending', paid_amount: '0.00',
-    spent_amount: '0.00', campaign: 'draft', budget_remaining: '59.75' });
+    spent_amount: '0.00', campaign: 'active', budget_remaining: '59.75' });
 });
 
 test('concurrent submissions, corrections and decisions have one winner and one notification each', async () => {

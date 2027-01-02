@@ -108,6 +108,7 @@ async function run(state = {}) {
   if (state.checking) return;
   state.checking = true;
   try {
+    await require('./campaignLifecycle').expire();
     await expire();
     await require('./execution').sweep();
     await require('./settlement').sweep();

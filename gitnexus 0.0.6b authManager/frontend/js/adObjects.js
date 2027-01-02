@@ -51,7 +51,7 @@ export function objectSummary(item, booked = false) {
 export function objectEditor(draft, run, refresh, load) {
   const panel = byId('ad-object');
   const item = draft?.ad_object;
-  panel.hidden = !draft || draft.expired || !!draft.settled_at;
+  panel.hidden = !draft || draft.expired || draft.status==='closing' || !!draft.settled_at;
   const key = draft ? [draft.id, item?.version, item?.status, item?.page_review, item?.reviewed_at].join('/') : '';
   if (key === panel.dataset.key && draft === panel.currentDraft) return;
   panel.currentDraft = draft;

@@ -12,7 +12,7 @@ const upgrades = [
   '021_platform_capacity.sql', '022_delivery_evidence.sql', '023_review_order.sql', '024_budget_acceptance.sql',
   '025_advertiser_verification.sql', '026_campaign_selections.sql', '027_campaign_replacements.sql',
   '028_reliability_history.sql', '029_platform_revisions_email.sql', '030_dispute_media.sql',
-  '031_handoff_reliability.sql','032_independent_reviews.sql'
+  '031_handoff_reliability.sql','032_independent_reviews.sql','033_campaign_lifecycle.sql'
 ];
 const pathFor = id => 'campaigns/bookings/'+id+'/creative';
 async function attachment(origin,id,token) {
@@ -99,6 +99,9 @@ async function resume({buyer,host,active,late,bytes}) {
     const campaigns = (await api('campaigns/drafts',advertiser)).data;
     assert.equal(campaigns.length,2);
     for (const item of campaigns) {
+      assert.equal(item.status,'active');
+      assert.equal(item.blockers.length,1);
+      assert.equal(item.can_close,false);
       assert.deepEqual([item.accepted_total,item.reserved_total,item.budget_remaining],['0.00','40.25','59.75']);
     }
     console.log('Verified attachment bytes, logins, continued approval, budgets, one dispute and two notices after restart.');
@@ -131,6 +134,12 @@ async function check() {
         DROP CONSTRAINT user_verification_tokens_type_check,
         ADD CONSTRAINT user_verification_tokens_type_check
           CHECK (type IN ('email','phone','password_reset','api_activation'))`);
+      await app.database.run('DROP VIEW campaign_commitments');
+      await app.database.run('DROP INDEX planning_expiry, planning_advertiser_list');
+      await app.database.run('ALTER TABLE campaigns DROP CONSTRAINT planning_campaign_state, DROP COLUMN archived_at');
+      await app.database.run("UPDATE campaigns SET status='draft', launched_at=NULL WHERE planning_only");
+      await app.database.run(`ALTER TABLE campaigns ADD CONSTRAINT planning_campaign_stays_draft
+        CHECK (NOT planning_only OR (status IS NOT DISTINCT FROM 'draft' AND visibility IS NOT DISTINCT FROM 'private'))`);
       await app.database.run('DROP FUNCTION dispute_context(integer), dispute_page_history(integer,integer)');
       await app.database.run('ALTER TABLE booking_disputes DROP COLUMN evidence_revision, DROP COLUMN unassigned_notified_at');
       await app.database.run('DROP FUNCTION flag_conflicted_orders(integer)');

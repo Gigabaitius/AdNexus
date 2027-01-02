@@ -323,26 +323,4 @@ async function pageChanged(campaign, version, state) {
   }
 }
 
-// A declined or withdrawn request also locks the draft. It needs a terminal path.
-const closable = `EXISTS (SELECT FROM placement_requests r WHERE r.campaign_id=campaigns.id)
-    AND NOT EXISTS (SELECT FROM booking_settlement s WHERE s.campaign_id=campaigns.id AND s.accepted_amount IS NULL)
-    AND NOT EXISTS (SELECT FROM placement_requests r WHERE r.campaign_id=campaigns.id
-      AND r.status IN ('accepted','pending') AND r.closed_at IS NULL
-      AND NOT EXISTS (SELECT FROM campaign_platforms b WHERE b.placement_request_id=r.id))`;
-
-async function closeCampaign(user, id) {
-  return database.withTransaction(async () => {
-    const row = await database.get(`SELECT id FROM campaigns WHERE id=$1 AND user_id=$2
-      AND planning_only AND deleted_at IS NULL FOR UPDATE`, [id,user]);
-    if (!row) throw new NotFoundError('Campaign not found');
-    const result = await database.get(`UPDATE campaigns SET settled_at=clock_timestamp()
-      WHERE id=$1 AND settled_at IS NULL AND ${closable} RETURNING id,settled_at`, [id]);
-    if (!result) throw conflict('Campaign closed or placements still outstanding');
-    await database.run('DELETE FROM campaign_selections WHERE campaign_id=$1',[id]);
-    await database.run(`UPDATE ad_object_reports SET state='archived', decided_at=clock_timestamp()
-      WHERE campaign_id=$1 AND state='pending'`, [id]);
-    return result;
-  });
-}
-
-module.exports = { read, submit, queue, rule, attention: assignments.attention, transfer, sweep, pageChanged, closable, closeCampaign };
+module.exports = { read, submit, queue, rule, attention: assignments.attention, transfer, sweep, pageChanged };

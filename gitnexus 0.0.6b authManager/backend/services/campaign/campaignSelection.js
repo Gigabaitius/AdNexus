@@ -1,6 +1,7 @@
 const { database } = require('../../config/database');
 const { NotFoundError } = require('../../utils/errors');
-const { conflict, today } = require('./bookingScope');
+const { conflict } = require('./bookingScope');
+const { recruiting } = require('./campaignLifecycle');
 const { alreadyRequested } = require('./replacementScope');
 const offer = require('../../models/platform/publicOffer');
 
@@ -14,7 +15,7 @@ function destinations(user) {
   return database.all(`SELECT id,title,${snapshot} AS selection,
     ARRAY(SELECT platform_id FROM placement_requests WHERE campaign_id=campaigns.id) AS requested
     FROM campaigns WHERE user_id=$1 AND planning_only AND deleted_at IS NULL
-      AND status='draft' AND settled_at IS NULL AND end_date>=${today} ORDER BY id DESC`,[user]);
+      AND ${recruiting} ORDER BY id DESC`,[user]);
 }
 
 // Called after acquiring the campaign lock, also used by send().
@@ -37,8 +38,7 @@ function write(id, user, saved, items) {
 async function change(user, id, { revision, add, remove }) {
   return database.withTransaction(async () => {
     const draft = await database.get(`SELECT id FROM campaigns WHERE id=$1 AND user_id=$2
-      AND planning_only AND deleted_at IS NULL AND settled_at IS NULL AND status='draft'
-      AND end_date>=${today} FOR UPDATE`,[id,user]);
+      AND planning_only AND deleted_at IS NULL AND ${recruiting} FOR UPDATE`,[id,user]);
     if (!draft) throw new NotFoundError('Active campaign not found');
     const saved = await read(id,user,revision);
     const items = new Map(saved.items.map(item => [item.id,item]));

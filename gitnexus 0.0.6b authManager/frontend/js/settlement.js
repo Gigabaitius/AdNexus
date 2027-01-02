@@ -350,11 +350,16 @@ export function campaignOutcomes(draft, refresh) {
     const close = button('Close campaign', async () => {
       close.disabled = true;
       try {
-        await auth.fetch(base + 'campaigns/' + draft.id + '/close', { method:'POST', body:'{}' });
+        await auth.fetch(base + 'campaigns/' + draft.id + '/close',
+          {method:'POST',body:JSON.stringify({draft_version:draft.draft_version})});
         await refresh();
       } catch (error) { status.textContent = error.message; close.disabled = false; }
     });
-    panel.append(element('p','Closing is final. No further requests can be sent.'),close,status);
+    panel.append(element('p','Closing is final. No further requests can be sent.'));
+    if (draft.selection?.items.length) panel.append(element('p','Closing clears your saved platform selection.'));
+    if (['pending','unavailable'].includes(draft.ad_object?.status)) panel.append(element('p','Closing stops the pending advertising object review.'));
+    if (draft.page_investigation) panel.append(element('p','The page investigation will continue after closing.'));
+    panel.append(close,status);
   }
   return panel;
 }

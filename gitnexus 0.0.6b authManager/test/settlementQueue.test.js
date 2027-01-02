@@ -10,8 +10,8 @@ after(stop);
 // has ruled on the first 100 and cannot hear their appeals.
 async function overduePlacements(buyer, owner, site) {
   const bookings = await database.all(`WITH drafts AS (
-      INSERT INTO campaigns(user_id,title,objective,budget_total,currency,start_date,end_date,visibility,planning_only)
-      SELECT $1,'Queue ' || i, 'traffic',100,'EUR',$4::date,$4::date + 110,'private',true
+      INSERT INTO campaigns(user_id,title,objective,budget_total,currency,start_date,end_date,visibility,planning_only,status)
+      SELECT $1,'Queue ' || i, 'traffic',100,'EUR',$4::date,$4::date + 110,'private',true,'active'
       FROM generate_series(1,101) i RETURNING id
     ), requests AS (
       INSERT INTO placement_requests(campaign_id, platform_id, recipient_id, ad_format, pricing_model,

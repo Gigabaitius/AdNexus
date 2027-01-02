@@ -4,7 +4,7 @@ const { requireVerified } = require('../user/accountAccess');
 const notifications = require('../notification/notificationService');
 const { lockCampaign } = require('./requestScope');
 const { conflict } = require('./bookingScope');
-const { eligible, checkReviewer, canReport } = require('./adReviewScope');
+const { canInvestigate, checkReviewer, canReport } = require('./adReviewScope');
 
 async function report(user, requestId, { version, reason }) {
   return database.withTransaction(async () => {
@@ -33,7 +33,7 @@ async function queue(user, page) {
   const limit = 10;
   const source = `FROM ad_object_reports d JOIN campaigns c ON c.id=d.campaign_id
     JOIN campaign_ad_objects o ON o.campaign_id=c.id AND o.version=d.version
-    WHERE d.state='pending' AND ${eligible}`;
+    WHERE d.state='pending' AND ${canInvestigate}`;
   const { total } = await database.get(`SELECT count(*)::int AS total ${source}`,[user]);
   const data = await database.all(`SELECT d.id,d.reason,d.created_at,c.title,o.version,o.kind,
     o.name,o.offer,o.destination,o.principal,o.represented_by,o.reviewed_at
@@ -47,12 +47,12 @@ async function resolve(user, id, { decision }) {
       FROM campaigns c JOIN ad_object_reports d ON d.campaign_id=c.id
       WHERE d.id=$1 AND c.planning_only AND c.deleted_at IS NULL FOR UPDATE OF c`,[id]);
     if (!campaign) throw new NotFoundError('Report not found');
-    if (campaign.settled_at) throw conflict('Campaign is closed');
     await checkReviewer(user, campaign.id);
     const row = await database.get(`UPDATE ad_object_reports SET state=$3,reviewer_id=$2,decided_at=clock_timestamp()
       WHERE id=$1 AND state='pending' RETURNING request_id,reporter_id,version,state`,[id,user,decision]);
     if (!row) throw conflict('Report already reviewed. Refresh the queue.');
-    await require('./settlement').pageChanged(campaign.id,row.version,row.state);
+    // A final campaign keeps its page investigation, without reopening settled money.
+    if (!campaign.settled_at) await require('./settlement').pageChanged(campaign.id,row.version,row.state);
     const title = decision === 'cleared' ? 'Advertising page cleared' : 'Advertising page change confirmed';
     const message = campaign.title + ' · Version ' + row.version;
     await notifications.send(campaign.user_id,'ad_page_review',title,message,'requests-sent/'+row.request_id);

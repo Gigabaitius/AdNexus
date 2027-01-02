@@ -105,7 +105,7 @@ test('returning an ad requires feedback and preserves submitted copy and attachm
   assert.deepEqual(notices.map(e => e.user_id), [owner.id, buyer.id, owner.id, buyer.id]);
   const row = await database.get(`SELECT b.status, b.paid_amount, b.agreed_price, c.status AS campaign
     FROM campaign_platforms b JOIN campaigns c ON c.id = b.campaign_id WHERE b.id = $1`, [item.id]);
-  assert.deepEqual(row, { status: 'approved', paid_amount: '0.00', agreed_price: '40.25', campaign: 'draft' });
+  assert.deepEqual(row, { status: 'approved', paid_amount: '0.00', agreed_price: '40.25', campaign: 'active' });
 });
 
 test('incomplete submissions, malformed destinations, unsupported media and excess files are rejected', async () => {

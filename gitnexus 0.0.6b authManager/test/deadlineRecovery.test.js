@@ -21,8 +21,8 @@ after(stop);
 // Separate campaigns on one platform, each with its own approved object.
 async function pending(count, end = 2) {
   const rows = await database.all(`WITH drafts AS (
-      INSERT INTO campaigns(user_id,title,objective,budget_total,currency,start_date,end_date,visibility,planning_only)
-      SELECT $1,'Private campaign ' || i,'traffic',100,'EUR',$2,$3,'private',true
+      INSERT INTO campaigns(user_id,title,objective,budget_total,currency,start_date,end_date,visibility,planning_only,status)
+      SELECT $1,'Private campaign ' || i,'traffic',100,'EUR',$2,$3,'private',true,'active'
       FROM generate_series(1,$4::int) i RETURNING id
     ), objects AS (
       INSERT INTO campaign_ad_objects(campaign_id,version,kind,name,offer,destination,represented_by,

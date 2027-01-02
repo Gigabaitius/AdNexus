@@ -193,7 +193,11 @@
         </section>
         <section id="campaigns" class="view" hidden>
           <div class="row"><h2>Campaigns</h2><button class="secondary" id="new-campaign" hidden>+ New campaign</button></div>
-          <p>Plan a campaign and ask publishers about placement. No funds are reserved.</p>
+          <p>Bookings reserve part of your campaign budget. No money changes hands.</p>
+          <details id="campaign-archive">
+            <summary>Archived campaigns</summary>
+            <div aria-live="polite"></div>
+          </details>
           <p role="status" id="campaign-status"></p>
           <button type="button" class="secondary" id="retry-campaigns" hidden>Reload campaigns</button>
           <form id="campaign-form" method="post" hidden>

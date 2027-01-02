@@ -118,6 +118,7 @@ test('a pending replacement is retired from moderation on campaign closure',asyn
   assert.equal((await close(id)).status,200);
   const result = await api(url+'/review',admin,{...approval,version:2});
   assert.equal(result.status,409);
+  assert.equal((await summary(id)).ad_object.status,'withdrawn');
   assert.ok(!(await api('campaigns/objects/pending',admin)).data.some(item=>item.campaign_id===id));
 });
 
