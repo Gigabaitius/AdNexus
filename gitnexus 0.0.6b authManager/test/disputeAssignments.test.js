@@ -208,7 +208,19 @@ test('a late statement invalidates an appeal ruling, even when it arrives concur
   } else {
     assert.equal(argument.status,409);
     assert.equal(ruling.status,200);
-    assert.equal((await read()).cases.at(-1).statements.length,1);
+  }
+  // The reviewer loses access on resolution, regardless of which write won.
+  // Both participants retain the final case and exactly the accepted statements.
+  assert.equal((await api(path,second.token)).status,404);
+  assert.equal((await statement(buyer)).status,409);
+  for (const actor of [buyer,owner]) {
+    const final = await api(base+item.id,actor.token);
+    assert.equal(final.status,200);
+    assert.equal(final.data.state,'failed');
+    const last = final.data.cases.at(-1);
+    assert.equal(last.id,appeal);
+    assert.deepEqual(last.statements.map(s=>s.role).sort(),
+      argument.status===201 ? ['advertiser','publisher'] : ['publisher']);
   }
   assert.equal((await record()).state,'failed');
 });
